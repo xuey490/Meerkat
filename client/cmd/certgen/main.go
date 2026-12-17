@@ -21,6 +21,7 @@ func main() {
 	out := flag.String("out", `certs`, "certificate output directory (relative to the current directory; run from client/)")
 	dnsList := flag.String("dns", "localhost,monitor.company.example", "comma-separated DNS SANs for the server cert")
 	ipList := flag.String("ip", "127.0.0.1,::1", "comma-separated IP SANs for the server cert")
+	agentID := flag.String("agent-id", "", "CommonName for the client cert, set it to this host's agent_id for per-host certificates (required when the server enables tls.enforce_agent_identity; default keeps monitor-agent)")
 	flag.Parse()
 	if err := os.MkdirAll(*out, 0o700); err != nil {
 		panic(err)
@@ -44,11 +45,22 @@ func main() {
 	writeCert(filepath.Join(*out, "ca.pem"), caDER)
 	writeKey(filepath.Join(*out, "ca-key.pem"), caKey)
 
-	createLeaf(*out, "server", caTemplate, caDER, caKey, false, splitCSV(*dnsList), parseIPs(*ipList), now)
-	createLeaf(*out, "client", caTemplate, caDER, caKey, true, nil, nil, now)
+	createLeaf(*out, "server", caTemplate, caDER, caKey, false, splitCSV(*dnsList), parseIPs(*ipList), now, "")
+	createLeaf(*out, "client", caTemplate, caDER, caKey, true, nil, nil, now, *agentID)
 
 	fmt.Printf("generated certificates in %s\n", *out)
 	fmt.Printf("  server SAN DNS=%s IP=%s\n", *dnsList, *ipList)
+	fmt.Printf("  client CN=%s\n", clientCommonName(*agentID))
+}
+
+// clientCommonName 返回 client 证书的 CN：指定 -agent-id 时用它（每台机器独立
+// 身份，供中心 tls.enforce_agent_identity 按证书绑定主机），否则保持默认
+// monitor-agent（全网共用一张的旧用法）。
+func clientCommonName(agentID string) string {
+	if agentID != "" {
+		return agentID
+	}
+	return "monitor-agent"
 }
 
 func splitCSV(raw string) []string {
@@ -74,14 +86,14 @@ func parseIPs(raw string) []net.IP {
 	return out
 }
 
-func createLeaf(out, name string, ca *x509.Certificate, caDER []byte, caKey *ecdsa.PrivateKey, client bool, dns []string, ips []net.IP, now time.Time) {
+func createLeaf(out, name string, ca *x509.Certificate, caDER []byte, caKey *ecdsa.PrivateKey, client bool, dns []string, ips []net.IP, now time.Time, agentID string) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	must(err)
 	usage := []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
 	commonName := "Monitor Local Test Server"
 	if client {
 		usage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
-		commonName = "monitor-agent"
+		commonName = clientCommonName(agentID)
 	}
 	template := &x509.Certificate{
 		SerialNumber:          randomSerial(),

@@ -9,6 +9,8 @@ package router
 
 import (
 	"net/http"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -190,13 +192,44 @@ func New(deps Deps) *gin.Engine {
 
 	// 附件静态访问：/upload/... 直出本地文件，供 <img>/<a> 等直接引用。
 	// 该路径不做登录校验（浏览器加载图片不会带 Authorization 头），配合
-	// SecurityHeaders 的 nosniff 限制内容嗅探；上传目录本身不含可执行内容。
+	// SecurityHeaders 的 nosniff 限制内容嗅探。
+	// 评审 P0 加固：不再用 gin.Static 默认行为——禁用目录列表；对主动内容类型
+	// （html/svg/js 等，含黑名单上线前的历史存量）强制 Content-Disposition: attachment，
+	// 防止上传目录被当作存储型 XSS/钓鱼托管面。
 	if deps.UploadDir != "" {
 		prefix := deps.UploadURLPrefix
 		if prefix == "" {
 			prefix = "/upload"
 		}
-		engine.Static(prefix, deps.UploadDir)
+		engine.GET(prefix+"/*filepath", uploadStaticHandler(prefix, deps.UploadDir))
 	}
 	return engine
+}
+
+// forceDownloadSuffixes 静态直出时必须以附件形式下载（禁止内联渲染）的后缀。
+var forceDownloadSuffixes = map[string]bool{
+	"html": true, "htm": true, "xhtml": true, "svg": true, "xml": true, "xsl": true,
+	"js": true, "mjs": true, "vbs": true, "wsf": true, "sct": true,
+	"php": true, "jsp": true, "jspx": true, "asp": true, "aspx": true, "cfm": true,
+	"exe": true, "dll": true, "com": true, "scr": true, "pif": true, "lnk": true,
+	"msi": true, "bat": true, "cmd": true, "ps1": true, "sh": true, "py": true,
+	"pl": true, "rb": true, "jar": true, "war": true, "reg": true,
+}
+
+// uploadStaticHandler 提供上传目录的受限静态访问。
+func uploadStaticHandler(prefix, dir string) gin.HandlerFunc {
+	fileServer := http.FileServer(http.Dir(dir))
+	strip := strings.TrimSuffix(prefix, "/")
+	return func(c *gin.Context) {
+		// 关闭目录列表：http.FileServer 对目录会输出列表页，暴露全部上传文件名。
+		if strings.HasSuffix(c.Request.URL.Path, "/") {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(c.Request.URL.Path), "."))
+		if forceDownloadSuffixes[ext] {
+			c.Header("Content-Disposition", "attachment")
+		}
+		http.StripPrefix(strip, fileServer).ServeHTTP(c.Writer, c.Request)
+	}
 }

@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -111,13 +112,20 @@ func runSession(ctx context.Context, cfg config.Config, store *spool.Store, heal
 	perceptOut := make(chan perceptionOut, 4)
 	go perceptionWorker(sessionCtx, cfg, perceptWorker, perceptOut, changeSettings)
 	go restoreWorker(sessionCtx, perceptWorker, restoreRequests, restoreResults)
+	// P0-8：明文传输（insecure_tls: true）时在 Register.capabilities 中向中心
+	// 声明 "insecure-transport"，让服务端/运维能识别哪些 Agent 走的是明文链路；
+	// 已有能力（如 hostctl）保留，追加不覆盖。
+	capabilities := AgentCapabilities(cfg)
+	if cfg.InsecureTLS {
+		capabilities = append(capabilities, "insecure-transport")
+	}
 	if err := sendAndReceive(stream, in, &collectorv1.AgentMessage{
 		Payload: &collectorv1.AgentMessage_Register{Register: &collectorv1.Register{
 			AgentId: cfg.AgentID, BootId: bootID, Hostname: hostname,
 			IpAddress: reportIP,
 			Os:        runtime.GOOS, Architecture: runtime.GOARCH,
 			AgentVersion: cfg.AgentVersion, ConfigVersion: cfg.ConfigVersion,
-			Labels: cfg.Labels, Capabilities: AgentCapabilities(cfg),
+			Labels: cfg.Labels, Capabilities: capabilities,
 		}},
 	}); err != nil {
 		return err
@@ -667,28 +675,51 @@ func newBootID() string {
 	return hex.EncodeToString(raw)
 }
 
+// clientCredentials 构建 gRPC 传输凭据。Connect（遥测流，runSession）与
+// HostControl（控制流，runHostControlSession）两条链路都调用本函数，因此
+// 下面的降级提示与 TLS 校验对两条链路同时生效。
+//
+// P0-8（禁止 TLS 静默降级）：
+//   - insecure_tls: true 是用户显式的本地调试开关：功能保持可用，但每次建立
+//     连接（进程启动/重连）打一条 WARN，且 Register.capabilities 会声明
+//     "insecure-transport"（见 runSession），便于中心识别明文链路。
+//   - TLS 模式（默认）下 ca_file / cert_file / key_file 任一未配置或文件不存在
+//     直接返回错误：服务端 RequireAndVerifyClientCert 下无客户端证书必然握手
+//     失败，与其让用户面对难懂的握手报错，不如连接建立前即失败并指出缺哪个键。
 func clientCredentials(cfg config.Config) (credentials.TransportCredentials, error) {
 	if cfg.InsecureTLS {
+		log.Printf("[WARN] INSECURE TRANSPORT: gRPC 加密已关闭（agent.yaml: insecure_tls: true），指标与控制指令明文传输，仅限本地调试")
 		return insecure.NewCredentials(), nil
 	}
+	var missing []string
+	for _, item := range []struct{ key, path string }{
+		{"ca_file", cfg.CAFile}, {"cert_file", cfg.CertFile}, {"key_file", cfg.KeyFile},
+	} {
+		if item.path == "" {
+			missing = append(missing, item.key)
+			continue
+		}
+		if _, err := os.Stat(item.path); err != nil {
+			missing = append(missing, item.key)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("TLS 已启用但缺少客户端证书：请在 agent.yaml 配置 cert_file/key_file/ca_file（当前缺 %s）", strings.Join(missing, "/"))
+	}
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
-	if cfg.CAFile != "" {
-		pem, err := os.ReadFile(cfg.CAFile)
-		if err != nil {
-			return nil, fmt.Errorf("read CA: %w", err)
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("parse CA certificate")
-		}
-		tlsConfig.RootCAs = pool
+	pem, err := os.ReadFile(cfg.CAFile)
+	if err != nil {
+		return nil, fmt.Errorf("read CA: %w", err)
 	}
-	if cfg.CertFile != "" && cfg.KeyFile != "" {
-		cert, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
-		if err != nil {
-			return nil, fmt.Errorf("load client certificate: %w", err)
-		}
-		tlsConfig.Certificates = []tls.Certificate{cert}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("parse CA certificate")
 	}
+	tlsConfig.RootCAs = pool
+	cert, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("load client certificate: %w", err)
+	}
+	tlsConfig.Certificates = []tls.Certificate{cert}
 	return credentials.NewTLS(tlsConfig), nil
 }

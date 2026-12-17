@@ -555,9 +555,10 @@ func (a *App) newRouter() *gin.Engine {
 		slog.Warn("webserver 配置缓存预热失败", "error", err)
 	}
 	attachmentService := service.NewAttachmentService(attachmentLogic, service.UploadConfig{
-		Dir:       a.cfg.Upload.Dir,
-		URLPrefix: a.cfg.Upload.URLPrefix,
-		MaxSizeMB: a.cfg.Upload.MaxSizeMB,
+		Dir:               a.cfg.Upload.Dir,
+		URLPrefix:         a.cfg.Upload.URLPrefix,
+		MaxSizeMB:         a.cfg.Upload.MaxSizeMB,
+		BlockedExtensions: a.cfg.Upload.BlockedExtensions,
 	})
 
 	// 控制器层

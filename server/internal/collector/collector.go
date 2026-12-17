@@ -1,8 +1,10 @@
 package collector
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -10,6 +12,10 @@ import (
 	"monitor-server/internal/state"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
+	"google.golang.org/grpc/status"
 )
 
 type Service struct {
@@ -32,6 +38,9 @@ type Service struct {
 	ctlMu sync.Mutex
 	// controls 是每条已注册 Agent 控制流（agent_id -> 控制流封装）。
 	controls map[string]*agentControl
+	// enforceIdentity 是否强制校验对端 client 证书 CN 与 agent_id 一致
+	//（P0-4 证书身份绑定）；由 SetEnforceAgentIdentity 在启动时注入。
+	enforceIdentity bool
 }
 
 func New(store *state.Store, logger *slog.Logger) *Service {
@@ -48,6 +57,52 @@ func New(store *state.Store, logger *slog.Logger) *Service {
 func (s *Service) Register(server *grpc.Server) {
 	collectorv1.RegisterCollectorServiceServer(server, s)
 	collectorv1.RegisterHostControlServer(server, s)
+}
+
+// SetEnforceAgentIdentity 设置是否强制 mTLS 证书身份绑定（在启动时调用一次）。
+//
+// 关闭时打印安全警告：任意合法 client 证书可冒充任意 agent_id。
+func (s *Service) SetEnforceAgentIdentity(enabled bool) {
+	s.enforceIdentity = enabled
+	if !enabled {
+		s.logger.Warn("证书身份绑定未启用：任意合法 client 证书可冒充任意 agent_id")
+	}
+}
+
+// peerCertCommonName 从 gRPC 上下文提取对端 client 证书的 CN。
+//
+// mTLS 握手成功且证书已通过 CA 校验时，VerifiedChains[0][0] 即对端证书；
+// 提取不到（非 TLS 连接、无已验证链）时返回 found=false，由调用方 fail closed。
+func peerCertCommonName(ctx context.Context) (cn string, found bool) {
+	pr, ok := peer.FromContext(ctx)
+	if !ok || pr == nil || pr.AuthInfo == nil {
+		return "", false
+	}
+	tlsInfo, ok := pr.AuthInfo.(credentials.TLSInfo)
+	if !ok {
+		return "", false
+	}
+	chains := tlsInfo.State.VerifiedChains
+	if len(chains) == 0 || len(chains[0]) == 0 {
+		return "", false
+	}
+	return chains[0][0].Subject.CommonName, true
+}
+
+// verifyAgentIdentity 校验声明的 agentID 是否与对端 client 证书 CN 一致。
+// enforceIdentity 未开启时直接放行。
+func (s *Service) verifyAgentIdentity(ctx context.Context, agentID, source string) error {
+	if !s.enforceIdentity {
+		return nil
+	}
+	cn, found := peerCertCommonName(ctx)
+	if !found || strings.TrimSpace(cn) != agentID {
+		s.logger.Warn("拒绝注册：证书 CN 与 agent_id 不一致",
+			"source", source, "agent_id", agentID, "cert_cn", cn, "cert_found", found)
+		return status.Errorf(codes.PermissionDenied,
+			"agent_id %q 与客户端证书 CN 不一致，拒绝注册", agentID)
+	}
+	return nil
 }
 
 // agentStreamLimit 是单条 Agent 流发送队列的缓冲深度（防慢消费拖垮调用方）。
@@ -84,6 +139,11 @@ func (s *Service) Connect(stream grpc.BidiStreamingServer[collectorv1.AgentMessa
 			agentID = current
 		}
 		if payload, ok := message.GetPayload().(*collectorv1.AgentMessage_Register); ok && payload != nil {
+			// 证书身份绑定：Register 帧的 agent_id 必须与对端 client 证书 CN 一致，
+			// 否则记录 WARN 并返回错误关闭流（defer 会注销未成功注册的队列）。
+			if err := s.verifyAgentIdentity(stream.Context(), agentID, "connect"); err != nil {
+				return err
+			}
 			s.registerStream(agentID, sendCh)
 		}
 		if err := s.handle(message); err != nil {

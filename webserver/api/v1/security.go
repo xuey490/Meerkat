@@ -23,17 +23,18 @@ func NewSecurityAPI(service *securitysvc.Service, trigger func(agentID string) e
 
 // Register 注册安全中心 REST 路由。
 func (h *SecurityAPI) Register(group *gin.RouterGroup, guard Guard) {
-	// 总览与五模块（只读，登录即可）。
-	group.GET("/security/overview", h.Overview)
-	group.GET("/security/baseline/latest", h.LatestBaseline)
-	group.GET("/security/login", h.LoginReport)
-	group.GET("/security/firewall", h.FirewallState)
-	group.GET("/security/fim/baselines", h.FimBaselines)
-	group.GET("/security/fim/events", h.FimEvents)
-	group.GET("/security/threats", h.Threats)
+	// 总览与五模块（只读，评审 P0）：登录记录、防火墙、FIM、威胁等属敏感安全态势，
+	// 不再对全体登录用户开放，统一与扫描共用 security:scan 权限点。
+	group.GET("/security/overview", guard("security:scan"), h.Overview)
+	group.GET("/security/baseline/latest", guard("security:scan"), h.LatestBaseline)
+	group.GET("/security/login", guard("security:scan"), h.LoginReport)
+	group.GET("/security/firewall", guard("security:scan"), h.FirewallState)
+	group.GET("/security/fim/baselines", guard("security:scan"), h.FimBaselines)
+	group.GET("/security/fim/events", guard("security:scan"), h.FimEvents)
+	group.GET("/security/threats", guard("security:scan"), h.Threats)
 	// 多机（远程检查结果，只读）。
-	group.GET("/security/agents", h.AgentScans)
-	group.GET("/security/agents/:agentId/baseline", h.AgentBaseline)
+	group.GET("/security/agents", guard("security:scan"), h.AgentScans)
+	group.GET("/security/agents/:agentId/baseline", guard("security:scan"), h.AgentBaseline)
 	// 写操作（独立权限点）。
 	group.POST("/security/overview/refresh", guard("security:scan"), h.RefreshOverviewHandler)
 	group.POST("/security/baseline/scan", guard("security:scan"), h.RunBaseline)

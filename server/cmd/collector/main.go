@@ -30,6 +30,12 @@ func main() {
 	configPath := flag.String("config", "configs/server.local.yaml", "path to server YAML configuration")
 	flag.Parse()
 
+	// 先加载 .env（MONITOR_POSTGRES_PASSWORD / MONITOR_INFLUX_TOKEN 等）再读 YAML，
+	// 使 server.local.yaml 中留空的密钥能由环境变量补齐，且不落入版本库。
+	if envFile := config.LoadDotEnv(); envFile != "" {
+		slog.Info("loaded .env", "path", envFile)
+	}
+
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		slog.Error("load configuration", "error", err)
@@ -63,6 +69,7 @@ func main() {
 	// 控制流允许单帧最大 32MB（文件读写/长日志），与 Agent 侧保持一致。
 	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsConfig)), grpc.MaxRecvMsgSize(32<<20), grpc.MaxSendMsgSize(32<<20))
 	collectorSvc := collector.New(store, slog.Default())
+	collectorSvc.SetEnforceAgentIdentity(cfg.TLS.EnforceAgentIdentity)
 	collectorSvc.Register(server)
 
 	go func() {

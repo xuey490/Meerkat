@@ -1,9 +1,11 @@
 package api
 
 import (
+	"crypto/subtle"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -50,7 +52,56 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/v1/rules", s.rules)
 	mux.HandleFunc("/api/v1/maintenance", s.maintenance)
 	mux.HandleFunc("/api/v1/audit", s.audit)
-	return mux
+	return s.requireAuth(mux)
+}
+
+// requireAuth 是管理 API 的统一鉴权中间件。
+//
+// /healthz 保持免认证；其余所有 /api/v1/* 路由（包括 agents/rules/audit，
+// 以及 /api/v1/agents/{id}/control/*）都必须先通过 apiAuthorized。
+// /control/* 在中间件之外仍有更严格的 controlAuthorized 校验，逻辑保持不变。
+func (s *Server) requireAuth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 同时检查解码路径与转义路径，避免 %2f 等编码变体绕过前缀判断（fail closed）。
+		if strings.HasPrefix(r.URL.Path, "/api/v1") || strings.HasPrefix(r.URL.EscapedPath(), "/api/v1") {
+			if !s.apiAuthorized(r) {
+				writeErrorStatus(w, http.StatusUnauthorized, errors.New(s.unauthorizedReason(r)))
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// apiAuthorized 判断管理 API（/api/v1/*）请求是否已认证。
+//
+// 配置了 admin_token 时要求请求头 X-Collector-Token 精确匹配（恒定时间比较）；
+// 未配置时仅允许回环地址访问，非回环一律 401。
+func (s *Server) apiAuthorized(r *http.Request) bool {
+	if s.adminToken != "" {
+		provided := r.Header.Get("X-Collector-Token")
+		return subtle.ConstantTimeCompare([]byte(provided), []byte(s.adminToken)) == 1
+	}
+	return loopbackAddr(r.RemoteAddr)
+}
+
+// unauthorizedReason 返回 401 的错误说明。
+func (s *Server) unauthorizedReason(r *http.Request) string {
+	if s.adminToken == "" && !loopbackAddr(r.RemoteAddr) {
+		return "未授权：必须在配置中设置 admin_token 才能远程访问管理 API"
+	}
+	return "未授权：X-Collector-Token 缺失或不匹配"
+}
+
+// loopbackAddr 判断来源地址（host:port）是否为回环地址。
+// 兼容 IPv4-mapped IPv6（如 ::ffff:127.0.0.1）与无端口的裸地址。
+func loopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func (s *Server) TLSConfig(base *tls.Config) *tls.Config {

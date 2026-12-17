@@ -16,6 +16,9 @@ import (
 func main() {
 	configPath := flag.String("config", "configs/webserver.yaml", "path to webserver config")
 	flag.Parse()
+	// 密钥统一从仓库根目录 .env / 环境变量注入（评审 P0：yaml 不再保存任何密钥明文），
+	// 必须在 LoadConfig 之前加载，环境变量覆盖才能生效。
+	app.LoadDotEnv()
 	cfg, err := app.LoadConfig(*configPath)
 	if err != nil {
 		log.Fatal(err)

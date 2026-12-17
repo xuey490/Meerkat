@@ -5,6 +5,7 @@
 | `-out` | `certs` | 输出目录 |
 | `-dns` | `localhost,monitor.company.example` | Server 证书 DNS SAN |
 | `-ip` | `127.0.0.1,::1` | Server 证书 IP SAN |
+| `-agent-id` | 空（CN 为 `monitor-agent`） | Client 证书 CN；传该机的 agent_id 即为每台机器签发独立证书（见下文「每台 Agent 独立证书」） |
 
 生成文件共 6 个：
 
@@ -59,11 +60,39 @@ monitor/scripts/cert/
 
 ---
 
+## 每台 Agent 独立证书（推荐）
+
+默认用法生成的 `client.pem` 是全网共用的一张（CN 固定为 `monitor-agent`），任何拿到它的
+主机都能伪装成任意 Agent。更安全的做法是用 `-agent-id` 为每台被监控机签发独立证书，
+让中心按证书身份绑定主机：
+
+1. 在 client 目录下为每台机器分别签发，`-agent-id` 传该机稳定的 agent_id（生成的
+   client 证书 CN 即为该值）：
+
+   ```bash
+   cd /path/to/monitor/client
+
+   # 为 web-01 这台机器签发独立证书（-ip 仍按中心 Collector 的监听地址填写）
+   go run ./cmd/certgen -out certs/web-01 -agent-id "web-01" -ip "127.0.0.1,192.168.1.100"
+   ```
+
+2. 把该输出目录下的 `ca.pem`、`client.pem`、`client-key.pem` 分发到对应主机（`ca-key.pem`
+   仍然留在签发机上），并在该机的 agent.yaml 中确认 `agent_id` 与证书 CN 一致。
+
+3. 中心侧在 `server.local.yaml` 中开启 `tls.enforce_agent_identity: true`。开启后
+   Collector 会校验客户端证书的 CN 必须等于该连接上报的 agent_id，不一致（或仍使用
+   共用的 `monitor-agent` 证书）则拒绝注册。
+
+注意：**共用单张 `client.pem` 的部署模式必须保持 `tls.enforce_agent_identity` 关闭**，
+否则所有 Agent 都会因 CN 不匹配被拒绝注册（表现为 Agent 反复重连、握手失败）。
+
+---
+
 ## 关键注意事项
 
 1. **Server 证书的 SAN 必须包含 Collector 的监听地址**。如果 Agent 通过 `192.168.1.100:9500` 连接，那 Server 证书必须有 `192.168.1.100` 这个 IP SAN。
 
-2. **`-ip` 参数只影响 server 证书**。client 证书没有 SAN 限制，所有 Agent 可以共用同一张 `client.pem`。
+2. **`-ip` 参数只影响 server 证书**。client 证书没有 SAN 限制，所有 Agent 可以共用同一张 `client.pem`；但更推荐每台机器独立签发（`-agent-id`，见上文「每台 Agent 独立证书」）。
 
 3. **`ca-key.pem` 是 CA 根私钥**，只能在生成证书的环境中保留，不要复制到任何服务器或提交到 git。
 

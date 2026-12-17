@@ -23,3 +23,9 @@ tls:
   ca_file: "client/certs/ca.pem"
   cert_file: "client/certs/server.pem"
   key_file: "client/certs/server-key.pem"
+  # 是否强制 mTLS 证书身份绑定（默认关闭）。
+  # 开启后，Agent 在 gRPC 注册（Connect 的 Register 帧 / 主机控制流的 Hello 帧）
+  # 中声明的 agent_id 必须与其 client 证书的 CN 完全一致，否则拒绝注册——防止
+  # 持有任意合法 client 证书的主机冒充其他 agent_id。
+  # 开启前需为每台 Agent 签发 CN=agent_id 的独立证书。
+  enforce_agent_identity: false

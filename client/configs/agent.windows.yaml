@@ -10,6 +10,8 @@ labels:
   role: "replace-role"
 listen_address: "127.0.0.1:9510"
 server_address: "monitor.company.example:443"
+# 调试开关：true 表示关闭 gRPC 加密（明文传输，仅限本地调试）。
+# 开启后 Agent 会在日志与 Register.capabilities 中声明 insecure-transport。
 insecure_tls: false
 # Paths are relative to the process working directory (package root, set by the start scripts);
 # client binary/certs/state live under client/.

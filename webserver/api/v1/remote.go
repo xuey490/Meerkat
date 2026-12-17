@@ -50,7 +50,9 @@ func NewRemoteAPI(service *remote.Service) *RemoteAPI { return &RemoteAPI{remote
 
 // Register 注册远程运维 REST 路由（全部挂在已登录组）。
 func (h *RemoteAPI) Register(group *gin.RouterGroup, guard Guard) {
-	group.GET("/monitor/agents/:id/endpoint", h.Endpoint)
+	// 连接信息读取（评审 P0）：endpoint 返回各主机 SSH/RDP 的 host/port/username 及
+	// 是否存有凭据，属敏感资产信息，不再对全体登录用户开放，与写入/删除同一权限点。
+	group.GET("/monitor/agents/:id/endpoint", guard("monitor:access:manage"), h.Endpoint)
 	group.PUT("/monitor/agents/:id/endpoint", guard("monitor:access:manage"), h.SaveEndpoint)
 	group.DELETE("/monitor/agents/:id/endpoint", guard("monitor:access:manage"), h.DeleteEndpoint)
 	group.POST("/monitor/ssh/ticket", guard("monitor:ssh:connect"), h.SSHTicket)
@@ -691,8 +693,11 @@ func (h *RemoteAPI) SSHWebSocket(c *gin.Context) {
 		}
 
 		// 高危命令拦截：对文本输入做行缓冲检测。
+		// 二进制帧同样纳入检测（评审 P0）：浏览器 xterm 只发文本帧，攻击者可用
+		// 自研 WebSocket 客户端把命令整段放进 BinaryMessage 绕过过滤器——因此
+		// 文本/二进制走同一行缓冲与规则匹配，不再只认 TextMessage。
 		var blocked bool
-		if messageType == websocket.TextMessage {
+		if messageType == websocket.TextMessage || messageType == websocket.BinaryMessage {
 			inputBuf = append(inputBuf, data...)
 			for {
 				idx := bytes.IndexAny(inputBuf, "\r\n")

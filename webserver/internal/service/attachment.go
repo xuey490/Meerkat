@@ -20,6 +20,8 @@ type UploadConfig struct {
 	URLPrefix string
 	// MaxSizeMB 单文件大小上限（MB），<=0 表示不限制。
 	MaxSizeMB int
+	// BlockedExtensions 禁止上传的文件后缀（小写、不带点）；为空时由 LoadConfig 填默认黑名单。
+	BlockedExtensions []string
 }
 
 // AttachmentService 提供附件分类与附件文件的应用服务。
@@ -295,6 +297,11 @@ func (s *AttachmentService) Upload(categoryText, filename string, size int64, sr
 		categoryName = category.CategoryName
 	}
 	originName := util.SafeFileName(filename)
+	// 上传类型黑名单（评审 P0）：阻止可执行/脚本/可内联渲染的主动内容进入上传目录，
+	// 防止 /upload 静态直出被当作存储型 XSS 或钓鱼托管面。
+	if util.IsBlockedSuffix(originName, s.cfg.BlockedExtensions) {
+		return dto.AttachmentItem{}, apperr.Invalid("该文件类型不允许上传")
+	}
 	stored, err := util.SaveLocalFile(s.cfg.Dir, s.cfg.URLPrefix, originName, src)
 	if err != nil {
 		return dto.AttachmentItem{}, apperr.Internal("保存附件失败", err)
@@ -390,15 +397,27 @@ func (s *AttachmentService) Delete(idText string) error {
 
 // DeleteByPath 按存储路径 / 访问地址删除附件，供通用文件接口（/api/v1/files）使用。
 //
+// 归属校验（评审 P0）：普通用户只能删除自己上传的文件；超级管理员可删除任意文件。
+// 需要管理他人附件的管理员应走 /api/v1/attachments/:id（挂 sys:attachment:delete 权限），
+// 避免任意登录用户凭 URL 删除他人文件的水平越权。
+//
 // 参数 Parameters:
 //   - pathText (string): storage_path 或 url。
+//   - operator (*model.SysUser): 当前操作人；nil 视为未登录拒绝。
 //
 // 返回 Returns:
-//   - err (error): 附件不存在或写入失败时返回业务错误。
-func (s *AttachmentService) DeleteByPath(pathText string) error {
+//   - err (error): 附件不存在、无权删除或写入失败时返回业务错误。
+func (s *AttachmentService) DeleteByPath(pathText string, operator *model.SysUser) error {
 	row, err := s.attachments.AttachmentByPath(pathText)
 	if err != nil {
 		return err
+	}
+	if operator == nil {
+		return apperr.Forbidden("登录已过期")
+	}
+	if operator.IsSuper != 1 &&
+		(row.AuditFields.CreatedBy == nil || *row.AuditFields.CreatedBy != operator.ID) {
+		return apperr.Forbidden("只能删除自己上传的文件；如需管理他人附件请使用附件管理功能")
 	}
 	return s.Delete(util.TextID(row.ID))
 }

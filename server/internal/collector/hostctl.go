@@ -182,6 +182,11 @@ func (s *Service) Session(stream collectorv1.HostControl_SessionServer) error {
 		return status.Error(codes.InvalidArgument, "first control message must be hello with agent_id")
 	}
 	agentID := strings.TrimSpace(hello.GetAgentId())
+	// 证书身份绑定：Hello 帧的 agent_id 必须与对端 client 证书 CN 一致，
+	// 否则记录 WARN 并返回错误关闭控制流（尚未注册任何会话，直接退出即可）。
+	if err := s.verifyAgentIdentity(stream.Context(), agentID, "host-control"); err != nil {
+		return err
+	}
 	ctl := newAgentControl(agentID, stream)
 
 	s.ctlMu.Lock()

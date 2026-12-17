@@ -134,25 +134,19 @@ func (s *AuthService) Login(ctx context.Context, req dto.LoginRequest, meta Requ
 	// 归属地查询结果会写入缓存，同 IP 后续登录/操作日志直接命中缓存。
 	location := s.locationOf(ctx, meta.IP)
 	// 锁定检查在查库之前：已锁定的账号与来源 IP 不再消耗数据库查询（也避免用户名枚举）。
-	// 白名单 IP 由 Protection 中间件标记，直接跳过锁定（但成功登录仍会清零账号计数）。
-	if !meta.ProtectionExempt {
-		if status := s.inspectLogin(ctx, username, meta.IP); status.Locked {
-			s.recordLoginLog(meta, location, username, LoginStatusFailed, "账户或来源 IP 已锁定")
-			return dto.LoginResponse{}, &LoginError{Cause: ErrAccountLocked, Info: s.failureInfo(status)}
-		}
+	// 白名单 IP 只豁免 Protection 中间件的速率限制，不豁免登录锁定与失败计数（评审 P0）：
+	// 否则白名单一旦配了大网段（配置示例默认如此），该网段内任意主机可对 admin 无限暴破。
+	if status := s.inspectLogin(ctx, username, meta.IP); status.Locked {
+		s.recordLoginLog(meta, location, username, LoginStatusFailed, "账户或来源 IP 已锁定")
+		return dto.LoginResponse{}, &LoginError{Cause: ErrAccountLocked, Info: s.failureInfo(status)}
 	}
 	user, err := s.auth.UserByUsername(username)
 	if err != nil || bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(req.Password)) != nil {
-		info := LoginFailureInfo{}
-		if !meta.ProtectionExempt {
-			info = s.failureInfo(s.recordLoginFailure(ctx, username, meta.IP, user))
-		}
+		info := s.failureInfo(s.recordLoginFailure(ctx, username, meta.IP, user))
 		s.recordLoginLog(meta, location, username, LoginStatusFailed, "用户名或密码错误")
 		return dto.LoginResponse{}, &LoginError{Cause: ErrBadCredentials, Info: info}
 	}
-	if !meta.ProtectionExempt {
-		s.resetLoginFailures(ctx, username)
-	}
+	s.resetLoginFailures(ctx, username)
 	result, err := s.issueTokens(user, meta, location)
 	if err != nil {
 		return dto.LoginResponse{}, apperr.Internal("生成访问令牌失败", err)
