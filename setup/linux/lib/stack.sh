@@ -221,6 +221,12 @@ cmd_status() {
     echo "控制台：    $(printf '%s' "$addrs" | python3 -c 'import sys,json; print("   ".join("http://%s:%s/" % (a, sys.argv[1]) for a in json.load(sys.stdin)))' "$(state_get consolePort)")"
     local ext; ext=$(printf '%s' "$addrs" | python3 -c 'import sys,json; a=[x for x in json.load(sys.stdin) if x not in ("localhost","127.0.0.1")]; print(" 或 ".join(a) if a else json.loads(sys.argv[1])[0])' "$addrs")
     echo "Agent 接入：${ext}:$(state_get grpcPort)    PostgreSQL：$(state_get pgMode)（$(state_get pgHost):$(state_get pgPort)）"
+    if [ -f "$MON_ROOT/config/INITIAL-ADMIN-PASSWORD.txt" ]; then
+      c_warn "管理员初始密码：config/INITIAL-ADMIN-PASSWORD.txt（首次登录修改密码后请删除该文件）"
+    else
+      echo "管理员密码：不落盘（安装摘要仅展示一次）。忘记时：install.sh --admin-password <新密码> 重置"
+    fi
+    echo "内部密钥：  config/secrets/env-collector / env-webserver（PG/InfluxDB/JWT/凭据加密/管理 API 令牌）"
     local cert="$MON_ROOT/config/certs/server.pem"
     if [ -f "$cert" ]; then
       local days; days=$(cert_days_left "$cert")

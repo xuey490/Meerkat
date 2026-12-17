@@ -447,9 +447,16 @@ function Initialize-InfluxDb {
 
     # ---- 写入两份环境变量文件（守护进程启动子进程时注入）
     $collectorEnv = [ordered]@{ MONITOR_POSTGRES_PASSWORD = [string]$app["password"]; MONITOR_INFLUX_TOKEN = $token }
+    # P0-3：webserver↔collector 管理 API 共用令牌（collector 校验 / webserver 携带）。
+    # 生成一次写入两端，同机也强制鉴权（消除回环裸奔）；重装沿用已有值不轮换。
+    $priorCollectorEnv = Read-SecretTable $files.CollectorEnv
+    $adminToken = [string](Get-MapValue $priorCollectorEnv "MONITOR_COLLECTOR_ADMIN_TOKEN")
+    if (-not $adminToken) { $adminToken = New-RandomToken 48 }
+    $collectorEnv["MONITOR_COLLECTOR_ADMIN_TOKEN"] = $adminToken
     $webEnv = Read-SecretTable $files.WebserverEnv
     $webEnv["MONITOR_POSTGRES_PASSWORD"] = [string]$app["password"]
     $webEnv["MONITOR_INFLUX_TOKEN"] = $token
+    $webEnv["MONITOR_COLLECTOR_ADMIN_TOKEN"] = $adminToken
     Save-JsonObject $files.CollectorEnv $collectorEnv
     Save-JsonObject $files.WebserverEnv $webEnv
     Protect-Directory $Paths.Secrets

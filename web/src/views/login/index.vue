@@ -130,23 +130,6 @@
                 </div>
               </el-form>
 
-              <div class="login-demo">
-                <div class="login-demo__title">
-                  内置演示账号 · 点击直接填入（首次部署密码见服务端配置）
-                </div>
-                <div class="login-demo__accounts">
-                  <button
-                    v-for="account in demoAccounts"
-                    :key="account.username"
-                    type="button"
-                    class="login-demo__chip"
-                    @click="fillDemoAccount(account)"
-                  >
-                    {{ account.label }}
-                  </button>
-                </div>
-              </div>
-
               <div class="login-alt">
                 <div class="login-alt__divider">其他登录方式</div>
                 <div class="login-alt__buttons">
@@ -208,7 +191,9 @@ const LockIcon = markRaw(Lock);
 
 const loginFormData = ref<LoginRequest>({
   username: "admin",
-  password: "Monitor123!",
+  // 出于安全考虑不在前端预填任何密码：部署初始密码见服务端安装摘要或
+  // config/INITIAL-ADMIN-PASSWORD.txt（首登后请立即修改）。
+  password: "",
   captchaId: "",
   captchaCode: "",
   rememberMe: AuthStorage.getRememberMe(),
@@ -223,16 +208,7 @@ const loginRules = computed(() => ({
   captchaCode: [{ required: true, trigger: "blur", message: "请输入验证码" }],
 }));
 
-/** 内置演示账号（由 webserver 种子数据创建，点击填入登录表单） */
-const demoAccounts = [{ username: "admin", password: "Monitor123!", label: "超级管理员 admin" }];
-
-/**
- * 点击演示账号填入账号密码（验证码仍需手动输入）
- */
-function fillDemoAccount(account: { username: string; password: string }): void {
-  loginFormData.value.username = account.username;
-  loginFormData.value.password = account.password;
-}
+/** 内置演示账号提示已移除（评审 P0-1）：初始密码以服务端安装摘要 / INITIAL-ADMIN-PASSWORD.txt 为准 */
 
 /**
  * 获取验证码
@@ -681,43 +657,6 @@ $input-h: 44px;
   text-align: center;
 }
 
-.login-demo {
-  margin-top: 20px;
-
-  &__title {
-    margin-bottom: 10px;
-    font-size: 12px;
-    color: $text-muted;
-  }
-
-  &__accounts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  &__chip {
-    height: 28px;
-    padding: 0 12px;
-    font-size: 12px;
-    color: $text-secondary;
-    cursor: pointer;
-    background: rgb(37 99 235 / 5%);
-    border: 1px solid rgb(37 99 235 / 16%);
-    border-radius: 999px;
-    transition:
-      color 0.2s,
-      background 0.2s,
-      border-color 0.2s;
-
-    &:hover {
-      color: $primary;
-      background: rgb(37 99 235 / 10%);
-      border-color: rgba($primary, 0.4);
-    }
-  }
-}
-
 .login-alt {
   margin-top: 28px;
 
@@ -868,25 +807,6 @@ $input-h: 44px;
   &::before,
   &::after {
     background: rgb(255 255 255 / 12%);
-  }
-}
-
-/* 深色下演示账号用半透明白底 */
-.dark .login-demo {
-  &__title {
-    color: rgb(255 255 255 / 35%);
-  }
-
-  &__chip {
-    color: rgb(255 255 255 / 70%);
-    background: rgb(255 255 255 / 6%);
-    border-color: rgb(255 255 255 / 14%);
-
-    &:hover {
-      color: #fff;
-      background: rgb(255 255 255 / 12%);
-      border-color: rgb(255 255 255 / 28%);
-    }
   }
 }
 

@@ -274,6 +274,7 @@ for b in json.load(sys.stdin).get("buckets", []):
   cat > "$MON_ROOT/config/secrets/env-collector" <<EOF
 MONITOR_POSTGRES_PASSWORD=$appPass
 MONITOR_INFLUX_TOKEN=$token
+MONITOR_COLLECTOR_ADMIN_TOKEN=$(secret_get env-collector.json MONITOR_COLLECTOR_ADMIN_TOKEN)
 EOF
   sync_webserver_env "$appPass" "$token"
   c_ok "InfluxDB 就绪（org=$org bucket=$bucket，业务 Token 已验证）"
@@ -951,6 +952,10 @@ PY
   secret_set env-webserver.json "{'WEBSERVER_JWT_SECRET': '$jwt'}"
   secret_key=$(ensure_secret env-webserver.json WEBSERVER_SECRET_KEY 32)
   secret_set env-webserver.json "{'WEBSERVER_SECRET_KEY': '$secret_key'}"
+  # P0-3：webserver↔collector 管理 API 共用令牌（同机也强制鉴权；重装沿用已有值）
+  admin_token=$(ensure_secret env-collector.json MONITOR_COLLECTOR_ADMIN_TOKEN 48)
+  secret_set env-collector.json "{'MONITOR_COLLECTOR_ADMIN_TOKEN': '$admin_token'}"
+  secret_set env-webserver.json "{'MONITOR_COLLECTOR_ADMIN_TOKEN': '$admin_token'}"
   if [ -n "$MON_ADMIN_PASSWORD" ]; then
     bootstrap="$MON_ADMIN_PASSWORD"
   elif [ "$first_install" = "1" ]; then

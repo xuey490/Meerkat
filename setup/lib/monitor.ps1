@@ -142,6 +142,13 @@ try {
                 Write-Host ""
                 Write-Host "控制台：    $((Get-ConsoleUrls $state) -join '   ')"
                 Write-Host "Agent 接入：$((@($state.serverAddresses) | Where-Object { $_ -ne 'localhost' -and $_ -ne '127.0.0.1' }) -join ' 或 '):$($state.grpcPort)    PostgreSQL：$($state.pgMode)（$($state.pgHost):$($state.pgPort)）"
+                $initialPwdFile = Join-Path $state.root "config\INITIAL-ADMIN-PASSWORD.txt"
+                if (Test-Path -LiteralPath $initialPwdFile) {
+                    Write-WarnM "管理员初始密码：$initialPwdFile（首次登录修改密码后请删除该文件）"
+                } else {
+                    Write-Host "管理员密码：不落盘（安装摘要仅展示一次）。忘记时：install.ps1 -AdminPassword <新密码> 重置"
+                }
+                Write-Host "内部密钥：  config\secrets\env-collector.json / env-webserver.json（PG/InfluxDB/JWT/凭据加密/管理 API 令牌）"
                 $serverCert = Join-Path $state.root "config\certs\server.pem"
                 if (Test-Path -LiteralPath $serverCert) {
                     $certInfo = Get-CertificateInfo $serverCert
