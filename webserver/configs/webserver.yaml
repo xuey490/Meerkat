@@ -149,9 +149,17 @@ upload:
 #               放仓库根目录 .env（WEBSERVER_SECRET_KEY），必须与 jwt.secret 相互独立；
 #               留空将拒绝启动（不再回退 jwt.secret）。
 #   recording_dir：SSH 会话录像（asciinema v2）目录，按日期分子目录存放。
+#   ssh_host_key_policy：SSH 主机密钥校验策略（评审 P1-4）。
+#               tofu（默认）—— 首次连接自动记录主机指纹，之后指纹不符即拒绝连接，
+#               防止中间人（MITM）；主机重装后需删除 pins 文件中对应记录重新建立信任。
+#               insecure —— 不校验主机密钥（旧行为），存在 MITM 风险，仅显式配置才降级，
+#               启动时会打 WARN 留痕。
+#   ssh_host_pins_file：主机指纹信任记录文件路径；留空默认 logs/ssh-host-pins.json。
 remote:
   secret_key: ""
   recording_dir: "logs/ssh-recordings"
+  ssh_host_key_policy: "tofu"
+  # ssh_host_pins_file: "logs/ssh-host-pins.json"
 
 # 远程桌面：浏览器内直接操作 Windows 3389（RDP）/ VNC 桌面。
 #

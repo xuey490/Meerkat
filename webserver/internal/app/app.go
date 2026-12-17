@@ -61,8 +61,10 @@ type App struct {
 	router *gin.Engine
 	// events SSE 事件中心。
 	events *eventhub.Hub
-	// captcha 登录验证码仓储；nil 表示未初始化。
-	captcha *captcha.Store
+	// captcha 登录验证码仓储（进程内或 Redis 实现，评审 P1-9）；nil 表示未初始化。
+	captcha captcha.Store
+	// sessionRedis 验证码与 WS 票据共用的 Redis 客户端；nil 表示未启用 Redis。
+	sessionRedis *redis.Client
 	// monitor 监控查询服务（后台推送需要）。
 	monitor *monitor.Service
 	// remote 远程运维服务（SSH/RDP 连接配置与会话审计）。
@@ -171,6 +173,20 @@ func New(cfg Config) (*App, error) {
 		_ = zapLog.Sync()
 		return nil, err
 	}
+	// SSH 主机密钥 TOFU（评审 P1-4）：默认加载 pins 文件注入 remote 服务与事件中心
+	// 处置执行器（五处 SSH 连接点共用同一份指纹记录与策略）；只有显式配置
+	// remote.ssh_host_key_policy=insecure（config 归一化后保留原值）才跳过校验。
+	var sshHostPins *remote.SSHHostPins
+	if cfg.Remote.SSHHostKeyPolicy == remote.SSHHostKeyPolicyInsecure {
+		zapLog.Warn("SSH 主机密钥校验已关闭（remote.ssh_host_key_policy=insecure）", zap.String("risk", "MITM"))
+	} else {
+		sshPinsFile, err := filepath.Abs(cfg.Remote.SSHHostPinsFile)
+		if err != nil {
+			_ = zapLog.Sync()
+			return nil, err
+		}
+		sshHostPins = remote.NewSSHHostPins(sshPinsFile)
+	}
 	guacOptions := remote.GuacOptions{
 		VNCMode:           cfg.Guac.VNCMode,
 		VncPinsFile:       vncPinsFile,
@@ -187,6 +203,8 @@ func New(cfg Config) (*App, error) {
 		)
 	}
 	app.remote = remote.New(monitorDB, cfg.Remote.SecretKey, recordingDir, guacOptions)
+	// SSH 主机密钥策略注入：pins 为 nil 即 insecure（不校验）。
+	app.remote.SetSSHHostPins(sshHostPins)
 	// Agent 主机控制通道（SSH 未配置时的降级路径）：经 Collector 管理 API 桥接到 Agent 本机。
 	app.remote.SetAgentControl(remote.NewAgentControlClient(
 		cfg.Collector.AdminURL, cfg.Collector.InsecureTLS, cfg.Collector.TimeoutSeconds, cfg.Collector.AdminToken))
@@ -317,6 +335,11 @@ func New(cfg Config) (*App, error) {
 		Creds:     app.remote,
 		AgentExec: app.remote,
 	})
+	// 事件中心处置动作的 SSH 连接复用同一份主机指纹记录（TOFU，评审 P1-4）；
+	// insecure 策略下 sshHostPins 为 nil，不注入即保留旧行为（不校验）。
+	if app.eventCenter.Exec != nil && sshHostPins != nil {
+		app.eventCenter.Exec.SetHostKeyCallback(sshHostPins.HostKeyCallback())
+	}
 	if err := eventcenter.Migrate(monitorDB); err != nil {
 		app.Close()
 		return nil, err
@@ -427,12 +450,51 @@ func New(cfg Config) (*App, error) {
 	// 按 dedup_key 限流（未闭合前不重复分析）；复用同一条分析管线。
 	wireAlertAutoAnalysis(app.resourceAlert, app.aiSvc)
 	// 放在 migrate 之后：此后的 New 无错误返回路径，避免清理协程泄漏。
-	app.captcha = captcha.New(cfg.Captcha.Length,
-		time.Duration(cfg.Captcha.TTLSeconds)*time.Second, cfg.Captcha.MaxItems)
+	// 验证码与 WS 票据（评审 P1-9）：Redis 启用且可达时两个存储都走 Redis
+	// （多实例部署共享「一次性」语义）；否则退化为进程内实现，接口不变。
+	app.sessionRedis = app.newSessionRedisClient()
+	if app.sessionRedis != nil {
+		app.captcha = captcha.NewRedisStore(app.sessionRedis, cfg.Cache.Prefix,
+			cfg.Captcha.Length, time.Duration(cfg.Captcha.TTLSeconds)*time.Second)
+		app.remote.SetTicketStore(remote.NewRedisTicketStore(app.sessionRedis, cfg.Cache.Prefix))
+		zapLog.Info("验证码与连接票据已启用 Redis 存储（多实例共享）", zap.String("prefix", cfg.Cache.Prefix))
+	} else {
+		app.captcha = captcha.NewMemoryStore(cfg.Captcha.Length,
+			time.Duration(cfg.Captcha.TTLSeconds)*time.Second, cfg.Captcha.MaxItems)
+	}
 	app.businessCache = app.newBusinessCache()
 	app.locations = app.newIPLocator()
 	app.router = app.newRouter()
 	return app, nil
+}
+
+// newSessionRedisClient 创建验证码与 WS 票据共用的 Redis 客户端。
+//
+// 装配策略（评审 P1-9）：redis.enabled=true 且启动时 PING 可达才返回客户端
+// （登录验证码与票据是关键路径，启动期就确认可用性，避免「配了 Redis 却在
+// 静默降级」）；未启用或不可达时返回 nil，两个存储退化为进程内实现。
+//
+// 返回 Returns:
+//   - client (*redis.Client): Redis 客户端；未启用或不可达时为 nil。
+func (a *App) newSessionRedisClient() *redis.Client {
+	if !a.cfg.Redis.Enabled {
+		return nil
+	}
+	client := redisx.NewClient(redisx.Config{
+		Addr:     a.cfg.Redis.Addr,
+		Username: a.cfg.Redis.Username,
+		Password: a.cfg.Redis.Password,
+		DB:       a.cfg.Redis.DB,
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := client.Ping(ctx).Err(); err != nil {
+		slog.Warn("Redis 不可达，验证码与连接票据退化为进程内存储（多实例部署时请修复 redis 配置，"+
+			"否则登录验证码/票据会随机失败）", "addr", a.cfg.Redis.Addr, "error", err)
+		_ = client.Close()
+		return nil
+	}
+	return client
 }
 
 // newBusinessCache 创建业务缓存：配置了 Redis 就走 Redis，否则退化为进程内 TTL 缓存。
@@ -742,6 +804,11 @@ func (a *App) Close() {
 	if a.captcha != nil {
 		a.captcha.Close()
 		a.captcha = nil
+	}
+	if a.sessionRedis != nil {
+		// RedisStore.Close 已关过同一连接，这里兜底幂等关闭（MemoryStore 后端也走这里）。
+		_ = a.sessionRedis.Close()
+		a.sessionRedis = nil
 	}
 	if a.caches != nil {
 		a.caches.Close()

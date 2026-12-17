@@ -26,7 +26,7 @@ web/dist/
 logs/
 *.log
 *.err.log
-state/
+/state/
 data/
 upload/
 *.db

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/company/monitor-webserver/internal/app"
 )
@@ -39,7 +40,17 @@ func main() {
 	go application.RunMCPReconciler(ctx)
 	go application.RunEventCenter(ctx)
 
-	server := &http.Server{Addr: cfg.HTTPAddress, Handler: application.Router()}
+	// http.Server 超时（评审 P1-10）：只设置「安全且无副作用」的两项——
+	//   ReadHeaderTimeout 防慢速请求占用连接（slowloris）；
+	//   IdleTimeout 回收空闲长连接。
+	// 刻意不设置 ReadTimeout / WriteTimeout：本服务承载 WebSocket（SSH/RDP 终端）
+	// 与 SSE 长连接，这两个超时会在长连接存活期间掐断流，终端会话会被莫名断开。
+	server := &http.Server{
+		Addr:              cfg.HTTPAddress,
+		Handler:           application.Router(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
 	go func() {
 		<-ctx.Done()
 		_ = server.Shutdown(context.Background())

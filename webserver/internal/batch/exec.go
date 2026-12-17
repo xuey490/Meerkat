@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -135,12 +134,15 @@ func normalizeScriptType(value string) string {
 }
 
 // randomToken 生成临时脚本文件名用的随机串。
-func randomToken() string {
+//
+// 随机源失败直接报错，不再降级为时间戳（评审 P1-7）：脚本落在目标机的共享
+// 临时目录，可预测的文件名会引入符号链接竞态/抢先覆盖的风险。
+func randomToken() (string, error) {
 	buf := make([]byte, 6)
 	if _, err := rand.Read(buf); err != nil {
-		return strconv.FormatInt(time.Now().UnixNano(), 36)
+		return "", fmt.Errorf("生成临时脚本名失败: %w", err)
 	}
-	return hex.EncodeToString(buf)
+	return hex.EncodeToString(buf), nil
 }
 
 // buildScriptPath 按系统生成临时脚本路径。
@@ -186,7 +188,11 @@ func (s *Service) execOnAgent(osType string, taskID uint, target TargetAgent, sc
 	started := time.Now()
 	defer func() { item.DurationMs = time.Since(started).Milliseconds() }()
 
-	token := randomToken()
+	token, tokenErr := randomToken()
+	if tokenErr != nil {
+		item.Error = tokenErr.Error()
+		return item
+	}
 	scriptPath := buildScriptPath(osType, token, scriptType)
 
 	// Windows 临时目录需要先创建；Linux 使用已存在的 /tmp。

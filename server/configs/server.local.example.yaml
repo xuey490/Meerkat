@@ -12,6 +12,17 @@ postgres:
   password: "postgres"
   database: "postgres"
   ssl_mode: "disable"
+  # 连接池上限（不配置时的默认值）。
+  max_open_conns: 20
+  max_idle_conns: 5
+  # 连接最长复用时长（秒）。
+  conn_max_lifetime_seconds: 1800
+
+# outbox_events 可靠投递参数。
+outbox:
+  # 认领超时回收（秒）：claimed_at 超过该时长的 outbox 事件视为上次
+  # worker 已死，可被重新认领（默认 300 = 5 分钟）。
+  claim_timeout_seconds: 300
 
 influx:
   url: "http://localhost:8086"

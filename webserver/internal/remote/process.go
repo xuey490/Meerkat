@@ -88,9 +88,10 @@ func (s *Service) RunCommand(agentID, command string, timeout time.Duration) (st
 		return "", err
 	}
 	config := &ssh.ClientConfig{
-		User:            username,
-		Auth:            auth,
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		User: username,
+		Auth: auth,
+		// 主机密钥 TOFU 校验（评审 P1-4）：与终端模块共用同一份指纹记录。
+		HostKeyCallback: s.sshHostKeyCallback(),
 		Timeout:         commandDialTimeout,
 	}
 	addr := net.JoinHostPort(host, strconv.Itoa(port))

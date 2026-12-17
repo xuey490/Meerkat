@@ -23,6 +23,7 @@ type Config struct {
 	// 设置 admin_token），不会以未认证状态暴露给远程调用方。
 	AdminToken string         `yaml:"admin_token"`
 	Postgres   PostgresConfig `yaml:"postgres"`
+	Outbox     OutboxConfig   `yaml:"outbox"`
 	Influx     InfluxConfig   `yaml:"influx"`
 	TLS        TLSConfig      `yaml:"tls"`
 }
@@ -34,6 +35,20 @@ type PostgresConfig struct {
 	Password string `yaml:"password"`
 	Database string `yaml:"database"`
 	SSLMode  string `yaml:"ssl_mode"`
+	// MaxOpenConns 连接池最大打开连接数（0 走默认 20）。
+	MaxOpenConns int `yaml:"max_open_conns"`
+	// MaxIdleConns 连接池最大空闲连接数（0 走默认 5）。
+	MaxIdleConns int `yaml:"max_idle_conns"`
+	// ConnMaxLifetimeSeconds 连接最长复用时长（秒，0 走默认 1800 = 30 分钟）。
+	ConnMaxLifetimeSeconds int `yaml:"conn_max_lifetime_seconds"`
+}
+
+// OutboxConfig 是 outbox_events 可靠投递的可调参数。
+type OutboxConfig struct {
+	// ClaimTimeoutSeconds 认领超时回收（秒，默认 300 = 5 分钟）：
+	// claimed_at 超过该时长的 outbox 事件视为上次 worker 已死，
+	// 可被重新认领，避免 worker 崩溃后事件永久卡在 claimed 状态。
+	ClaimTimeoutSeconds int `yaml:"claim_timeout_seconds"`
 }
 
 type InfluxConfig struct {
@@ -100,6 +115,18 @@ func (c *Config) setDefaults() {
 	}
 	if c.Postgres.Database == "" {
 		c.Postgres.Database = "postgres"
+	}
+	if c.Postgres.MaxOpenConns == 0 {
+		c.Postgres.MaxOpenConns = 20
+	}
+	if c.Postgres.MaxIdleConns == 0 {
+		c.Postgres.MaxIdleConns = 5
+	}
+	if c.Postgres.ConnMaxLifetimeSeconds == 0 {
+		c.Postgres.ConnMaxLifetimeSeconds = 1800
+	}
+	if c.Outbox.ClaimTimeoutSeconds == 0 {
+		c.Outbox.ClaimTimeoutSeconds = 300
 	}
 }
 

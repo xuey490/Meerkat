@@ -85,8 +85,8 @@ type Service struct {
 	key []byte
 	// recordingDir SSH 会话录像文件目录（绝对路径，asciinema v2 cast）。
 	recordingDir string
-	// tickets 一次性连接票据仓库。
-	tickets *TicketStore
+	// tickets 一次性连接票据仓库（进程内或 Redis 实现，评审 P1-9）。
+	tickets TicketStore
 	// guac 远程桌面（guacd）参数。
 	guac GuacOptions
 	// serviceCache 服务列表缓存（见 listcache.go）。
@@ -99,6 +99,8 @@ type Service struct {
 	vncs *liveVNCs
 	// agentCtl Collector 主机控制客户端（SSH 未配置时的降级通道）；nil 表示未配置。
 	agentCtl *AgentControlClient
+	// sshPins SSH 主机密钥信任记录（TOFU）；nil 表示不校验（insecure 策略）。
+	sshPins *SSHHostPins
 }
 
 // New 创建远程运维服务。
@@ -115,12 +117,16 @@ func New(db *gorm.DB, secretText, recordingDir string, guac GuacOptions) *Servic
 	service := &Service{
 		db:           db,
 		recordingDir: recordingDir,
-		tickets:      NewTicketStore(),
+		tickets:      NewMemoryTicketStore(),
 		guac:         guac,
 		serviceCache: newListCache[ServiceUnit](serviceListTTL),
 		processCache: newListCache[ProcessInfo](processListTTL),
 		terminals:    newLiveTerminals(),
 		vncs:         newLiveVNCs(),
+		// 安全默认（评审 P1-4）：未显式装配 pins 文件时仍按 TOFU 语义在内存中
+		// 记录并校验指纹；生产装配（app.go）会用 remote.ssh_host_pins_file 覆盖，
+		// 显式 insecure 策略才通过 SetSSHHostPins(nil) 关闭校验。
+		sshPins: NewSSHHostPins(""),
 	}
 	if strings.TrimSpace(secretText) != "" {
 		service.key = DeriveKey(secretText)
@@ -134,6 +140,20 @@ func New(db *gorm.DB, secretText, recordingDir string, guac GuacOptions) *Servic
 //   - client (*AgentControlClient): 控制客户端；nil 表示不启用 Agent 降级通道。
 func (s *Service) SetAgentControl(client *AgentControlClient) {
 	s.agentCtl = client
+}
+
+// SetTicketStore 替换一次性票据仓库。
+//
+// 多实例部署时由 app 装配层注入 Redis 实现（NewRedisTicketStore），
+// 让「REST 换票据 → WS 握手消费」可以落到不同实例（评审 P1-9）。
+//
+// 参数 Parameters:
+//   - store (TicketStore): 票据仓库；nil 会被忽略（保持当前实现）。
+func (s *Service) SetTicketStore(store TicketStore) {
+	if store == nil {
+		return
+	}
+	s.tickets = store
 }
 
 // HasEnabledSSHEndpoint 判断资产是否存在「已启用」的 SSH 连接配置。
@@ -474,14 +494,26 @@ func (s *Service) IssueSSHTicket(agentID, operator string) (string, error) {
 		// 没有 SSH 配置：尝试降级到 Agent 本机 pty 控制通道（需 Agent 在线且已升级）。
 		available, availableErr := s.AgentControlAvailable(agentID)
 		if availableErr == nil && available {
-			return s.tickets.Issue(agentID, operator, ProtocolSSH), nil
+			return s.issueTicket(agentID, operator, ProtocolSSH)
 		}
 		return "", apperr.NotFound("该服务器尚未配置 SSH 连接，且 Agent 控制通道不可用（请确认 Agent 在线并已升级，或在「连接信息」中添加 SSH 配置）")
 	}
 	if !endpoint.Enabled {
 		return "", apperr.Forbidden("该服务器的 SSH 连接已停用")
 	}
-	return s.tickets.Issue(agentID, operator, ProtocolSSH), nil
+	return s.issueTicket(agentID, operator, ProtocolSSH)
+}
+
+// issueTicket 签发一张连接票据，并把签发失败归一为「内部错误」（HTTP 500）。
+//
+// 票据是 WS 握手的唯一凭证：随机源或 Redis 异常时宁可让签发失败，
+// 也绝不返回可预测的票据（评审 P1-7 / P1-9）。
+func (s *Service) issueTicket(agentID, operator, protocol string) (string, error) {
+	token, err := s.tickets.Issue(agentID, operator, protocol)
+	if err != nil {
+		return "", apperr.Internal("生成连接票据失败，请稍后重试", err)
+	}
+	return token, nil
 }
 
 // IssueRemoteTicket 为资产的远程桌面连接（RDP / VNC）签发一次性 WS 票据。
@@ -515,7 +547,11 @@ func (s *Service) IssueRemoteTicket(agentID, protocol, operator string) (string,
 	if !endpoint.Enabled {
 		return "", "", apperr.Forbidden("该服务器的 " + strings.ToUpper(endpoint.Protocol) + " 连接已停用")
 	}
-	return s.tickets.Issue(agentID, operator, endpoint.Protocol), endpoint.Protocol, nil
+	token, err := s.issueTicket(agentID, operator, endpoint.Protocol)
+	if err != nil {
+		return "", "", err
+	}
+	return token, endpoint.Protocol, nil
 }
 
 // remoteDesktopEndpoint 取资产在目标协议下的远程桌面配置。

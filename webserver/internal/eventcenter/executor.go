@@ -41,11 +41,22 @@ const agentExecTimeout = 30 * time.Second
 type SSHExecutor struct {
 	creds     CredentialProvider
 	agentExec AgentExecProvider
+	// hostKey SSH 主机密钥校验回调（TOFU，由 app 层注入 remote 的指纹记录）；
+	// nil 表示不校验（insecure 策略）。
+	hostKey gossh.HostKeyCallback
 }
 
 // NewSSHExecutor 创建远程执行器。
 func NewSSHExecutor(creds CredentialProvider) *SSHExecutor {
 	return &SSHExecutor{creds: creds}
+}
+
+// SetHostKeyCallback 注入 SSH 主机密钥校验回调（与远程终端模块共用同一份 TOFU 指纹记录）。
+//
+// 参数 Parameters:
+//   - cb (gossh.HostKeyCallback): 回调；nil 表示跳过校验。
+func (e *SSHExecutor) SetHostKeyCallback(cb gossh.HostKeyCallback) {
+	e.hostKey = cb
 }
 
 // SetAgentExec 注入 Agent 主机控制通道（未配置 SSH 连接时的降级执行通道）。
@@ -98,10 +109,15 @@ func (e *SSHExecutor) runSSH(agentID, command string) (*ExecResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	hostKey := e.hostKey
+	if hostKey == nil {
+		// 未注入回调（insecure 策略）：保留旧行为，仅显式降级可达此分支。
+		hostKey = gossh.InsecureIgnoreHostKey()
+	}
 	cfg := &gossh.ClientConfig{
 		User:            username,
 		Auth:            auth,
-		HostKeyCallback: gossh.InsecureIgnoreHostKey(), // 与终端模块一致：内网资产按地址直连
+		HostKeyCallback: hostKey, // 主机密钥 TOFU 校验（评审 P1-4），与终端模块同一份指纹记录
 		Timeout:         10 * time.Second,
 	}
 	client, err := gossh.Dial("tcp", net.JoinHostPort(host, fmt.Sprintf("%d", port)), cfg)

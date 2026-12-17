@@ -2,8 +2,10 @@ package collector
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -41,6 +43,15 @@ func (s *Service) handlePerception(batch *collectorv1.PerceptionBatch) error {
 		evidence := sig.GetEvidenceJson()
 		if len(evidence) > maxPerceptionEvidence {
 			evidence = evidence[:maxPerceptionEvidence]
+		}
+		// P1-8：evidence_json 直通入库，非法 JSON 会在下游 jsonb/text 解析时
+		// 打断整批 INSERT。截断本身也可能把合法 JSON 切坏，所以校验放在
+		// 截断之后：非法记 WARN 并置空丢弃该字段，不拒绝整条信号。
+		// （SavePerceptionSignals 入库前还有一道兜底校验。）
+		if strings.TrimSpace(evidence) != "" && !json.Valid([]byte(evidence)) {
+			slog.Warn("perception evidence json invalid after truncation, dropped",
+				"agent_id", batch.GetAgentId(), "signal_id", sig.GetId(), "bytes", len(evidence))
+			evidence = ""
 		}
 		rows = append(rows, &state.PerceptionSignalRow{
 			AgentID:  batch.GetAgentId(),

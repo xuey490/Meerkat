@@ -121,6 +121,8 @@ message MetricBatch {
   string boot_id = 2;
   uint64 sequence = 3;
   int64 collected_at_unix_nano = 4;
+  // 内容为 InfluxDB line protocol，字段名按 gzip 契约：首选 gzip 压缩发送；
+  // 服务端按 magic bytes（0x1f 0x8b）自适应，兼容未压缩的旧客户端（原样写入）。
   bytes gzip_line_protocol = 5;
 }
 

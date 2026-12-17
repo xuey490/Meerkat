@@ -108,6 +108,20 @@ func (s *Service) verifyAgentIdentity(ctx context.Context, agentID, source strin
 // agentStreamLimit 是单条 Agent 流发送队列的缓冲深度（防慢消费拖垮调用方）。
 const agentStreamLimit = 16
 
+// localConfigVersion 是当前下发的基线配置版本（与 client 侧 config_version 一致）。
+// 版本固定为 local-1；未来引入动态配置时，只需改这里并让配置帧随版本变化重发。
+const localConfigVersion = "local-1"
+
+// configFrame 构造基线配置帧（与扫描下发共用同一发送队列，单写者模型）。
+func configFrame() *collectorv1.ServerMessage {
+	return &collectorv1.ServerMessage{
+		ConfigVersion:            localConfigVersion,
+		BacklogMaxBytesPerSecond: 1 << 20,
+		BacklogMaxBatches:        10,
+		BacklogMaxParallel:       1,
+	}
+}
+
 func (s *Service) Connect(stream grpc.BidiStreamingServer[collectorv1.AgentMessage, collectorv1.ServerMessage]) error {
 	var agentID string
 	// 单写者模型：本循环与扫描下发都只往队列投递，唯一的 Send 发生在这里。
@@ -129,6 +143,12 @@ func (s *Service) Connect(stream grpc.BidiStreamingServer[collectorv1.AgentMessa
 			s.logger.Warn("agent stream sender stopped", "agent_id", agentID, "error", err)
 		}
 	}()
+	// P1-6：配置帧每条流只在注册成功后发送一次。旧实现对 Recv 到的每条消息
+	//（含每条心跳/指标）都投递一次配置帧，纯 spam。lastConfigVersion 记录
+	// 已发送的版本，后续仅当版本变化才重发（当前版本固定 local-1，
+	// 等价于只发一次）。
+	registered := false
+	lastConfigVersion := ""
 	for {
 		message, err := stream.Recv()
 		if err != nil {
@@ -145,22 +165,20 @@ func (s *Service) Connect(stream grpc.BidiStreamingServer[collectorv1.AgentMessa
 				return err
 			}
 			s.registerStream(agentID, sendCh)
+			registered = true
 		}
 		if err := s.handle(message); err != nil {
 			s.logger.Warn("reject agent message", "error", err)
 			return err
 		}
-		// 基线配置与扫描下发共用同一队列（单写者），不再内联 Send。
-		select {
-		case sendCh <- &collectorv1.ServerMessage{
-			ConfigVersion:            "local-1",
-			BacklogMaxBytesPerSecond: 1 << 20,
-			BacklogMaxBatches:        10,
-			BacklogMaxParallel:       1,
-		}:
-		default:
-			// 队列满说明 Agent 侧已停滞，继续收包意义有限。
-			return fmt.Errorf("agent %s 发送队列已满，终止会话", agentID)
+		if registered && lastConfigVersion != localConfigVersion {
+			select {
+			case sendCh <- configFrame():
+				lastConfigVersion = localConfigVersion
+			default:
+				// 队列满说明 Agent 侧已停滞，继续收包意义有限。
+				return fmt.Errorf("agent %s 发送队列已满，终止会话", agentID)
+			}
 		}
 		printAcceptedMessage(message)
 	}
@@ -241,33 +259,45 @@ func (s *Service) handle(message *collectorv1.AgentMessage) error {
 		}, time.Now().UTC())
 	case *collectorv1.AgentMessage_Heartbeat:
 		heartbeat := payload.Heartbeat
-		if err := s.store.UpdateHeartbeatDetails(heartbeat.GetAgentId(), heartbeat.GetBootId(),
-			heartbeat.GetSequence(), heartbeat.GetQueueBytes(),
-			heartbeat.GetDroppedMetricBatches(), heartbeat.GetTelegrafRunning(),
-			heartbeat.GetTelegrafPid(), time.Unix(0, heartbeat.GetAgentStartedAtUnixNano()).UTC(),
-			heartbeat.GetAgentMemoryBytes(), heartbeat.GetAgentGoroutines(),
-			heartbeat.GetQueueCapacityBytes(), heartbeat.GetQueueUsagePercent(),
-			heartbeat.GetQueueAlertLevel(), heartbeat.GetOsVersion(),
-			time.Unix(0, heartbeat.GetSystemTimeUnixNano()).UTC(),
-			heartbeat.GetMemoryTotalBytes(), heartbeat.GetMemoryUsedBytes(),
-			heartbeat.GetProcessCount(), heartbeat.GetListeningPortCount(),
-			heartbeat.GetLoad1(), heartbeat.GetSystemUptimeSeconds(),
-			heartbeat.GetCpuModel(), heartbeat.GetPhysicalCpuCores(), heartbeat.GetLogicalCpuCores(),
-			heartbeat.GetHardwareTemperatureC(), processSnapshots(heartbeat.GetProcesses()),
-			temperatureSnapshots(heartbeat.GetTemperatures()),
-			heartbeat.GetEventMetricsJson(),
-			time.Now().UTC()); err != nil {
-			return err
-		}
-		if err := s.store.UpdateChangeSources(heartbeat.GetAgentId(), heartbeat.GetChangeSourcesJson()); err != nil {
-			s.logger.Warn("update change sources failed", "agent_id", heartbeat.GetAgentId(), "error", err)
-		}
-		if err := s.store.UpdatePerceptionCapabilities(heartbeat.GetAgentId(), heartbeat.GetPerceptionCapabilitiesJson()); err != nil {
-			s.logger.Warn("update perception capabilities failed", "agent_id", heartbeat.GetAgentId(), "error", err)
-		}
-		return s.store.UpdateTelegrafState(heartbeat.GetAgentId(),
-			heartbeat.GetTelegrafState(), heartbeat.GetTelegrafVersion(),
-			time.Unix(0, heartbeat.GetTelegrafLastMetricUnixNano()).UTC())
+		// P1-4：心跳的 4 类写库（详情/变更源/感知能力/telegraf 状态）原来
+		// 是 4 次独立 UPDATE，中途失败会留下半套心跳状态；现在包进单个
+		// 事务（ApplyHeartbeat），整体成功或整体回滚，失败终止该流由 Agent 重连重报。
+		return s.store.ApplyHeartbeat(state.HeartbeatUpdate{
+			AgentID:                    heartbeat.GetAgentId(),
+			BootID:                     heartbeat.GetBootId(),
+			Sequence:                   heartbeat.GetSequence(),
+			QueueBytes:                 heartbeat.GetQueueBytes(),
+			DroppedBatches:             heartbeat.GetDroppedMetricBatches(),
+			TelegrafRunning:            heartbeat.GetTelegrafRunning(),
+			TelegrafPID:                heartbeat.GetTelegrafPid(),
+			AgentStartedAt:             time.Unix(0, heartbeat.GetAgentStartedAtUnixNano()).UTC(),
+			AgentMemoryBytes:           heartbeat.GetAgentMemoryBytes(),
+			AgentGoroutines:            heartbeat.GetAgentGoroutines(),
+			QueueCapacityBytes:         heartbeat.GetQueueCapacityBytes(),
+			QueueUsagePercent:          heartbeat.GetQueueUsagePercent(),
+			QueueAlertLevel:            heartbeat.GetQueueAlertLevel(),
+			OSVersion:                  heartbeat.GetOsVersion(),
+			SystemTime:                 time.Unix(0, heartbeat.GetSystemTimeUnixNano()).UTC(),
+			MemoryTotalBytes:           heartbeat.GetMemoryTotalBytes(),
+			MemoryUsedBytes:            heartbeat.GetMemoryUsedBytes(),
+			ProcessCount:               heartbeat.GetProcessCount(),
+			ListeningPortCount:         heartbeat.GetListeningPortCount(),
+			Load1:                      heartbeat.GetLoad1(),
+			SystemUptimeSeconds:        heartbeat.GetSystemUptimeSeconds(),
+			CPUModel:                   heartbeat.GetCpuModel(),
+			PhysicalCPUCores:           heartbeat.GetPhysicalCpuCores(),
+			LogicalCPUCores:            heartbeat.GetLogicalCpuCores(),
+			HardwareTemperatureC:       heartbeat.GetHardwareTemperatureC(),
+			Processes:                  processSnapshots(heartbeat.GetProcesses()),
+			Temperatures:               temperatureSnapshots(heartbeat.GetTemperatures()),
+			EventMetricsJSON:           heartbeat.GetEventMetricsJson(),
+			ChangeSourcesJSON:          heartbeat.GetChangeSourcesJson(),
+			PerceptionCapabilitiesJSON: heartbeat.GetPerceptionCapabilitiesJson(),
+			TelegrafState:              heartbeat.GetTelegrafState(),
+			TelegrafVersion:            heartbeat.GetTelegrafVersion(),
+			TelegrafLastMetric:         time.Unix(0, heartbeat.GetTelegrafLastMetricUnixNano()).UTC(),
+			At:                         time.Now().UTC(),
+		})
 	case *collectorv1.AgentMessage_Metrics:
 		return s.recordMetrics(payload.Metrics)
 	case *collectorv1.AgentMessage_Event:

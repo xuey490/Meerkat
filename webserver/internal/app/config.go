@@ -13,6 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/company/monitor-webserver/internal/remote"
 	"github.com/company/monitor-webserver/internal/resourcealert"
 	"github.com/company/monitor-webserver/pkg/logger"
 	pkgmiddleware "github.com/company/monitor-webserver/pkg/middleware"
@@ -217,6 +218,12 @@ type Config struct {
 		SecretKey string `yaml:"secret_key"`
 		// RecordingDir 会话录像目录（相对进程工作目录，默认 data/ssh-recordings）。
 		RecordingDir string `yaml:"recording_dir"`
+		// SSHHostKeyPolicy SSH 主机密钥校验策略：tofu（默认，首次记录指纹、变更拒绝）
+		// | insecure（不校验，保留旧行为，须显式配置且启动打 WARN）。
+		SSHHostKeyPolicy string `yaml:"ssh_host_key_policy"`
+		// SSHHostPinsFile SSH 主机指纹信任记录（TOFU）的存放路径；
+		// 留空默认与录像目录同级：logs/ssh-host-pins.json。
+		SSHHostPinsFile string `yaml:"ssh_host_pins_file"`
 	} `yaml:"remote"`
 	// Guac Apache Guacamole 网关配置：浏览器内 RDP / VNC 远程桌面。
 	//
@@ -598,6 +605,26 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if cfg.Remote.RecordingDir == "" {
 		cfg.Remote.RecordingDir = "logs/ssh-recordings"
+	}
+	// SSH 主机密钥校验策略（评审 P1-4）：默认 TOFU；只有显式写 insecure 才降级为
+	// 不校验（保留旧行为），并打 WARN 留痕。非法取值回退 tofu 并告警。
+	cfg.Remote.SSHHostKeyPolicy = strings.ToLower(strings.TrimSpace(cfg.Remote.SSHHostKeyPolicy))
+	switch cfg.Remote.SSHHostKeyPolicy {
+	case "":
+		cfg.Remote.SSHHostKeyPolicy = remote.SSHHostKeyPolicyTOFU
+	case remote.SSHHostKeyPolicyInsecure:
+		slog.Warn("remote.ssh_host_key_policy=insecure：SSH 连接不校验主机指纹，存在中间人（MITM）风险；" +
+			"如非有意降级请改回 tofu（默认）")
+	case remote.SSHHostKeyPolicyTOFU:
+		// 默认策略，无需处理。
+	default:
+		slog.Warn("remote.ssh_host_key_policy 取值非法，回退为 tofu", "value", cfg.Remote.SSHHostKeyPolicy)
+		cfg.Remote.SSHHostKeyPolicy = remote.SSHHostKeyPolicyTOFU
+	}
+	// SSH 主机指纹信任记录：默认与 SSH 录像目录同级（logs/ 下），
+	// 与 VNC pins（logs/vnc-host-pins.json）同一思路。
+	if cfg.Remote.SSHHostPinsFile == "" {
+		cfg.Remote.SSHHostPinsFile = filepath.Join(filepath.Dir(cfg.Remote.RecordingDir), "ssh-host-pins.json")
 	}
 	// 远程桌面（guacd）：地址与各类超时给默认值。
 	if cfg.Guac.VNCMode == "" {

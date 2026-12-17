@@ -30,7 +30,10 @@ type SftpClient struct {
 }
 
 // DialSFTP 使用凭据建立 SSH 连接并初始化 SFTP 子系统。
-func DialSFTP(host string, port int, username, authType, secret, passphrase string) (*SftpClient, error) {
+//
+// hostKey 是主机密钥校验回调（TOFU，见 hostpins.go）；调用方统一传
+// Service.sshHostKeyCallback() 的返回值，保证 SFTP 与终端共用同一份指纹记录。
+func DialSFTP(host string, port int, username, authType, secret, passphrase string, hostKey ssh.HostKeyCallback) (*SftpClient, error) {
 	auth, err := sshAuth(authType, secret, passphrase)
 	if err != nil {
 		return nil, err
@@ -38,7 +41,7 @@ func DialSFTP(host string, port int, username, authType, secret, passphrase stri
 	config := &ssh.ClientConfig{
 		User:            username,
 		Auth:            auth,
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		HostKeyCallback: hostKey,
 		Timeout:         10 * time.Second,
 	}
 	addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))
@@ -157,7 +160,7 @@ func (s *Service) SFTPListDir(agentID, dir string) ([]SftpFileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	client, err := DialSFTP(host, port, username, authType, secret, passphrase)
+	client, err := DialSFTP(host, port, username, authType, secret, passphrase, s.sshHostKeyCallback())
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +187,7 @@ func (s *Service) SFTPRename(agentID, oldPath, newPath string) error {
 	if err != nil {
 		return err
 	}
-	client, err := DialSFTP(host, port, username, authType, secret, passphrase)
+	client, err := DialSFTP(host, port, username, authType, secret, passphrase, s.sshHostKeyCallback())
 	if err != nil {
 		return err
 	}
@@ -211,7 +214,7 @@ func (s *Service) SFTPRemove(agentID, remotePath string) error {
 	if err != nil {
 		return err
 	}
-	client, err := DialSFTP(host, port, username, authType, secret, passphrase)
+	client, err := DialSFTP(host, port, username, authType, secret, passphrase, s.sshHostKeyCallback())
 	if err != nil {
 		return err
 	}
@@ -238,7 +241,7 @@ func (s *Service) SFTPRead(agentID, remotePath string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	client, err := DialSFTP(host, port, username, authType, secret, passphrase)
+	client, err := DialSFTP(host, port, username, authType, secret, passphrase, s.sshHostKeyCallback())
 	if err != nil {
 		return nil, err
 	}
@@ -268,7 +271,7 @@ func (s *Service) SFTPWrite(agentID, remotePath string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	client, err := DialSFTP(host, port, username, authType, secret, passphrase)
+	client, err := DialSFTP(host, port, username, authType, secret, passphrase, s.sshHostKeyCallback())
 	if err != nil {
 		return err
 	}
@@ -303,7 +306,7 @@ func (s *Service) SFTPUpload(agentID, remotePath string, reader io.Reader) error
 	if err != nil {
 		return err
 	}
-	client, err := DialSFTP(host, port, username, authType, secret, passphrase)
+	client, err := DialSFTP(host, port, username, authType, secret, passphrase, s.sshHostKeyCallback())
 	if err != nil {
 		return err
 	}
@@ -333,7 +336,7 @@ func (s *Service) SFTPDownload(agentID, remotePath string, writer io.Writer) err
 	if err != nil {
 		return err
 	}
-	client, err := DialSFTP(host, port, username, authType, secret, passphrase)
+	client, err := DialSFTP(host, port, username, authType, secret, passphrase, s.sshHostKeyCallback())
 	if err != nil {
 		return err
 	}

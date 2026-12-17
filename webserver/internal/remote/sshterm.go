@@ -151,9 +151,10 @@ func (s *Service) OpenTerminal(sessionID uint, host string, port int, username, 
 		return nil, err
 	}
 	config := &ssh.ClientConfig{
-		User:            username,
-		Auth:            auth,
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(), // 内网/自签证书场景；如需校验主机密钥可后续增强
+		User: username,
+		Auth: auth,
+		// 主机密钥 TOFU 校验（评审 P1-4）：首次记录指纹，不符即拒绝（见 hostpins.go）。
+		HostKeyCallback: s.sshHostKeyCallback(),
 		Timeout:         10 * time.Second,
 	}
 	addr := net.JoinHostPort(host, fmt.Sprintf("%d", port))

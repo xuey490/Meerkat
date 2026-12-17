@@ -38,8 +38,8 @@ type CaptchaConfig struct {
 type AuthAPI struct {
 	// auth 认证应用服务。
 	auth *service.AuthService
-	// captcha 验证码仓储，可为 nil（未启用）。
-	captcha *captcha.Store
+	// captcha 验证码仓储（进程内或 Redis 实现），可为 nil（未启用）。
+	captcha captcha.Store
 	// captchaCfg 验证码配置。
 	captchaCfg CaptchaConfig
 }
@@ -48,12 +48,12 @@ type AuthAPI struct {
 //
 // 参数 Parameters:
 //   - auth (*service.AuthService): 认证应用服务。
-//   - captchaStore (*captcha.Store): 验证码仓储，可为 nil。
+//   - captchaStore (captcha.Store): 验证码仓储（接口，进程内或 Redis 实现），可为 nil。
 //   - captchaCfg (CaptchaConfig): 验证码配置。
 //
 // 返回 Returns:
 //   - api (*AuthAPI): 认证控制器。
-func NewAuthAPI(auth *service.AuthService, captchaStore *captcha.Store, captchaCfg CaptchaConfig) *AuthAPI {
+func NewAuthAPI(auth *service.AuthService, captchaStore captcha.Store, captchaCfg CaptchaConfig) *AuthAPI {
 	return &AuthAPI{auth: auth, captcha: captchaStore, captchaCfg: captchaCfg}
 }
 
@@ -88,7 +88,12 @@ func (h *AuthAPI) Captcha(c *gin.Context) {
 		OK(c, dto.CaptchaResponse{})
 		return
 	}
-	id, text := h.captcha.Generate()
+	// 随机源或后端异常时验证码生成失败：直接 500，绝不返回可预测的验证码（评审 P1-7）。
+	id, text, err := h.captcha.Generate()
+	if err != nil {
+		write(c, http.StatusInternalServerError, "B0001", "生成验证码失败", nil)
+		return
+	}
 	uri, err := captcha.Render(text, h.captchaCfg.Width, h.captchaCfg.Height)
 	if err != nil {
 		write(c, http.StatusInternalServerError, "B0001", "生成验证码失败", nil)
@@ -226,7 +231,12 @@ func (h *AuthAPI) verifyCaptcha(c *gin.Context, id, code string) bool {
 		return true
 	}
 	if err := h.captcha.Verify(id, code); err != nil {
-		write(c, http.StatusBadRequest, captchaCode, err.Error(), nil)
+		// 后端（Redis）暂不可用属于服务侧问题，返回 503 而不是「验证码不正确」。
+		status := http.StatusBadRequest
+		if errors.Is(err, captcha.ErrUnavailable) {
+			status = http.StatusServiceUnavailable
+		}
+		write(c, status, captchaCode, err.Error(), nil)
 		return false
 	}
 	return true
