@@ -15,7 +15,28 @@ function Read-YamlToken([string]$Path) {
   foreach ($line in Get-Content -LiteralPath $Path) {
     if ($line -match '^\s*token:\s*"([^"]+)"') { return $Matches[1] }
     if ($line -match "^\s*token:\s*'([^']+)'") { return $Matches[1] }
-    if ($line -match '^\s*token:\s*(\S+)\s*$') { return $Matches[1] }
+    if ($line -match '^\s*token:\s*(\S+)\s*$') {
+      # 防御 `token: ""` 这类空置行：(\S+) 会把两个引号字符当值捕获（曾导致
+      # 「loaded from yaml」却拿引号串去请求 InfluxDB 得到 unauthorized）。
+      $value = $Matches[1]
+      if ($value -notmatch '^["'']+$') { return $value }
+    }
+  }
+  return $null
+}
+
+function Read-DotEnvValue([string]$Path, [string]$Key) {
+  if (-not (Test-Path $Path)) { return $null }
+  foreach ($line in Get-Content -LiteralPath $Path) {
+    if ($line -match ('^\s*' + $Key + '\s*=\s*(.+?)\s*$')) {
+      $value = $Matches[1]
+      if (($value.StartsWith('"') -and $value.EndsWith('"') -and $value.Length -ge 2) -or
+          ($value.StartsWith("'") -and $value.EndsWith("'") -and $value.Length -ge 2)) {
+        $value = $value.Substring(1, $value.Length - 2)
+      }
+      if ($value) { return $value }
+      return $null
+    }
   }
   return $null
 }
@@ -193,16 +214,24 @@ Ensure-Built (Join-Path $Root "server\collector.exe") (Join-Path $Root "server")
 Ensure-Built (Join-Path $Root "webserver\webserver.exe") (Join-Path $Root "webserver") ".\cmd\webserver"
 
 if (-not $env:MONITOR_INFLUX_TOKEN) {
-  $fromYaml = Read-YamlToken (Join-Path $Root "server\configs\server.local.yaml")
-  if (-not $fromYaml) {
-    $fromYaml = Read-YamlToken (Join-Path $Root "webserver\configs\webserver.yaml")
-  }
-  $placeholder = @("replace-with-an-influxdb-api-token", "<write-token>", "<token>")
-  if ($fromYaml -and ($placeholder -notcontains $fromYaml)) {
-    $env:MONITOR_INFLUX_TOKEN = $fromYaml
-    Write-Host "[OK] MONITOR_INFLUX_TOKEN loaded from local yaml"
+  # 密钥自 P0 整改后统一放仓库根目录 .env（MONITOR_INFLUX_TOKEN），
+  # yaml 兜底仅为兼容旧部署残留配置。
+  $fromDotEnv = Read-DotEnvValue (Join-Path $Root ".env") "MONITOR_INFLUX_TOKEN"
+  if ($fromDotEnv) {
+    $env:MONITOR_INFLUX_TOKEN = $fromDotEnv
+    Write-Host "[OK] MONITOR_INFLUX_TOKEN loaded from .env"
   } else {
-    throw "Set MONITOR_INFLUX_TOKEN or put influx.token in server\configs\server.local.yaml"
+    $fromYaml = Read-YamlToken (Join-Path $Root "server\configs\server.local.yaml")
+    if (-not $fromYaml) {
+      $fromYaml = Read-YamlToken (Join-Path $Root "webserver\configs\webserver.yaml")
+    }
+    $placeholder = @("replace-with-an-influxdb-api-token", "<write-token>", "<token>")
+    if ($fromYaml -and ($placeholder -notcontains $fromYaml)) {
+      $env:MONITOR_INFLUX_TOKEN = $fromYaml
+      Write-Host "[OK] MONITOR_INFLUX_TOKEN loaded from local yaml"
+    } else {
+      throw "MONITOR_INFLUX_TOKEN 未设置：请在仓库根目录 .env 填入（scripts\gen-secrets.ps1 可生成 .env 模板）"
+    }
   }
 }
 
@@ -241,7 +270,7 @@ if (Test-InfluxUp -or (Test-Port 8086)) {
 }
 Start-InfluxProcess $influxd $influxDir
 if (-not (Test-InfluxToken $env:MONITOR_INFLUX_TOKEN)) {
-  throw "InfluxDB is up but the token is unauthorized. Open http://127.0.0.1:8086 once to init org=hkc bucket=bucket, then put the write token in server\configs\server.local.yaml or set MONITOR_INFLUX_TOKEN."
+  throw "InfluxDB is up but the token is unauthorized。请核对仓库根目录 .env 的 MONITOR_INFLUX_TOKEN 是否与 InfluxDB（org=hkc bucket=bucket）中的授权一致；首次部署先打开 http://127.0.0.1:8086 完成 setup。"
 }
 Write-Host "[OK] InfluxDB token accepted (hkc / bucket)"
 

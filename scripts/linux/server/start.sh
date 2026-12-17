@@ -141,20 +141,29 @@ else
 fi
 
 influx_token="${MONITOR_INFLUX_TOKEN:-}"
+# 密钥自 P0 整改后统一放仓库根目录 .env（MONITOR_INFLUX_TOKEN），yaml 兜底仅为兼容旧部署。
+if [ -z "$influx_token" ] && [ -n "${ROOT:-}" ] && [ -f "$ROOT/.env" ]; then
+  influx_token="$(grep -E '^MONITOR_INFLUX_TOKEN=' "$ROOT/.env" 2>/dev/null | head -1 | cut -d= -f2- | tr -d ' ' || true)"
+  # 去除值两侧可能的成对引号（参数展开，避免 tr 引号嵌套转义）
+  influx_token="${influx_token%\"}"; influx_token="${influx_token#\"}"
+  influx_token="${influx_token%\'}"; influx_token="${influx_token#\'}"
+  [ -z "$influx_token" ] && influx_token=""
+fi
 if [ -z "$influx_token" ] && [ -n "${COL_CFG:-}" ]; then
-  influx_token="$(grep -E '^\s*token:' "$COL_CFG" 2>/dev/null | head -1 | sed -E 's/^[^:]+:\s*"?([^"#]+)"?\s*$/\1/' | tr -d ' ' || true)"
+  influx_token="$(grep -E '^\s*token:' "$COL_CFG" 2>/dev/null | head -1 | sed -E 's/^[^:]+:\s*"?([^"#]+)"?\s*$/\1/' | tr -d ' "' || true)"
+  case "$influx_token" in ''|'""'|"''") influx_token="";; esac
 fi
 if [ -z "$influx_token" ] && [ -n "${WEB_CFG:-}" ]; then
-  influx_token="$(grep -E '^\s*token:' "$WEB_CFG" 2>/dev/null | head -1 | sed -E 's/^[^:]+:\s*"?([^"#]+)"?\s*$/\1/' | tr -d ' ' || true)"
+  influx_token="$(grep -E '^\s*token:' "$WEB_CFG" 2>/dev/null | head -1 | sed -E 's/^[^:]+:\s*"?([^"#]+)"?\s*$/\1/' | tr -d ' "' || true)"
+  case "$influx_token" in ''|'""'|"''") influx_token="";; esac
 fi
 if have curl && [ -n "$influx_token" ]; then
   if curl -fsS -H "Authorization: Token ${influx_token}" "http://127.0.0.1:8086/api/v2/orgs" >/dev/null 2>&1; then
     echo "[OK] InfluxDB token accepted"
   else
     echo "[NEED] InfluxDB :8086 is up but token/org is unauthorized."
-    echo "  Open http://127.0.0.1:8086  init org=hkc bucket=bucket, then put the token in"
-    echo "  server/configs/server.local.yaml and webserver/configs/webserver.yaml (same token)."
-    echo "  UI 查询时序数据失败 is almost always this mismatch."
+    echo "  请核对仓库根目录 .env 的 MONITOR_INFLUX_TOKEN 与 InfluxDB（org=hkc bucket=bucket）的授权一致；"
+    echo "  首次部署先打开 http://127.0.0.1:8086 完成 setup。UI 查询时序数据失败几乎都是这个不匹配。"
   fi
 fi
 

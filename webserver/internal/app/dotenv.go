@@ -54,7 +54,9 @@ func LoadDotEnv() {
 			if key == "" {
 				continue
 			}
-			if _, exists := os.LookupEnv(key); exists {
+			// 只补缺：真实环境变量（非空）优先；已存在但为空的变量视为未设置，
+			// 允许 .env 填充——启动脚本可能先导出了空值占位。
+			if existing, exists := os.LookupEnv(key); exists && existing != "" {
 				continue
 			}
 			if err := os.Setenv(key, value); err != nil {
