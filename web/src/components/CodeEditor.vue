@@ -131,8 +131,8 @@ import { StateEffect } from "@codemirror/state";
   height: 100%;
   min-height: 200px;
   overflow: hidden;
-  border-radius: 4px;
   font-family: "JetBrains Mono", "Fira Code", Consolas, Monaco, monospace;
   font-size: 13px;
+  border-radius: 4px;
 }
 </style>

@@ -5,7 +5,9 @@
         <div class="card-header">
           <div class="header-title">
             <span>事件中心</span>
-            <span class="header-desc">采集器在这里汇总主机信号，按策略决定是否处置；每次处置都可审计、可回滚。</span>
+            <span class="header-desc">
+              采集器在这里汇总主机信号，按策略决定是否处置；每次处置都可审计、可回滚。
+            </span>
           </div>
           <div class="header-actions">
             <el-select
@@ -79,28 +81,28 @@ onMounted(async () => {
 }
 .card-header {
   display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
 }
 .header-title {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
   flex-wrap: wrap;
+  gap: 10px;
+  align-items: baseline;
 }
 .header-title > span:first-child {
-  font-weight: 600;
   font-size: 15px;
+  font-weight: 600;
 }
 .header-desc {
-  color: var(--el-text-color-secondary);
   font-size: 12.5px;
+  color: var(--el-text-color-secondary);
 }
 .header-actions {
   display: flex;
-  align-items: center;
   gap: 8px;
+  align-items: center;
 }
 </style>

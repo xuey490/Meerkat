@@ -98,7 +98,11 @@ import { ElMessage, ElMessageBox, type FormInstance } from "element-plus";
 import { FullScreen, Refresh, SwitchButton } from "@element-plus/icons-vue";
 
 import OnlineUserAPI from "@/api/system/online-user";
-import type { OnlineOverview, OnlineUserItem, OnlineUserQueryParams } from "@/api/system/online-user";
+import type {
+  OnlineOverview,
+  OnlineUserItem,
+  OnlineUserQueryParams,
+} from "@/api/system/online-user";
 import { usePageTable } from "@/composables";
 
 defineOptions({

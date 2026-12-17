@@ -12,7 +12,11 @@
         全选当前（{{ filteredAgents.length }}）
       </el-button>
       <el-button size="small" :disabled="selected.length === 0" @click="clearAll">清空</el-button>
-      <span class="picker-count">已选 <b>{{ selected.length }}</b> / 共 {{ agents.length }} 台</span>
+      <span class="picker-count">
+        已选
+        <b>{{ selected.length }}</b>
+        / 共 {{ agents.length }} 台
+      </span>
       <el-button size="small" text :loading="loading" @click="load">刷新列表</el-button>
     </div>
     <div v-loading="loading" class="picker-body">
@@ -41,7 +45,7 @@
           </div>
           <div class="agent-meta">
             <span>{{ agent.id }}</span>
-            <span v-if="agent.currentIp"> · {{ agent.currentIp }}</span>
+            <span v-if="agent.currentIp">· {{ agent.currentIp }}</span>
           </div>
         </el-checkbox>
       </el-checkbox-group>
@@ -80,7 +84,9 @@ const filteredAgents = computed(() => {
   const kw = keyword.value.trim().toLowerCase();
   if (!kw) return agents.value;
   return agents.value.filter((agent) =>
-    [agent.hostname, agent.id, agent.currentIp].some((field) => (field || "").toLowerCase().includes(kw))
+    [agent.hostname, agent.id, agent.currentIp].some((field) =>
+      (field || "").toLowerCase().includes(kw)
+    )
   );
 });
 
@@ -128,15 +134,15 @@ defineExpose({ reload: load });
 <style scoped>
 .agent-picker {
   width: 100%;
+  background: var(--el-fill-color-blank);
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 6px;
-  background: var(--el-fill-color-blank);
 }
 .picker-toolbar {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  align-items: center;
   padding: 8px 10px;
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
@@ -152,10 +158,10 @@ defineExpose({ reload: load });
   color: var(--el-color-primary);
 }
 .picker-body {
-  max-height: 220px;
   min-height: 72px;
-  overflow-y: auto;
+  max-height: 220px;
   padding: 8px 10px;
+  overflow-y: auto;
 }
 .picker-grid {
   display: grid;
@@ -164,10 +170,10 @@ defineExpose({ reload: load });
   width: 100%;
 }
 .picker-item {
-  height: auto;
-  margin-right: 0;
-  padding: 8px 10px;
   align-items: flex-start;
+  height: auto;
+  padding: 8px 10px;
+  margin-right: 0;
 }
 .picker-item :deep(.el-checkbox__label) {
   flex: 1;
@@ -177,14 +183,14 @@ defineExpose({ reload: load });
 }
 .agent-line {
   display: flex;
-  align-items: center;
   gap: 6px;
+  align-items: center;
 }
 .agent-name {
-  font-weight: 600;
-  font-size: 13px;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 600;
   white-space: nowrap;
 }
 .agent-meta {
@@ -195,8 +201,8 @@ defineExpose({ reload: load });
 }
 .picker-empty {
   padding: 12px 0;
-  text-align: center;
   font-size: 12px;
   color: var(--el-text-color-secondary);
+  text-align: center;
 }
 </style>

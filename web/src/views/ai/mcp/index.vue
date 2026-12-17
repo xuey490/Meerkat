@@ -9,7 +9,9 @@
             :model-value="config.enabled"
             :loading="saving"
             :disabled="!hasPerm('ai:mcp:manage')"
-            @change="(val: string | number | boolean) => saveConfig(val === true, config.allowHighRisk)"
+            @change="
+              (val: string | number | boolean) => saveConfig(val === true, config.allowHighRisk)
+            "
           />
         </div>
       </template>
@@ -17,7 +19,9 @@
       <el-form label-width="140px" class="endpoint-form">
         <el-form-item label="端点地址">
           <span class="font-mono">{{ config.endpoint || "/mcp" }}</span>
-          <div class="form-tip w-full">外部客户端以 Streamable HTTP 方式接入，令牌通过 Authorization 头携带。</div>
+          <div class="form-tip w-full">
+            外部客户端以 Streamable HTTP 方式接入，令牌通过 Authorization 头携带。
+          </div>
         </el-form-item>
         <el-form-item label="访问令牌">
           <div class="flex w-full flex-y-center gap-2">
@@ -63,7 +67,9 @@
             readonly
             class="font-mono"
           />
-          <div class="form-tip w-full">把 JSON 粘贴到外部 MCP 客户端（如 Claude Desktop / Cursor）的 mcpServers 配置里。</div>
+          <div class="form-tip w-full">
+            把 JSON 粘贴到外部 MCP 客户端（如 Claude Desktop / Cursor）的 mcpServers 配置里。
+          </div>
         </el-form-item>
       </el-form>
     </el-card>
@@ -75,7 +81,12 @@
           <span>外部 MCP 服务</span>
           <div class="flex gap-2">
             <el-button size="small" :loading="statusLoading" @click="showStatus">状态</el-button>
-            <el-button v-hasPerm="'ai:mcp:manage'" type="primary" size="small" @click="openDialog()">
+            <el-button
+              v-hasPerm="'ai:mcp:manage'"
+              type="primary"
+              size="small"
+              @click="openDialog()"
+            >
               新增服务
             </el-button>
           </div>
@@ -165,7 +176,12 @@
     </el-dialog>
 
     <!-- 新增/编辑服务 -->
-    <el-dialog v-model="dialogVisible" :title="isEdit ? '编辑外部 MCP 服务' : '新增外部 MCP 服务'" width="620px" destroy-on-close>
+    <el-dialog
+      v-model="dialogVisible"
+      :title="isEdit ? '编辑外部 MCP 服务' : '新增外部 MCP 服务'"
+      width="620px"
+      destroy-on-close
+    >
       <el-form ref="formRef" :model="form" :rules="rules" label-width="110px">
         <el-form-item label="名称" prop="name">
           <el-input v-model="form.name" placeholder="服务显示名，工具将注册为 mcp__名称__工具" />
@@ -185,7 +201,12 @@
           </div>
         </el-form-item>
         <el-form-item label="超时（秒）" prop="timeoutSeconds">
-          <el-input-number v-model="form.timeoutSeconds" :min="1" :max="300" controls-position="right" />
+          <el-input-number
+            v-model="form.timeoutSeconds"
+            :min="1"
+            :max="300"
+            controls-position="right"
+          />
           <div class="form-tip w-full">单次工具调用超时，0 或留空按 30 秒处理。</div>
         </el-form-item>
         <el-form-item label="启用" prop="enabled">
@@ -279,11 +300,15 @@ async function copyToken() {
 }
 
 async function regenerateToken() {
-  await ElMessageBox.confirm("重置后旧令牌立即失效，所有外部客户端都需要更新配置，确定重置？", "重置令牌", {
-    confirmButtonText: "重置",
-    cancelButtonText: "取消",
-    type: "warning",
-  });
+  await ElMessageBox.confirm(
+    "重置后旧令牌立即失效，所有外部客户端都需要更新配置，确定重置？",
+    "重置令牌",
+    {
+      confirmButtonText: "重置",
+      cancelButtonText: "取消",
+      type: "warning",
+    }
+  );
   saving.value = true;
   try {
     const cfg = await AiAPI.updateMcpServerConfig({
@@ -427,11 +452,15 @@ async function submitForm() {
 }
 
 async function handleDelete(row: McpServer) {
-  await ElMessageBox.confirm(`删除「${row.name}」后其注册的远程工具将一并下线，确定？`, "删除服务", {
-    confirmButtonText: "删除",
-    cancelButtonText: "取消",
-    type: "warning",
-  });
+  await ElMessageBox.confirm(
+    `删除「${row.name}」后其注册的远程工具将一并下线，确定？`,
+    "删除服务",
+    {
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+      type: "warning",
+    }
+  );
   await AiAPI.deleteMcpServer(row.id as number);
   ElMessage.success("已删除");
   await fetchServers();
@@ -449,9 +478,9 @@ onMounted(async () => {
 
 .endpoint-form .form-tip {
   margin-top: 2px;
-  color: var(--el-text-color-secondary);
   font-size: 12px;
   line-height: 1.5;
+  color: var(--el-text-color-secondary);
 }
 
 .token-input {

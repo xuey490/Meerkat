@@ -126,10 +126,10 @@ async function load(): Promise<void> {
 
 <style scoped>
 .detail-error {
-  margin-bottom: 10px;
   padding: 8px 10px;
-  color: var(--el-color-danger);
+  margin-bottom: 10px;
   font-size: 12px;
+  color: var(--el-color-danger);
   background: var(--el-color-danger-light-9);
   border-radius: 4px;
 }
@@ -140,8 +140,8 @@ async function load(): Promise<void> {
   display: flex;
   gap: 12px;
   padding: 8px 2px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
   font-size: 13px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 .info-label {
   flex-shrink: 0;
@@ -157,8 +157,8 @@ async function load(): Promise<void> {
 }
 .info-empty {
   padding: 16px 0;
-  color: var(--el-text-color-secondary);
   font-size: 13px;
+  color: var(--el-text-color-secondary);
   text-align: center;
 }
 </style>

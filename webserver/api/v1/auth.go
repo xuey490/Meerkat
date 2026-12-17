@@ -81,6 +81,14 @@ func (h *AuthAPI) RegisterAuthed(group *gin.RouterGroup) {
 //
 // 响应带 no-store，避免浏览器缓存导致验证码与 ID 不匹配；
 // 配置 captcha.enabled=false 时返回空 ID 与空图片，登录将跳过验证码校验。
+//
+//	@Summary	获取登录验证码
+//	@Description	生成图形验证码，返回 ID 与图片 Data URI；captcha.enabled=false 时返回空值（登录跳过校验）。
+//	@Tags	认证
+//	@Produce	json
+//	@Success	200	{object}	dto.CaptchaResponse	"验证码（统一响应壳 {code,msg,data}）"
+//	@Failure	500	{object}	nil	"生成验证码失败（B0001）"
+//	@Router	/auth/captcha [get]
 func (h *AuthAPI) Captcha(c *gin.Context) {
 	c.Header("Cache-Control", "no-store, no-cache, must-revalidate")
 	c.Header("Pragma", "no-cache")
@@ -103,6 +111,18 @@ func (h *AuthAPI) Captcha(c *gin.Context) {
 }
 
 // Login 处理 POST /api/v1/auth/login：验证码校验 → 密码校验 → 签发令牌 → 记录登录日志。
+//
+//	@Summary	账号密码登录
+//	@Description	校验验证码与账号密码，签发访问/刷新令牌并记录登录日志。连续失败触发账号与来源 IP 锁定。
+//	@Tags	认证
+//	@Accept	json
+//	@Produce	json
+//	@Param	request	body	dto.LoginRequest	true	"登录请求（用户名、密码、验证码 ID 与内容）"
+//	@Success	200	{object}	dto.LoginResponse	"访问令牌与刷新令牌（统一响应壳 {code,msg,data}）"
+//	@Failure	400	{object}	nil	"用户名和密码不能为空 / 验证码不正确（A0211）"
+//	@Failure	401	{object}	nil	"用户名或密码错误（A0210）"
+//	@Failure	423	{object}	nil	"账户或来源 IP 已被临时锁定（A0210，data 含剩余尝试次数与解锁时间）"
+//	@Router	/auth/login [post]
 func (h *AuthAPI) Login(c *gin.Context) {
 	var req dto.LoginRequest
 	if c.ShouldBindJSON(&req) != nil || strings.TrimSpace(req.Username) == "" || req.Password == "" {
@@ -178,6 +198,17 @@ func loginFailureData(info service.LoginFailureInfo) gin.H {
 // Refresh 处理 POST /api/v1/auth/refresh-token：用刷新令牌换取新的访问令牌。
 //
 // 兼容前端两种调用方式：JSON body 与 query 参数（前端使用 query）。
+//
+//	@Summary	刷新访问令牌
+//	@Description	用刷新令牌换取新的访问/刷新令牌；支持 JSON body 与 query 两种传参。
+//	@Tags	认证
+//	@Accept	json
+//	@Produce	json
+//	@Param	request	body	dto.RefreshRequest	false	"刷新令牌（JSON body；也可用 query 参数 refreshToken）"
+//	@Param	refreshToken	query	string	false	"刷新令牌（query 传参，前端默认方式）"
+//	@Success	200	{object}	dto.LoginResponse	"新的访问令牌与刷新令牌（统一响应壳 {code,msg,data}）"
+//	@Failure	401	{object}	nil	"刷新令牌无效 / 用户无效（A0231）"
+//	@Router	/auth/refresh-token [post]
 func (h *AuthAPI) Refresh(c *gin.Context) {
 	var req dto.RefreshRequest
 	_ = c.ShouldBindJSON(&req)
@@ -203,6 +234,15 @@ func (h *AuthAPI) Refresh(c *gin.Context) {
 // Logout 处理 DELETE /api/v1/auth/logout：吊销当前用户全部刷新令牌。
 //
 // 同时登记当前会话失效标记，使本次 access token 立即失效（TTL 取访问令牌有效期）。
+//
+//	@Summary	退出登录
+//	@Description	吊销当前用户全部刷新令牌，并使当前会话的访问令牌立即失效。
+//	@Tags	认证
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Success	200	{object}	nil	"操作成功（统一响应壳 {code,msg,data}）"
+//	@Failure	500	{object}	nil	"退出失败"
+//	@Router	/auth/logout [delete]
 func (h *AuthAPI) Logout(c *gin.Context) {
 	meta := service.RequestMeta{IP: ClientIP(c), UserAgent: c.Request.UserAgent()}
 	if err := h.auth.Logout(c.Request.Context(), CurrentUser(c), CurrentSessionID(c), meta); err != nil {
@@ -213,6 +253,15 @@ func (h *AuthAPI) Logout(c *gin.Context) {
 }
 
 // Me 处理 GET /api/v1/users/me：返回当前用户信息、角色与权限集合。
+//
+//	@Summary	当前用户信息
+//	@Description	返回当前登录用户的资料、角色编码与权限标识集合（前端路由与按钮权限的数据源）。
+//	@Tags	认证
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Success	200	{object}	dto.UserInfo	"用户信息、角色与权限集合（统一响应壳 {code,msg,data}）"
+//	@Failure	401	{object}	nil	"登录已过期（A0230）"
+//	@Router	/users/me [get]
 func (h *AuthAPI) Me(c *gin.Context) {
 	info, err := h.auth.Me(CurrentUser(c))
 	if err != nil {

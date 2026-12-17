@@ -9,7 +9,12 @@
           </span>
           <div class="header-actions">
             <el-button size="small" @click="openNotifications">发送记录</el-button>
-            <el-button v-hasPerm="'monitor:alert:channel:update'" type="primary" size="small" @click="openCreate">
+            <el-button
+              v-hasPerm="'monitor:alert:channel:update'"
+              type="primary"
+              size="small"
+              @click="openCreate"
+            >
               新建渠道
             </el-button>
           </div>
@@ -79,11 +84,26 @@
     </el-card>
 
     <!-- 渠道编辑弹窗：表单字段完全由后端下发，新增渠道类型不需要改前端 -->
-    <el-dialog v-model="dialogVisible" :title="editing ? '编辑渠道' : '新建渠道'" width="560px" destroy-on-close>
+    <el-dialog
+      v-model="dialogVisible"
+      :title="editing ? '编辑渠道' : '新建渠道'"
+      width="560px"
+      destroy-on-close
+    >
       <el-form ref="formRef" :model="form" :rules="formRules" label-width="120px">
         <el-form-item label="渠道类型" prop="type">
-          <el-select v-model="form.type" :disabled="editing" class="full" @change="handleTypeChange">
-            <el-option v-for="item in typeOptions" :key="item.type" :label="item.label" :value="item.type" />
+          <el-select
+            v-model="form.type"
+            :disabled="editing"
+            class="full"
+            @change="handleTypeChange"
+          >
+            <el-option
+              v-for="item in typeOptions"
+              :key="item.type"
+              :label="item.label"
+              :value="item.type"
+            />
           </el-select>
           <div v-if="currentType" class="field-help">{{ currentType.description }}</div>
         </el-form-item>
@@ -143,11 +163,18 @@
         </el-table-column>
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
-            <el-tag size="small" :type="statusTag(row.status)">{{ statusLabel(row.status) }}</el-tag>
+            <el-tag size="small" :type="statusTag(row.status)">
+              {{ statusLabel(row.status) }}
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="alertId" label="告警 ID" width="100" />
-        <el-table-column prop="errorMessage" label="失败原因" min-width="260" show-overflow-tooltip />
+        <el-table-column
+          prop="errorMessage"
+          label="失败原因"
+          min-width="260"
+          show-overflow-tooltip
+        />
         <el-table-column label="时间" width="170">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
@@ -166,6 +193,7 @@ import MonitorAPI, {
   type AlertChannelType,
   type AlertNotification,
 } from "@/api/monitor";
+import { formatDateTime } from "@/utils/format";
 
 defineOptions({ name: "MonitorAlertChannel" });
 
@@ -250,7 +278,10 @@ function setList(key: string, value: string): void {
 async function loadBase(): Promise<void> {
   loading.value = true;
   try {
-    const [types, list] = await Promise.all([MonitorAPI.getAlertChannelTypes(), MonitorAPI.getAlertChannels()]);
+    const [types, list] = await Promise.all([
+      MonitorAPI.getAlertChannelTypes(),
+      MonitorAPI.getAlertChannels(),
+    ]);
     typeOptions.value = types;
     channels.value = list;
   } finally {
@@ -344,7 +375,7 @@ async function handleDelete(row: AlertChannel): Promise<void> {
     await ElMessageBox.confirm(
       `确认删除渠道「${row.name}」吗？绑定到该渠道的规则将回落到只发面板通知。`,
       "删除渠道",
-      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" },
+      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" }
     );
   } catch {
     return;
@@ -416,11 +447,7 @@ function statusTag(status: string): "success" | "danger" | "info" {
   }
 }
 
-/** formatDateTime 统一时间展示格式。 */
-function formatDateTime(value?: string): string {
-  if (!value) return "-";
-  return value.replace("T", " ").replace(/\.\d+/, "").slice(0, 19);
-}
+// formatDateTime 已收编至 @/utils/format（P2-3），模板中直接使用导入的实现。
 
 onMounted(loadBase);
 </script>
@@ -431,17 +458,17 @@ onMounted(loadBase);
 }
 .card-header {
   display: flex;
-  align-items: baseline;
   gap: 12px;
+  align-items: baseline;
 }
 .header-hint {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .header-actions {
-  margin-left: auto;
   display: flex;
   gap: 8px;
+  margin-left: auto;
 }
 .config-text {
   font-family: var(--el-font-family-mono, monospace);
@@ -451,10 +478,10 @@ onMounted(loadBase);
   color: var(--el-text-color-secondary);
 }
 .field-help {
-  color: var(--el-text-color-secondary);
+  margin-top: 2px;
   font-size: 12px;
   line-height: 1.5;
-  margin-top: 2px;
+  color: var(--el-text-color-secondary);
 }
 .full {
   width: 100%;

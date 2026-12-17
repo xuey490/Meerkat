@@ -34,7 +34,12 @@
       <el-tab-pane label="日志" name="logs">
         <div class="log-toolbar">
           <el-select v-model="logLineCount" size="small" class="log-count" @change="loadLogs">
-            <el-option v-for="count in logLineOptions" :key="count" :label="String(count)" :value="count" />
+            <el-option
+              v-for="count in logLineOptions"
+              :key="count"
+              :label="String(count)"
+              :value="count"
+            />
           </el-select>
           <el-checkbox v-model="autoScroll" size="small">自动滚动</el-checkbox>
           <el-checkbox v-model="showTimestamp" size="small">时间戳</el-checkbox>
@@ -49,7 +54,7 @@
           v-loading="logLoading"
           class="log-body"
           :class="{ 'is-wrap': wrapLine }"
-        >{{ logText }}</pre>
+          >{{ logText }}</pre>
       </el-tab-pane>
     </el-tabs>
   </el-drawer>
@@ -123,7 +128,9 @@ const infoItems = computed(() => {
 const logText = computed(() => {
   if (!logs.value.length) return logLoading.value ? "" : "（暂无日志）";
   return logs.value
-    .map((line) => (showTimestamp.value && line.time ? `${line.time} ${line.message}` : line.message))
+    .map((line) =>
+      showTimestamp.value && line.time ? `${line.time} ${line.message}` : line.message
+    )
     .join("\n");
 });
 
@@ -178,7 +185,11 @@ async function loadLogs(): Promise<void> {
   logLoading.value = true;
   logError.value = "";
   try {
-    logs.value = await MonitorAPI.getAgentServiceLogs(props.agentId, props.unit, logLineCount.value);
+    logs.value = await MonitorAPI.getAgentServiceLogs(
+      props.agentId,
+      props.unit,
+      logLineCount.value
+    );
     await scrollToBottom();
   } catch (error) {
     logs.value = [];
@@ -199,10 +210,10 @@ async function scrollToBottom(): Promise<void> {
 
 <style scoped>
 .detail-error {
-  margin-bottom: 10px;
   padding: 8px 10px;
-  color: var(--el-color-danger);
+  margin-bottom: 10px;
   font-size: 12px;
+  color: var(--el-color-danger);
   background: var(--el-color-danger-light-9);
   border-radius: 4px;
 }
@@ -216,8 +227,8 @@ async function scrollToBottom(): Promise<void> {
   display: flex;
   gap: 12px;
   padding: 8px 2px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
   font-size: 13px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
 }
 .info-label {
   flex-shrink: 0;
@@ -232,14 +243,14 @@ async function scrollToBottom(): Promise<void> {
 }
 .info-empty {
   padding: 16px 0;
-  color: var(--el-text-color-secondary);
   font-size: 13px;
+  color: var(--el-text-color-secondary);
   text-align: center;
 }
 .log-toolbar {
   display: flex;
-  align-items: center;
   gap: 12px;
+  align-items: center;
   margin-bottom: 10px;
 }
 .log-count {
@@ -248,21 +259,21 @@ async function scrollToBottom(): Promise<void> {
 .log-body {
   box-sizing: border-box;
   height: calc(100vh - 250px);
-  margin: 0;
   padding: 10px;
+  margin: 0;
   overflow: auto;
-  background: var(--el-fill-color-lighter);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 4px;
   font-family: Menlo, Consolas, "Courier New", monospace;
   font-size: 12px;
   line-height: 1.6;
   color: var(--el-text-color-primary);
   /* 默认不换行：日志按列对齐时更易读，「换行」开关用于看长消息。 */
   white-space: pre;
+  background: var(--el-fill-color-lighter);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 4px;
 }
 .log-body.is-wrap {
-  white-space: pre-wrap;
   word-break: break-all;
+  white-space: pre-wrap;
 }
 </style>

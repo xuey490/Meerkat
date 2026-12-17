@@ -10,12 +10,15 @@
     <header class="detail-header">
       <div class="detail-header__top">
         <div class="detail-header__identity">
-          <span class="detail-header__icon"><el-icon :size="22"><Monitor /></el-icon></span>
+          <span class="detail-header__icon">
+            <el-icon :size="22"><Monitor /></el-icon>
+          </span>
           <div class="detail-header__text">
             <div class="detail-header__name-row">
               <h1 class="detail-header__name">{{ agent?.hostname || agent?.id || "-" }}</h1>
               <span v-if="agent" class="detail-state" :class="`is-${stateInfo.tone}`">
-                <i class="detail-state__dot" />{{ stateInfo.label }}
+                <i class="detail-state__dot" />
+                {{ stateInfo.label }}
               </span>
             </div>
             <div v-if="agent" class="detail-header__meta">
@@ -30,7 +33,9 @@
 
         <div class="detail-header__actions">
           <!-- 刷新数据：从「更多」菜单提出来，放在事件中心左侧直接可见 -->
-          <el-button v-if="agent" :icon="Refresh" :loading="loading" @click="load">刷新数据</el-button>
+          <el-button v-if="agent" :icon="Refresh" :loading="loading" @click="load">
+            刷新数据
+          </el-button>
 
           <!-- 事件中心：该服务器关联的事件设置与处理 -->
           <el-button
@@ -492,12 +497,12 @@ onMounted(() => {
   max-width: 100%;
   margin: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 20px;
   font-weight: 650;
   line-height: 1.2;
   color: var(--el-text-color-primary);
   letter-spacing: 0.2px;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -540,8 +545,8 @@ onMounted(() => {
   gap: 4px 8px;
   align-items: center;
   font-size: 12.5px;
-  color: var(--el-text-color-secondary);
   font-variant-numeric: tabular-nums;
+  color: var(--el-text-color-secondary);
 
   .sep {
     opacity: 0.5;
@@ -575,8 +580,8 @@ onMounted(() => {
   gap: 2px;
   margin: 0 -6px;
   overflow-x: auto;
-  border-top: 1px solid var(--el-border-color-lighter);
   scrollbar-width: none;
+  border-top: 1px solid var(--el-border-color-lighter);
 
   &::-webkit-scrollbar {
     display: none;
@@ -631,11 +636,11 @@ onMounted(() => {
   margin-left: 6px;
   font-size: 11px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
   color: #fff;
   background: var(--el-color-danger);
   border-radius: 999px;
-  font-variant-numeric: tabular-nums;
 }
 
 .ec-drawer-body {

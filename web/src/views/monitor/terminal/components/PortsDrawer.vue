@@ -21,7 +21,13 @@
 
     <el-table v-loading="loading" :data="filtered" height="calc(100vh - 210px)" size="small" stripe>
       <el-table-column prop="protocol" label="协议" width="90" sortable />
-      <el-table-column prop="local" label="本地地址" min-width="200" sortable show-overflow-tooltip />
+      <el-table-column
+        prop="local"
+        label="本地地址"
+        min-width="200"
+        sortable
+        show-overflow-tooltip
+      />
       <el-table-column prop="process" label="进程" min-width="240" sortable show-overflow-tooltip>
         <template #default="{ row }">{{ row.process || "-" }}</template>
       </el-table-column>
@@ -61,7 +67,9 @@ const filtered = computed(() => {
   const text = keyword.value.trim().toLowerCase();
   if (!text) return ports.value;
   return ports.value.filter((item) =>
-    [item.local, item.process, item.protocol].some((field) => (field || "").toLowerCase().includes(text))
+    [item.local, item.process, item.protocol].some((field) =>
+      (field || "").toLowerCase().includes(text)
+    )
   );
 });
 
@@ -97,10 +105,10 @@ async function load(): Promise<void> {
   flex: 1;
 }
 .ports-error {
-  margin-bottom: 10px;
   padding: 8px 10px;
-  color: var(--el-color-danger);
+  margin-bottom: 10px;
   font-size: 12px;
+  color: var(--el-color-danger);
   background: var(--el-color-danger-light-9);
   border-radius: 4px;
 }

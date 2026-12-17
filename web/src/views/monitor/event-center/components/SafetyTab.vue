@@ -166,7 +166,9 @@
         <div class="card-header">
           <span>数据保留与清理</span>
           <div class="header-right">
-            <el-button v-hasPerm="'monitor:eventcenter:config'" size="small" @click="previewPurge">预览可清理量</el-button>
+            <el-button v-hasPerm="'monitor:eventcenter:config'" size="small" @click="previewPurge">
+              预览可清理量
+            </el-button>
             <el-button
               v-hasPerm="'monitor:eventcenter:config'"
               size="small"
@@ -184,7 +186,12 @@
         <el-form-item label="事件与信号保留">
           <el-input-number v-model="retention.signalDays" :min="0" :max="3650" />
           <span class="unit">天</span>
-          <el-button v-hasPerm="'monitor:eventcenter:config'" size="small" class="apply-btn" @click="saveRetentionPolicy">
+          <el-button
+            v-hasPerm="'monitor:eventcenter:config'"
+            size="small"
+            class="apply-btn"
+            @click="saveRetentionPolicy"
+          >
             保存
           </el-button>
         </el-form-item>
@@ -194,7 +201,8 @@
         </el-form-item>
       </el-form>
       <div class="form-help">
-        同时用于信号、事件、运行记录三项（默认 30 天）；动作审计建议不低于 180 天。填 0 表示永久保留。
+        同时用于信号、事件、运行记录三项（默认 30 天）；动作审计建议不低于 180 天。填 0
+        表示永久保留。
         采集器每小时自动清理一次过期数据；待处置事件连同它的信号与动作链永不自动删除。
       </div>
 
@@ -455,7 +463,9 @@ async function removeSelectedQuarantine(): Promise<void> {
 async function removeSelectedBlocks(): Promise<void> {
   const ids = blockSelectedIds.value.map(Number);
   if (!ids.length) return;
-  const activeCount = blocks.value.filter((item) => ids.includes(item.id) && isActiveBlock(item)).length;
+  const activeCount = blocks.value.filter(
+    (item) => ids.includes(item.id) && isActiveBlock(item)
+  ).length;
   try {
     await ElMessageBox.confirm(
       activeCount > 0
@@ -589,12 +599,12 @@ onMounted(() => {
 }
 .header-right {
   display: flex;
-  align-items: center;
   gap: 10px;
+  align-items: center;
 }
 .mute {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .unit {
   margin-left: 6px;
@@ -604,10 +614,10 @@ onMounted(() => {
   margin-left: 10px;
 }
 .form-help {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
   margin-bottom: 10px;
+  font-size: 12px;
   line-height: 1.6;
+  color: var(--el-text-color-secondary);
 }
 .retention-table {
   margin-top: 6px;
@@ -617,18 +627,18 @@ onMounted(() => {
   font-size: 12px;
 }
 .page-pagination {
-  margin-top: 10px;
   justify-content: flex-end;
+  margin-top: 10px;
 }
 .danger-zone {
-  border: 1px solid var(--el-color-danger-light-7);
-  border-radius: 6px;
   padding: 12px;
   margin-top: 12px;
+  border: 1px solid var(--el-color-danger-light-7);
+  border-radius: 6px;
 }
 .danger-title {
-  color: var(--el-color-danger);
-  font-weight: 600;
   margin-bottom: 6px;
+  font-weight: 600;
+  color: var(--el-color-danger);
 }
 </style>

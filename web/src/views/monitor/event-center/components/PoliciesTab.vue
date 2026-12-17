@@ -27,7 +27,8 @@
         </el-form-item>
       </el-form>
       <div class="form-help">
-        维护窗口该时段只记录事件、不唤起处置；留空表示不启用。每日触发上限为单个策略一天最多触发几次，0 表示不限。
+        维护窗口该时段只记录事件、不唤起处置；留空表示不启用。每日触发上限为单个策略一天最多触发几次，0
+        表示不限。
       </div>
     </el-card>
 
@@ -66,7 +67,13 @@
         class="hint"
       />
 
-      <el-table ref="tableRef" v-loading="loading" :data="policies" stripe @selection-change="handleSelectionChange">
+      <el-table
+        ref="tableRef"
+        v-loading="loading"
+        :data="policies"
+        stripe
+        @selection-change="handleSelectionChange"
+      >
         <el-table-column type="selection" width="42" fixed="left" align="center" />
         <el-table-column prop="name" label="策略" width="170">
           <template #default="{ row }">
@@ -96,16 +103,30 @@
             <el-switch
               v-model="row.enabled"
               :disabled="!canConfig"
-              @change="(val: string | number | boolean) => togglePolicy(row as TriggerPolicy, Boolean(val))"
+              @change="
+                (val: string | number | boolean) => togglePolicy(row as TriggerPolicy, Boolean(val))
+              "
             />
           </template>
         </el-table-column>
         <el-table-column label="操作" width="120" fixed="right">
           <template #default="{ row }">
-            <el-button v-hasPerm="'monitor:eventcenter:config'" size="small" link type="primary" @click="openEditor(row as TriggerPolicy)">
+            <el-button
+              v-hasPerm="'monitor:eventcenter:config'"
+              size="small"
+              link
+              type="primary"
+              @click="openEditor(row as TriggerPolicy)"
+            >
               编辑
             </el-button>
-            <el-button v-hasPerm="'monitor:eventcenter:delete'" size="small" link type="danger" @click="deletePolicy(row as TriggerPolicy)">
+            <el-button
+              v-hasPerm="'monitor:eventcenter:delete'"
+              size="small"
+              link
+              type="danger"
+              @click="deletePolicy(row as TriggerPolicy)"
+            >
               删除
             </el-button>
           </template>
@@ -114,7 +135,13 @@
     </el-card>
 
     <!-- 策略编辑器 -->
-    <el-dialog v-model="editorVisible" :title="editingId ? '编辑策略' : '新建策略'" width="640px" top="6vh" append-to-body>
+    <el-dialog
+      v-model="editorVisible"
+      :title="editingId ? '编辑策略' : '新建策略'"
+      width="640px"
+      top="6vh"
+      append-to-body
+    >
       <el-form :model="form" label-width="110px">
         <el-form-item label="策略名" required>
           <el-input v-model="form.name" :disabled="!!editingId" placeholder="例如 auth-anomaly" />
@@ -152,16 +179,31 @@
           <el-input-number v-model="form.maxSeconds" :min="30" :max="3600" :step="30" />
         </el-form-item>
         <el-form-item label="允许的工具">
-          <el-input v-model="form.allowTools" type="textarea" :rows="2" placeholder='JSON 数组，如 ["read_file","block_ip"]' />
+          <el-input
+            v-model="form.allowTools"
+            type="textarea"
+            :rows="2"
+            placeholder='JSON 数组，如 ["read_file","block_ip"]'
+          />
         </el-form-item>
         <el-form-item label="拒绝的工具">
           <el-input v-model="form.denyTools" type="textarea" :rows="2" placeholder="JSON 数组" />
         </el-form-item>
         <el-form-item label="免确认工具">
-          <el-input v-model="form.autoTools" type="textarea" :rows="2" placeholder="auto 模式下免确认执行的写工具" />
+          <el-input
+            v-model="form.autoTools"
+            type="textarea"
+            :rows="2"
+            placeholder="auto 模式下免确认执行的写工具"
+          />
         </el-form-item>
         <el-form-item label="处置剧本">
-          <el-input v-model="form.prompt" type="textarea" :rows="4" placeholder="交给处置执行方的剧本；{title} 引用事件标题" />
+          <el-input
+            v-model="form.prompt"
+            type="textarea"
+            :rows="4"
+            placeholder="交给处置执行方的剧本；{title} 引用事件标题"
+          />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -356,8 +398,8 @@ onMounted(fetchData);
 }
 .header-right {
   display: flex;
-  align-items: center;
   gap: 8px;
+  align-items: center;
 }
 .dash {
   margin: 0 6px;
@@ -366,14 +408,14 @@ onMounted(fetchData);
 /* 降噪表单：去掉 inline form-item 自带的底边距，让说明文字接在表单下方
    且无论如何都不会叠到输入行上（此前用负 margin 上拉导致重叠）。 */
 .noise-form :deep(.el-form-item) {
-  margin-bottom: 0;
   margin-right: 28px;
+  margin-bottom: 0;
 }
 .form-help {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
   margin-top: 4px;
+  font-size: 12px;
   line-height: 1.6;
+  color: var(--el-text-color-secondary);
 }
 .hint {
   margin-bottom: 10px;
@@ -383,7 +425,7 @@ onMounted(fetchData);
   font-size: 12px;
 }
 .warn-ico {
-  color: var(--el-color-warning);
   margin-left: 4px;
+  color: var(--el-color-warning);
 }
 </style>

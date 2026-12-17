@@ -4,8 +4,12 @@
       <template #header>
         <div class="card-header">
           <span>批量管理</span>
-          <el-tag size="small" type="info">Linux / Windows 分系统处理 · SSH 或 Agent 本机通道</el-tag>
-          <span class="header-tip">批量上传文件到指定目录、批量执行 Shell / Python 脚本，自动保留上传与执行记录。</span>
+          <el-tag size="small" type="info">
+            Linux / Windows 分系统处理 · SSH 或 Agent 本机通道
+          </el-tag>
+          <span class="header-tip">
+            批量上传文件到指定目录、批量执行 Shell / Python 脚本，自动保留上传与执行记录。
+          </span>
         </div>
       </template>
 
@@ -47,16 +51,16 @@ function handleCompleted() {
 
 <style scoped>
 .monitor-page {
-  padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  padding: 16px;
 }
 .card-header {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
   gap: 10px;
+  align-items: center;
 }
 .header-tip {
   font-size: 12px;

@@ -20,6 +20,9 @@ import (
 // monitorUnavailableCode 是监控库不可用时的业务码（保持与迁移前一致）。
 const monitorUnavailableCode = "B0200"
 
+// Swagger 骨架说明（评审 P2-6）：本轮先为认证模块与监控模块的核心查询端点补齐
+// 注解（全局信息见 cmd/webserver/main.go），其余路由按需增量补充。
+
 // MonitorAPI 是监控模块的 HTTP 控制器。
 //
 // 监控模块是平台核心能力，本控制器的响应码、提示语与查询语义与迁移前逐字保持一致。
@@ -147,6 +150,15 @@ func (h *MonitorAPI) CleanAgentMetrics(c *gin.Context) {
 }
 
 // Overview 处理 GET /api/v1/monitor/overview：监控总览。
+//
+//	@Summary	监控总览
+//	@Description	返回在线率、服务器数量分布与资源占用 TOP 等总览数据（面板首屏）。
+//	@Tags	监控
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Success	200	{object}	monitor.OverviewResult	"监控总览（统一响应壳 {code,msg,data}）"
+//	@Failure	502	{object}	nil	"查询监控状态失败（B0200）"
+//	@Router	/monitor/overview [get]
 func (h *MonitorAPI) Overview(c *gin.Context) {
 	result, err := h.monitor.Overview()
 	if err != nil {
@@ -157,6 +169,19 @@ func (h *MonitorAPI) Overview(c *gin.Context) {
 }
 
 // Agents 处理 GET /api/v1/monitor/agents：服务器列表。
+//
+//	@Summary	服务器列表
+//	@Description	分页返回纳管服务器，支持按关键字（主机名/IP）与在线状态过滤。
+//	@Tags	监控
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Param	pageNum	query	int	false	"页码，从 1 开始（默认 1）"
+//	@Param	pageSize	query	int	false	"每页条数，上限 100（默认 10）"
+//	@Param	keywords	query	string	false	"关键字（主机名 / IP 模糊匹配）"
+//	@Param	state	query	string	false	"在线状态过滤（online / offline）"
+//	@Success	200	{object}	monitor.Page[monitor.Agent]	"分页服务器列表（统一响应壳 {code,msg,data}）"
+//	@Failure	502	{object}	nil	"查询服务器失败（B0200）"
+//	@Router	/monitor/agents [get]
 func (h *MonitorAPI) Agents(c *gin.Context) {
 	page, size := PageParams(c)
 	result, err := h.monitor.Agents(page, size, c.Query("keywords"), c.Query("state"))
@@ -168,6 +193,18 @@ func (h *MonitorAPI) Agents(c *gin.Context) {
 }
 
 // AgentDetail 处理 GET /api/v1/monitor/agents/:id：服务器详情。
+//
+//	@Summary	服务器详情
+//	@Description	返回服务器实体与其服务探测、容器、进程、温度明细。
+//	@Tags	监控
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Param	id	path	string	true	"服务器 ID（agents.id）"
+//	@Success	200	{object}	object{agent=monitor.Agent,services=[]monitor.ServiceProbe,containers=[]monitor.Container,processes=[]monitor.Process,temperatures=[]monitor.Temperature}	"服务器详情（统一响应壳 {code,msg,data}）"
+//	@Failure	400	{object}	nil	"服务器 ID 无效"
+//	@Failure	404	{object}	nil	"服务器不存在"
+//	@Failure	502	{object}	nil	"查询服务器失败（B0200）"
+//	@Router	/monitor/agents/{id} [get]
 func (h *MonitorAPI) AgentDetail(c *gin.Context) {
 	agentID := strings.TrimSpace(c.Param("id"))
 	if agentID == "" || agentID == "undefined" || agentID == "null" {
@@ -190,6 +227,16 @@ func (h *MonitorAPI) AgentDetail(c *gin.Context) {
 }
 
 // Services 处理 GET /api/v1/monitor/services/:id：服务探测状态。
+//
+//	@Summary	服务探测状态
+//	@Description	返回该服务器全部服务探针的最新状态（端口连通性与延迟）。
+//	@Tags	监控
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Param	id	path	string	true	"服务器 ID（agents.id）"
+//	@Success	200	{object}	[]monitor.ServiceProbe	"服务探测列表（统一响应壳 {code,msg,data}）"
+//	@Failure	502	{object}	nil	"查询服务状态失败（B0200）"
+//	@Router	/monitor/services/{id} [get]
 func (h *MonitorAPI) Services(c *gin.Context) {
 	rows, err := h.monitor.Services(c.Param("id"))
 	if err != nil {
@@ -200,6 +247,16 @@ func (h *MonitorAPI) Services(c *gin.Context) {
 }
 
 // Containers 处理 GET /api/v1/monitor/containers/:id：容器状态。
+//
+//	@Summary	容器状态
+//	@Description	返回该服务器全部容器的最新状态（镜像、状态、CPU / 内存占用）。
+//	@Tags	监控
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Param	id	path	string	true	"服务器 ID（agents.id）"
+//	@Success	200	{object}	[]monitor.Container	"容器列表（统一响应壳 {code,msg,data}）"
+//	@Failure	502	{object}	nil	"查询容器状态失败（B0200）"
+//	@Router	/monitor/containers/{id} [get]
 func (h *MonitorAPI) Containers(c *gin.Context) {
 	rows, err := h.monitor.Containers(c.Param("id"))
 	if err != nil {
@@ -213,6 +270,24 @@ func (h *MonitorAPI) Containers(c *gin.Context) {
 //
 // 支持的查询参数：pageNum/pageSize、agentId、state、level、acknowledged、
 // scope（active / history）、keyword（模糊匹配主机、指标与目标）。
+//
+//	@Summary	告警列表
+//	@Description	分页返回告警记录，支持按主机、状态、级别、确认状态与关键字过滤（scope=active/history 切换活动与历史）。
+//	@Tags	监控
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Param	pageNum	query	int	false	"页码，从 1 开始"
+//	@Param	pageSize	query	int	false	"每页条数，上限 100"
+//	@Param	agentId	query	string	false	"按主机过滤"
+//	@Param	state	query	string	false	"按告警状态过滤（fired / resolved 等）"
+//	@Param	level	query	string	false	"按级别过滤（critical / warning / info）"
+//	@Param	acknowledged	query	bool	false	"按是否已确认过滤"
+//	@Param	scope	query	string	false	"active（活动）/ history（历史），默认 active"
+//	@Param	keyword	query	string	false	"关键字（模糊匹配主机、指标与目标）"
+//	@Success	200	{object}	monitor.Page[monitor.Alert]	"分页告警列表（统一响应壳 {code,msg,data}）"
+//	@Failure	400	{object}	nil	"过滤参数无效"
+//	@Failure	502	{object}	nil	"查询告警失败（B0200）"
+//	@Router	/monitor/alerts [get]
 func (h *MonitorAPI) Alerts(c *gin.Context) {
 	page, size := PageParams(c)
 	acknowledged, err := parseOptionalBool(c.Query("acknowledged"))
@@ -262,6 +337,15 @@ func parseOptionalBool(raw string) (*bool, error) {
 }
 
 // Maintenance 处理 GET /api/v1/monitor/maintenance：维护窗口。
+//
+//	@Summary	维护窗口
+//	@Description	返回维护窗口列表（窗口期内告警抑制与免打扰）。
+//	@Tags	监控
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Success	200	{object}	[]monitor.MaintenanceWindow	"维护窗口列表（统一响应壳 {code,msg,data}）"
+//	@Failure	502	{object}	nil	"查询维护窗口失败（B0200）"
+//	@Router	/monitor/maintenance [get]
 func (h *MonitorAPI) Maintenance(c *gin.Context) {
 	rows, err := h.monitor.Maintenance()
 	if err != nil {
@@ -274,12 +358,36 @@ func (h *MonitorAPI) Maintenance(c *gin.Context) {
 // Metrics 处理 GET /api/v1/monitor/agents/:id/metrics：指标曲线（InfluxDB）。
 //
 // 支持的查询参数：
+//
 //   - measurement：指标类型，默认 cpu，必须在白名单内；
+//
 //   - start / end：查询区间，默认 start=-1h，end 缺省表示到 now()；
+//
 //   - field：字段白名单，逗号分隔（例如 usage_user,usage_system）；
+//
 //   - aggregate：聚合方式 mean/max/min/sum/last/first/count，或 rate（计数器转每秒速率）；
+//
 //   - window：聚合窗口（1m / 5m / 1h…），有 aggregate 时默认 1m；
+//
 //   - limit：单序列返回点数上限，默认 5000，最大 20000。
+//
+//     @Summary	指标曲线
+//     @Description	按白名单 measurement 查询 InfluxDB 指标曲线，支持区间、字段、聚合方式与窗口设置。
+//     @Tags	监控
+//     @Produce	json
+//     @Security	BearerAuth
+//     @Param	id	path	string	true	"服务器 ID（agents.id）"
+//     @Param	measurement	query	string	false	"指标类型，默认 cpu（须在白名单内）"
+//     @Param	start	query	string	false	"查询区间起点（InfluxDB 相对时间，默认 -1h）"
+//     @Param	end	query	string	false	"查询区间终点（缺省表示 now()）"
+//     @Param	field	query	string	false	"字段白名单，逗号分隔（例如 usage_user,usage_system）"
+//     @Param	aggregate	query	string	false	"聚合方式 mean/max/min/sum/last/first/count 或 rate"
+//     @Param	window	query	string	false	"聚合窗口（1m / 5m / 1h…），有 aggregate 时默认 1m"
+//     @Param	limit	query	int	false	"单序列返回点数上限，默认 5000，最大 20000"
+//     @Success	200	{object}	[]monitor.MetricPoint	"指标点序列（统一响应壳 {code,msg,data}）"
+//     @Failure	400	{object}	nil	"查询参数无效（measurement / field / 区间 / 聚合不在白名单）"
+//     @Failure	502	{object}	nil	"查询时序数据失败（B0201）"
+//     @Router	/monitor/agents/{id}/metrics [get]
 func (h *MonitorAPI) Metrics(c *gin.Context) {
 	query := monitor.MetricQuery{
 		Measurement: c.DefaultQuery("measurement", "cpu"),
@@ -307,6 +415,18 @@ func (h *MonitorAPI) Metrics(c *gin.Context) {
 //
 // 一次性返回 CPU / 内存 / 交换分区 / 负载 / 进程 / 连接数 / 磁盘 / 磁盘 IO / 网卡速率，
 // 供详情页「主机概况」页签渲染，避免前端为十几张卡片轮流发起 InfluxDB 查询。
+//
+//	@Summary	主机概况当前值
+//	@Description	一次性返回 CPU / 内存 / 交换分区 / 负载 / 进程 / 连接数 / 磁盘 / 磁盘 IO / 网卡速率当前值。
+//	@Tags	监控
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Param	id	path	string	true	"服务器 ID（agents.id）"
+//	@Success	200	{object}	monitor.MetricSnapshot	"主机概况快照（统一响应壳 {code,msg,data}）"
+//	@Failure	400	{object}	nil	"服务器 ID 无效 / 查询参数无效"
+//	@Failure	404	{object}	nil	"服务器不存在"
+//	@Failure	502	{object}	nil	"查询时序数据失败（B0201）"
+//	@Router	/monitor/agents/{id}/snapshot [get]
 func (h *MonitorAPI) Snapshot(c *gin.Context) {
 	agentID := strings.TrimSpace(c.Param("id"))
 	if agentID == "" || agentID == "undefined" || agentID == "null" {
@@ -332,6 +452,18 @@ func (h *MonitorAPI) Snapshot(c *gin.Context) {
 //
 // 返回 Docker 守护进程级汇总（容器数、镜像数、网络数、卷数）以及各容器的最新
 // CPU、内存、网络、块设备 IO 与状态，供详情页「Docker 状态」抽屉渲染。
+//
+//	@Summary	Docker 状态快照
+//	@Description	返回 Docker 守护进程级汇总（容器 / 镜像 / 网络 / 卷数量）与各容器最新 CPU、内存、网络、块设备 IO 与状态。
+//	@Tags	监控
+//	@Produce	json
+//	@Security	BearerAuth
+//	@Param	id	path	string	true	"服务器 ID（agents.id）"
+//	@Success	200	{object}	monitor.DockerSnapshot	"Docker 状态快照（统一响应壳 {code,msg,data}）"
+//	@Failure	400	{object}	nil	"服务器 ID 无效"
+//	@Failure	404	{object}	nil	"服务器不存在"
+//	@Failure	502	{object}	nil	"查询 Docker 状态失败（B0201）"
+//	@Router	/monitor/agents/{id}/docker [get]
 func (h *MonitorAPI) DockerStatus(c *gin.Context) {
 	agentID := strings.TrimSpace(c.Param("id"))
 	if agentID == "" || agentID == "undefined" || agentID == "null" {

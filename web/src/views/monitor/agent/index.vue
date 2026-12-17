@@ -5,7 +5,9 @@
       <el-table v-loading="loading" :data="page.list" stripe>
         <el-table-column label="主机名" min-width="170">
           <template #default="{ row }">
-            <el-link type="primary" @click="openDetail(row.id)">{{ row.hostname || row.id }}</el-link>
+            <el-link type="primary" @click="openDetail(row.id)">
+              {{ row.hostname || row.id }}
+            </el-link>
           </template>
         </el-table-column>
         <el-table-column prop="currentIp" label="IP" />
@@ -16,14 +18,17 @@
         <el-table-column prop="listeningPortCount" label="端口数" />
         <el-table-column label="状态">
           <template #default="{ row }">
-            <el-tag :type="row.onlineState === 'online' ? 'success' : 'danger'">{{ row.onlineState }}</el-tag>
+            <el-tag :type="row.onlineState === 'online' ? 'success' : 'danger'">
+              {{ row.onlineState }}
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="操作" fixed="right" width="120">
           <template #default="{ row }">
             <el-dropdown trigger="click">
               <el-button type="primary" size="small" link>
-                更多<el-icon class="el-icon--right"><arrow-down /></el-icon>
+                更多
+                <el-icon class="el-icon--right"><arrow-down /></el-icon>
               </el-button>
               <template #dropdown>
                 <el-dropdown-menu>
@@ -108,7 +113,13 @@
     />
 
     <!-- 连接信息编辑 -->
-    <el-drawer v-model="dialog.visible" :title="'【' + dialog.hostname + '】连接信息'" size="520px" append-to-body @closed="resetForm">
+    <el-drawer
+      v-model="dialog.visible"
+      :title="'【' + dialog.hostname + '】连接信息'"
+      size="520px"
+      append-to-body
+      @closed="resetForm"
+    >
       <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
         <el-form-item label="协议" prop="protocol">
           <el-radio-group v-model="form.protocol" @change="onProtocolChange">
@@ -123,7 +134,10 @@
         <el-form-item label="端口" prop="port">
           <el-input-number v-model="form.port" :min="1" :max="65535" />
         </el-form-item>
-        <el-form-item :label="form.protocol === 'vnc' ? '用户名（可选）' : '用户名'" prop="username">
+        <el-form-item
+          :label="form.protocol === 'vnc' ? '用户名（可选）' : '用户名'"
+          prop="username"
+        >
           <el-input v-model="form.username" placeholder="登录用户名" />
         </el-form-item>
         <el-form-item v-if="form.protocol === 'ssh'" label="认证方式" prop="authType">
@@ -142,7 +156,12 @@
           />
         </el-form-item>
         <el-form-item v-if="form.protocol === 'ssh' && form.authType === 'key'" label="私钥口令">
-          <el-input v-model="form.passphrase" type="password" placeholder="私钥加密口令（可空）" show-password />
+          <el-input
+            v-model="form.passphrase"
+            type="password"
+            placeholder="私钥加密口令（可空）"
+            show-password
+          />
         </el-form-item>
         <el-form-item label="备注">
           <el-input v-model="form.remark" placeholder="备注" />
@@ -153,7 +172,9 @@
       </el-form>
       <template #footer>
         <div class="dialog-footer">
-          <el-button v-if="dialog.hasEndpoint" type="danger" plain @click="handleDelete">删除配置</el-button>
+          <el-button v-if="dialog.hasEndpoint" type="danger" plain @click="handleDelete">
+            删除配置
+          </el-button>
           <el-button type="primary" :loading="submitting" @click="handleSubmit">保存</el-button>
           <el-button @click="dialog.visible = false">取消</el-button>
         </div>
@@ -426,10 +447,13 @@ async function handleSubmit(): Promise<void> {
 
 async function handleDelete(): Promise<void> {
   const label = form.protocol.toUpperCase();
-  const confirmed = await ElMessageBox
-    .confirm(`确认删除该服务器的 ${label} 连接信息？同机其它协议的配置不受影响。`, "提示", {
+  const confirmed = await ElMessageBox.confirm(
+    `确认删除该服务器的 ${label} 连接信息？同机其它协议的配置不受影响。`,
+    "提示",
+    {
       type: "warning",
-    })
+    }
+  )
     .then(() => true)
     .catch(() => false);
   if (!confirmed) return;

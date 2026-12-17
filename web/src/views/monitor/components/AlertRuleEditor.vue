@@ -13,7 +13,10 @@
         <template #title>
           <span class="group-title">{{ group.label }}</span>
           <el-tag size="small" type="info" class="group-count">
-            {{ group.items.filter((item) => ruleOf(item.key).enabled).length }}/{{ group.items.length }} 启用
+            {{ group.items.filter((item) => ruleOf(item.key).enabled).length }}/{{
+              group.items.length
+            }}
+            启用
           </el-tag>
           <span class="group-hint">{{ group.hint }}</span>
         </template>
@@ -27,12 +30,18 @@
           <div class="rule-head">
             <span class="rule-name">{{ item.name }}</span>
             <el-tag size="small" type="info">{{ item.unit }}</el-tag>
-            <el-tag size="small" :type="sourceTagType(item.source)">{{ sourceText(item.source) }}</el-tag>
+            <el-tag size="small" :type="sourceTagType(item.source)">
+              {{ sourceText(item.source) }}
+            </el-tag>
             <el-tag v-if="isPlatformLimited(item)" size="small" type="warning">
               {{ platformText(item) }}不可采集
             </el-tag>
             <span class="rule-explain">{{ item.explain }}</span>
-            <el-tag v-if="sourceLabel(item.key)" size="small" :type="sourceTagTypeOfLayer(item.key)">
+            <el-tag
+              v-if="sourceLabel(item.key)"
+              size="small"
+              :type="sourceTagTypeOfLayer(item.key)"
+            >
               {{ sourceLabel(item.key) }}
             </el-tag>
             <el-switch
@@ -48,7 +57,9 @@
                 :model-value="operatorOf(item)"
                 :disabled="!ruleOf(item.key).enabled"
                 class="operator-select"
-                @update:model-value="(value) => patch(item.key, { operator: value as AlertOperator })"
+                @update:model-value="
+                  (value) => patch(item.key, { operator: value as AlertOperator })
+                "
               >
                 <el-option label="≥ 大于等于" value=">=" />
                 <el-option label="> 大于" value=">" />
@@ -65,7 +76,9 @@
                 :precision="precisionOf(item)"
                 :disabled="!ruleOf(item.key).enabled"
                 controls-position="right"
-                @update:model-value="(value) => patch(item.key, { warningThreshold: Number(value) })"
+                @update:model-value="
+                  (value) => patch(item.key, { warningThreshold: Number(value) })
+                "
               />
             </el-form-item>
             <el-form-item label="严重阈值">
@@ -77,7 +90,9 @@
                 :precision="precisionOf(item)"
                 :disabled="!ruleOf(item.key).enabled"
                 controls-position="right"
-                @update:model-value="(value) => patch(item.key, { criticalThreshold: Number(value) })"
+                @update:model-value="
+                  (value) => patch(item.key, { criticalThreshold: Number(value) })
+                "
               />
             </el-form-item>
             <el-form-item label="判定期">
@@ -88,7 +103,9 @@
                 :max="1440"
                 :disabled="!ruleOf(item.key).enabled"
                 controls-position="right"
-                @update:model-value="(value) => patch(item.key, { forSeconds: Math.round(Number(value) * 60) })"
+                @update:model-value="
+                  (value) => patch(item.key, { forSeconds: Math.round(Number(value) * 60) })
+                "
               />
               <span class="unit-hint">分钟</span>
             </el-form-item>
@@ -100,7 +117,9 @@
                 :max="100"
                 :disabled="!ruleOf(item.key).enabled"
                 controls-position="right"
-                @update:model-value="(value) => patch(item.key, { breachRatio: Number(value) / 100 })"
+                @update:model-value="
+                  (value) => patch(item.key, { breachRatio: Number(value) / 100 })
+                "
               />
               <span class="unit-hint">%</span>
             </el-form-item>
@@ -112,7 +131,10 @@
                 :max="1440"
                 :disabled="!ruleOf(item.key).enabled"
                 controls-position="right"
-                @update:model-value="(value) => patch(item.key, { remindIntervalSeconds: Math.round(Number(value) * 60) })"
+                @update:model-value="
+                  (value) =>
+                    patch(item.key, { remindIntervalSeconds: Math.round(Number(value) * 60) })
+                "
               />
               <span class="unit-hint">分钟（0 表示不重申）</span>
             </el-form-item>
@@ -124,7 +146,12 @@
                 :max="1440"
                 :disabled="!ruleOf(item.key).enabled"
                 controls-position="right"
-                @update:model-value="(value) => patch(item.key, { remindIntervalCriticalSeconds: Math.round(Number(value) * 60) })"
+                @update:model-value="
+                  (value) =>
+                    patch(item.key, {
+                      remindIntervalCriticalSeconds: Math.round(Number(value) * 60),
+                    })
+                "
               />
               <span class="unit-hint">分钟（严重级用，0 表示不重申）</span>
             </el-form-item>
@@ -136,7 +163,9 @@
                 :max="1440"
                 :disabled="!ruleOf(item.key).enabled"
                 controls-position="right"
-                @update:model-value="(value) => patch(item.key, { cooldownSeconds: Math.round(Number(value) * 60) })"
+                @update:model-value="
+                  (value) => patch(item.key, { cooldownSeconds: Math.round(Number(value) * 60) })
+                "
               />
               <span class="unit-hint">分钟</span>
             </el-form-item>
@@ -148,7 +177,10 @@
                 :max="1440"
                 :disabled="!ruleOf(item.key).enabled"
                 controls-position="right"
-                @update:model-value="(value) => patch(item.key, { notifyWindowSeconds: Math.round(Number(value) * 60) })"
+                @update:model-value="
+                  (value) =>
+                    patch(item.key, { notifyWindowSeconds: Math.round(Number(value) * 60) })
+                "
               />
               <span class="unit-hint">分钟（窗口内同一告警只推送一次，0 表示每次都推）</span>
             </el-form-item>
@@ -170,7 +202,13 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 
-import type { AlertMetricCategory, AlertMetricSource, AlertMetricSpec, AlertOperator, AlertRulePayload } from "@/api/monitor";
+import type {
+  AlertMetricCategory,
+  AlertMetricSource,
+  AlertMetricSpec,
+  AlertOperator,
+  AlertRulePayload,
+} from "@/api/monitor";
 
 defineOptions({ name: "AlertRuleEditor" });
 
@@ -208,7 +246,7 @@ const groups = computed(() =>
       hint: categoryMeta[key].hint,
       items: props.metrics.filter((item) => item.category === key),
     }))
-    .filter((group) => group.items.length > 0),
+    .filter((group) => group.items.length > 0)
 );
 
 /** ruleOf 返回某个指标的编辑态。 */
@@ -248,7 +286,10 @@ function fallbackRule(metricKey: string): AlertRulePayload {
 
 /** patch 局部更新某个指标的规则并回传。 */
 function patch(metricKey: string, changes: Partial<AlertRulePayload>): void {
-  const next = props.metrics.map((item) => ({ ...ruleOf(item.key), ...(item.key === metricKey ? changes : {}) }));
+  const next = props.metrics.map((item) => ({
+    ...ruleOf(item.key),
+    ...(item.key === metricKey ? changes : {}),
+  }));
   emit("update:modelValue", next);
 }
 
@@ -326,7 +367,11 @@ function isPlatformLimited(item: AlertMetricSpec): boolean {
 /** platformText 返回平台中文名。 */
 function platformText(item: AlertMetricSpec): string {
   const platform = (item.platforms ?? [])[0] ?? "";
-  return platform === "linux" ? "仅 Linux 可采集，" : platform === "windows" ? "仅 Windows 可采集，" : "";
+  return platform === "linux"
+    ? "仅 Linux 可采集，"
+    : platform === "windows"
+      ? "仅 Windows 可采集，"
+      : "";
 }
 
 /** sourceLabel 返回生效来源的中文说明。 */
@@ -383,38 +428,38 @@ function patchIgnoreFS(metricKey: string, value: string): void {
   border-top: none;
 }
 .group-title {
-  font-weight: 600;
   margin-right: 8px;
+  font-weight: 600;
 }
 .group-count {
   margin-right: 8px;
 }
 .group-hint {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .rule-row {
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 6px;
   padding: 12px 14px 0;
   margin-bottom: 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
 }
 .rule-row.disabled {
   background: var(--el-fill-color-lighter);
 }
 .rule-head {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
   flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 6px;
 }
 .rule-name {
   font-weight: 600;
 }
 .rule-explain {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .rule-switch {
   margin-left: auto;
@@ -430,8 +475,8 @@ function patchIgnoreFS(metricKey: string, value: string): void {
 }
 .unit-hint {
   margin-left: 6px;
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .full-row {
   width: 100%;

@@ -81,7 +81,9 @@
         <div class="card-header">
           <div class="card-header__title">
             <span>会话审计</span>
-            <span class="card-header__sub">统一查看 SSH / RDP / VNC 会话记录，支持命令流与录像回放</span>
+            <span class="card-header__sub">
+              统一查看 SSH / RDP / VNC 会话记录，支持命令流与录像回放
+            </span>
           </div>
           <div class="card-header__actions">
             <span class="total-tip">共 {{ total }} 条会话</span>
@@ -117,7 +119,9 @@
           <template #default="{ row }">
             <div class="host-cell">
               <span class="host-cell__name">{{ row.hostname || row.agentId || "-" }}</span>
-              <span v-if="row.hostname && row.agentId" class="host-cell__id">{{ row.agentId }}</span>
+              <span v-if="row.hostname && row.agentId" class="host-cell__id">
+                {{ row.agentId }}
+              </span>
             </div>
           </template>
         </el-table-column>
@@ -135,19 +139,25 @@
         <el-table-column label="开始时间 / 时长" width="170">
           <template #default="{ row }">
             <div class="host-cell">
-              <span class="host-cell__name">{{ formatDateTime(row.startedAt) }}</span>
+              <span class="host-cell__name">
+                {{ formatDateTime(row.startedAt, { local: true }) }}
+              </span>
               <span class="host-cell__id">持续 {{ formatDuration(row.durationSec) }}</span>
             </div>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="80">
           <template #default="{ row }">
-            <el-tag size="small" :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag>
+            <el-tag size="small" :type="statusType(row.status)">
+              {{ statusText(row.status) }}
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="输入 / 输出" width="142">
           <template #default="{ row }">
-            <span class="nowrap">{{ formatBytes(row.bytesIn) }} / {{ formatBytes(row.bytesOut) }}</span>
+            <span class="nowrap">
+              {{ formatBytes(row.bytesIn) }} / {{ formatBytes(row.bytesOut) }}
+            </span>
           </template>
         </el-table-column>
         <el-table-column label="断开原因" min-width="100" show-overflow-tooltip>
@@ -225,7 +235,12 @@
           </el-button-group>
           <div class="replay-control-item">
             <span class="control-label">播放速度</span>
-            <el-select v-model="replaySpeed" size="small" style="width: 90px" @change="onSpeedChange">
+            <el-select
+              v-model="replaySpeed"
+              size="small"
+              style="width: 90px"
+              @change="onSpeedChange"
+            >
               <el-option label="0.5x" :value="0.5" />
               <el-option label="1.0x" :value="1" />
               <el-option label="1.5x" :value="1.5" />
@@ -260,6 +275,7 @@ import "asciinema-player/dist/bundle/asciinema-player.css";
 
 import MonitorAPI, { type SshCommand, type UnifiedSession } from "@/api/monitor";
 import { AuthStorage } from "@/utils/auth";
+import { formatDateTime } from "@/utils/format";
 import RecordingPlayer from "./components/RecordingPlayer.vue";
 
 defineOptions({ name: "MonitorAudit" });
@@ -343,14 +359,8 @@ function statusText(status: string): string {
   }
 }
 
-function formatDateTime(value?: string): string {
-  if (!value) return "-";
-  const normalized = value.includes("T") ? value : value.replace(" ", "T");
-  const parsed = new Date(normalized);
-  if (Number.isNaN(parsed.getTime())) return value.replace("T", " ").slice(0, 19);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}:${pad(parsed.getSeconds())}`;
-}
+// formatDateTime 已收编至 @/utils/format（P2-3）：调用点传 { local: true } 保留
+// 本页原有的“解析为本地时间（带秒）”语义。
 
 function formatDuration(seconds?: number): string {
   if (seconds == null || seconds < 0) return "-";
@@ -510,11 +520,9 @@ async function openSshReplay(row: UnifiedSession): Promise<void> {
       replayDialog.visible = false;
       return;
     }
-    replayPlayer.value = createPlayer(
-      { data: text },
-      el,
-      { fit: replayFit.value as "width" | "height" | "both" | "none" }
-    );
+    replayPlayer.value = createPlayer({ data: text }, el, {
+      fit: replayFit.value as "width" | "height" | "both" | "none",
+    });
   } catch {
     ElMessage.error("录像加载异常，请检查网络或会话是否存在");
     replayDialog.visible = false;
@@ -620,15 +628,15 @@ onMounted(fetchData);
 }
 .host-cell__name {
   overflow: hidden;
-  color: var(--el-text-color-primary);
   text-overflow: ellipsis;
+  color: var(--el-text-color-primary);
   white-space: nowrap;
 }
 .host-cell__id {
   overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 11px;
   color: var(--el-text-color-secondary);
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .nowrap {

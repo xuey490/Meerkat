@@ -87,13 +87,13 @@ export interface MonitorAlert {
 }
 
 /** 指标取值来源 */
-export type AlertMetricSource = 'influx' | 'agent' | 'business';
+export type AlertMetricSource = "influx" | "agent" | "business";
 
 /** 指标分类 */
-export type AlertMetricCategory = 'system' | 'disk' | 'net' | 'container' | 'event';
+export type AlertMetricCategory = "system" | "disk" | "net" | "container" | "event";
 
 /** 比较方向 */
-export type AlertOperator = '>=' | '>' | '<' | '<=';
+export type AlertOperator = ">=" | ">" | "<" | "<=";
 
 /** 指标的默认规则（新增指标时按此初始化，前端不再硬编码兜底值） */
 export interface AlertRuleDefaults {
@@ -918,7 +918,7 @@ export interface AlertChannelField {
   key: string;
   label: string;
   /** 控件类型：text / password / number / switch / list */
-  type: 'text' | 'password' | 'number' | 'switch' | 'list';
+  type: "text" | "password" | "number" | "switch" | "list";
   required: boolean;
   placeholder?: string;
   help?: string;

@@ -14,6 +14,7 @@ import (
 	"github.com/company/monitor-webserver/internal/ai/gate"
 	"github.com/company/monitor-webserver/internal/ai/guard"
 	"github.com/company/monitor-webserver/internal/ai/llm"
+	"github.com/company/monitor-webserver/internal/ai/policy"
 	"github.com/company/monitor-webserver/internal/ai/risk"
 	"github.com/company/monitor-webserver/internal/ai/tools"
 	"github.com/company/monitor-webserver/internal/monitor"
@@ -132,7 +133,41 @@ func (r *ChatRun) Approve(approved bool) {
 // Cancel 取消运行。
 func (r *ChatRun) Cancel() { r.cancel() }
 
+// chatSettings 聚合一次问答运行的助手设置与风险策略（评审 P2-2：从 StartChat 拆出）。
+type chatSettings struct {
+	// maxSteps 一次代理运行最多调用工具的次数。
+	maxSteps int
+	// contextLines 问答模式随问题发送的终端可见行数。
+	contextLines int
+	// redact 发送给模型前遮蔽密码、密钥与令牌。
+	redact bool
+	// keepHistory 对话保存本机数据库。
+	keepHistory bool
+	// toolPolicy 分级授权：按工具覆盖表（deny / confirm / auto）。
+	toolPolicy policy.Map
+	// gatePolicy 风险策略：低/中/高 → risk 等级；god = 上帝模式（跳过人工确认，
+	// 仅保留 Critical 拦截、L3 护栏与平台硬拦截）。
+	gatePolicy gate.Policy
+	// godMode 上帝模式开关。
+	godMode bool
+}
+
+// chatContext 聚合一次问答运行的上下文材料：历史对话、附加图片与上下文注释。
+type chatContext struct {
+	// history 该终端会话的最近对话（保存历史开启时带入）。
+	history []llm.Message
+	// images 随问题附加的图片（VNC 截图）。
+	images []llm.Image
+	// contextNote 追加在用户问题之后的上下文注释（终端可见内容 / 截图说明）。
+	contextNote string
+}
+
 // StartChat 启动一次终端问答（SSE 流随后从 Events 消费）。
+//
+// 拆分说明（评审 P2-2）：原 260 行函数按阶段拆为 resolveChatModel（构建模型客户端）、
+// loadChatSettings（助手设置与风险策略）、buildChatContext（工具注册与上下文）、
+// newChatApprover（审批门）、runChatAgent（异步执行）等私有方法，本函数只保留
+// 顺序编排；各语句的执行顺序与语义与拆分前一致。
 //
 // 参数 Parameters:
 //   - kind (string): 会话类型 ssh / vnc。
@@ -155,48 +190,22 @@ func (s *Service) StartChat(kind, mode string, sessionID uint, question string) 
 	}
 	agentMode := mode == "agent"
 
-	// 解析默认服务商与模型。
-	provider, model, err := s.DefaultProviderModel()
+	// 阶段 1：构建上下文——解析默认服务商与模型。
+	model, client, err := s.resolveChatModel()
 	if err != nil {
 		return nil, err
 	}
-	if provider == nil {
-		return nil, fmt.Errorf("还没有可用的服务商：请先在「AI 服务商」页添加并设置默认模型")
-	}
-	// 服务商被停用后默认配置仍在，但能力已不可用：明确提示而不是放行到上游报错。
-	if !provider.Enabled {
-		return nil, fmt.Errorf("AI 功能不可用：默认服务商已停用，请先在「AI 服务商」页启用")
-	}
-	if model == "" {
-		return nil, fmt.Errorf("还没有设置默认模型：请在「AI 服务商」页选择")
-	}
-	key, err := s.ProviderKey(provider)
-	if err != nil {
-		return nil, err
-	}
-	client := NewClient(provider, key)
-
+	// 阶段 2：读取助手设置并推导风险策略。
 	values, err := s.Settings()
 	if err != nil {
 		return nil, err
 	}
-	maxSteps := IntSetting(values, SettingMaxSteps, 30)
-	contextLines := IntSetting(values, SettingContextLines, 60)
-	redact := BoolSetting(values, SettingRedact)
-	keepHistory := BoolSetting(values, SettingKeepHistory)
-	// 分级授权：按工具覆盖表（deny / confirm / auto）。
-	toolPolicy, err := policyMapOf(values)
+	settings, err := s.loadChatSettings(values)
 	if err != nil {
 		return nil, err
 	}
 
-	// 风险策略：低/中/高 → risk 等级；god = 上帝模式（跳过人工确认，仅保留
-	// Critical 拦截、L3 护栏与平台硬拦截）。
-	godMode := values[SettingAutoUpTo] == AutoUpToGod
-	gatePolicy := gate.Policy{AutoUpTo: autoUpToLevel(values[SettingAutoUpTo]), BlockCritical: true, God: godMode}
-
 	sessionKey := fmt.Sprintf("%s:%d", kind, sessionID)
-
 	run := &ChatRun{
 		ID:         newRunID(),
 		Kind:       kind,
@@ -208,23 +217,141 @@ func (s *Service) StartChat(kind, mode string, sessionID uint, question string) 
 		done:       make(chan struct{}),
 		approve:    make(chan approvalReply, 1),
 	}
+	// 阶段 3：终端会话注册工具 + 合并平台级与外部 MCP 工具（模型可跨会话查询平台数据）。
+	registry, chatCtx, err := s.buildChatContext(orch, run, kind, sessionID, sessionKey, settings)
+	if err != nil {
+		return nil, err
+	}
 
-	// 终端会话注册工具 + 合并平台级与外部 MCP 工具（模型可跨会话查询平台数据）。
+	// 阶段 4：审批门（HITL 落库留痕）+ 高危命令硬拦截 + 代理运行配置。
+	approver := s.newChatApprover(run)
+	gateClient := gate.New(gateMode(agentMode), settings.gatePolicy, approver, orch.isDangerousCommand)
+	agentCfg := agent.Config{
+		Provider:        client,
+		Model:           model,
+		System:          systemPrompt(kind, settings.redact, settings.godMode),
+		Mode:            gateMode(agentMode),
+		Gate:            gateClient,
+		Tools:           registry,
+		MaxSteps:        settings.maxSteps,
+		ReasoningEffort: "",
+		Redact:          settings.redact,
+		SessionID:       run.ID,
+		// 分级授权：L3 护栏 + 按工具策略覆盖（deny/confirm/auto）。
+		Guard:      guard.NewGuard(orch.deps.DataDirs),
+		ToolPolicy: settings.toolPolicy,
+		// 上帝模式：跳过一切人工确认（Critical 与 L3 / 硬拦截仍生效）。
+		God: settings.godMode,
+	}
+
+	// 阶段 5：运行 ID 登记并异步执行。
+	orch.mu.Lock()
+	orch.seq++
+	orch.runs[run.ID] = run
+	orch.mu.Unlock()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	run.cancel = cancel
+
+	userText := question + chatCtx.contextNote
+	go s.runChatAgent(orch, run, agentCfg, ctx, cancel,
+		chatCtx.history, userText, chatCtx.images, settings.keepHistory, kind, sessionKey)
+
+	return run, nil
+}
+
+// resolveChatModel 解析默认服务商与模型，返回模型名与已注入密钥的 LLM 客户端。
+//
+// 返回 Returns:
+//   - model (string): 默认模型名。
+//   - client (llm.Provider): LLM 协议客户端。
+//   - err (error): 未配置服务商 / 服务商停用 / 未设置模型时返回带指引的错误。
+func (s *Service) resolveChatModel() (string, llm.Provider, error) {
+	// 解析默认服务商与模型。
+	provider, model, err := s.DefaultProviderModel()
+	if err != nil {
+		return "", nil, err
+	}
+	if provider == nil {
+		return "", nil, fmt.Errorf("还没有可用的服务商：请先在「AI 服务商」页添加并设置默认模型")
+	}
+	// 服务商被停用后默认配置仍在，但能力已不可用：明确提示而不是放行到上游报错。
+	if !provider.Enabled {
+		return "", nil, fmt.Errorf("AI 功能不可用：默认服务商已停用，请先在「AI 服务商」页启用")
+	}
+	if model == "" {
+		return "", nil, fmt.Errorf("还没有设置默认模型：请在「AI 服务商」页选择")
+	}
+	key, err := s.ProviderKey(provider)
+	if err != nil {
+		return "", nil, err
+	}
+	return model, NewClient(provider, key), nil
+}
+
+// loadChatSettings 读取一次问答运行所需的助手设置并推导风险策略。
+//
+// 参数 Parameters:
+//   - values (map[string]string): 助手设置键值。
+//
+// 返回 Returns:
+//   - settings (chatSettings): 聚合后的设置。
+//   - err (error): 工具覆盖表解析失败时返回非 nil。
+func (s *Service) loadChatSettings(values map[string]string) (chatSettings, error) {
+	settings := chatSettings{
+		maxSteps:     IntSetting(values, SettingMaxSteps, 30),
+		contextLines: IntSetting(values, SettingContextLines, 60),
+		redact:       BoolSetting(values, SettingRedact),
+		keepHistory:  BoolSetting(values, SettingKeepHistory),
+		// 上帝模式：跳过一切人工确认，仅保留 Critical 拦截、L3 护栏与平台硬拦截。
+		godMode: values[SettingAutoUpTo] == AutoUpToGod,
+	}
+	// 分级授权：按工具覆盖表（deny / confirm / auto）。
+	toolPolicy, err := policyMapOf(values)
+	if err != nil {
+		return chatSettings{}, err
+	}
+	settings.toolPolicy = toolPolicy
+	// 风险策略：低/中/高 → risk 等级。
+	settings.gatePolicy = gate.Policy{
+		AutoUpTo:      autoUpToLevel(values[SettingAutoUpTo]),
+		BlockCritical: true,
+		God:           settings.godMode,
+	}
+	return settings, nil
+}
+
+// buildChatContext 构建一次问答运行的执行上下文：合并工具注册表、加载历史对话，
+// 并按会话类型注册终端 / 桌面工具与附加上下文材料。
+//
+// 参数 Parameters:
+//   - orch (*chatOrchestrator): 问答编排器。
+//   - run (*ChatRun): 本次运行（AgentID 在此按会话类型写入）。
+//   - kind (string): 会话类型 ssh / vnc。
+//   - sessionID (uint): 平台会话主键。
+//   - sessionKey (string): 会话标识（ssh:42 / vnc:7）。
+//   - settings (chatSettings): 助手设置。
+//
+// 返回 Returns:
+//   - registry (*tools.Registry): 本运行可用的工具注册表。
+//   - ctx (chatContext): 历史对话 / 图片 / 上下文注释。
+//   - err (error): 终端会话已断开等不可恢复错误。
+func (s *Service) buildChatContext(orch *chatOrchestrator, run *ChatRun, kind string,
+	sessionID uint, sessionKey string, settings chatSettings,
+) (*tools.Registry, chatContext, error) {
 	registry := tools.NewRegistry()
 	h := &chatHandlers{orch: orch, run: run, sessionID: sessionID}
-	var history []llm.Message
-	var images []llm.Image
-	contextNote := ""
+	var ctx chatContext
 
 	// 保存历史开启时，把该终端会话的最近对话作为上下文带入。
-	if keepHistory {
+	if settings.keepHistory {
 		if rows, err := s.ListChatMessages(sessionKey, 20); err == nil {
 			for _, m := range rows {
 				switch m.Role {
 				case "user":
-					history = append(history, llm.Message{Role: llm.RoleUser, Text: m.Content})
+					ctx.history = append(ctx.history, llm.Message{Role: llm.RoleUser, Text: m.Content})
 				case "assistant":
-					history = append(history, llm.Message{Role: llm.RoleAssistant, Text: m.Content})
+					ctx.history = append(ctx.history, llm.Message{Role: llm.RoleAssistant, Text: m.Content})
 				}
 			}
 		}
@@ -238,14 +365,14 @@ func (s *Service) StartChat(kind, mode string, sessionID uint, question string) 
 	case "ssh":
 		live, ok := orch.deps.Remote.LiveTerminalByID(sessionID)
 		if !ok {
-			return nil, fmt.Errorf("终端会话已断开，请重新连接后再试")
+			return nil, ctx, fmt.Errorf("终端会话已断开，请重新连接后再试")
 		}
 		run.AgentID = live.AgentID
 		registerTerminalTools(registry, h, live)
 		// 问答模式：把最近的终端可见内容随问题发给模型。
-		if contextLines > 0 {
-			if text := live.ScreenText(contextLines, "screen"); strings.TrimSpace(text) != "" {
-				contextNote = "\n\n[当前终端可见内容]\n```\n" + text + "\n```"
+		if settings.contextLines > 0 {
+			if text := live.ScreenText(settings.contextLines, "screen"); strings.TrimSpace(text) != "" {
+				ctx.contextNote = "\n\n[当前终端可见内容]\n```\n" + text + "\n```"
 			}
 		}
 	case "vnc":
@@ -255,14 +382,24 @@ func (s *Service) StartChat(kind, mode string, sessionID uint, question string) 
 		if orch.deps.DesktopScreenshot != nil {
 			if png, w, hgt, err := orch.deps.DesktopScreenshot(sessionID); err == nil && len(png) > 0 {
 				media := llm.ImagePNG
-				images = append(images, llm.Image{MediaType: media, Data: png})
-				contextNote = fmt.Sprintf("\n\n[当前桌面截图已附加，分辨率 %dx%d]", w, hgt)
+				ctx.images = append(ctx.images, llm.Image{MediaType: media, Data: png})
+				ctx.contextNote = fmt.Sprintf("\n\n[当前桌面截图已附加，分辨率 %dx%d]", w, hgt)
 			}
 		}
 	}
+	return registry, ctx, nil
+}
 
-	// 审批回调：把待审批动作推给前端，等待用户决定；全程落库留痕（HITL 持久化）。
-	approver := func(ctx context.Context, req gate.Request, level risk.Level, reasons []string) (bool, error) {
+// newChatApprover 构造审批回调：把待审批动作推给前端，等待用户决定；
+// 全程落库留痕（HITL 持久化）。
+//
+// 参数 Parameters:
+//   - run (*ChatRun): 本次运行（审批请求挂在其事件流与 approve 通道上）。
+//
+// 返回 Returns:
+//   - approver (func): 审批回调；返回是否放行。
+func (s *Service) newChatApprover(run *ChatRun) func(ctx context.Context, req gate.Request, level risk.Level, reasons []string) (bool, error) {
+	return func(ctx context.Context, req gate.Request, level risk.Level, reasons []string) (bool, error) {
 		ask := &approvalRequest{
 			ID:      run.ID + ":" + strconv.FormatInt(time.Now().UnixNano(), 36),
 			Tool:    req.Tool,
@@ -298,107 +435,96 @@ func (s *Service) StartChat(kind, mode string, sessionID uint, question string) 
 			return false, ctx.Err()
 		}
 	}
+}
 
-	gateClient := gate.New(gateMode(agentMode), gatePolicy, approver, func(command string) bool {
-		if orch.deps.Remote == nil {
-			return false
-		}
-		return orch.deps.Remote.CheckDangerousCommand(command).Matched
-	})
-
-	agentCfg := agent.Config{
-		Provider:        client,
-		Model:           model,
-		System:          systemPrompt(kind, redact, godMode),
-		Mode:            gateMode(agentMode),
-		Gate:            gateClient,
-		Tools:           registry,
-		MaxSteps:        maxSteps,
-		ReasoningEffort: "",
-		Redact:          redact,
-		SessionID:       run.ID,
-		// 分级授权：L3 护栏 + 按工具策略覆盖（deny/confirm/auto）。
-		Guard:      guard.NewGuard(orch.deps.DataDirs),
-		ToolPolicy: toolPolicy,
-		// 上帝模式：跳过一切人工确认（Critical 与 L3 / 硬拦截仍生效）。
-		God: godMode,
+// isDangerousCommand 判断命令是否命中高危命令硬拦截（远程运维服务未装配时视为未命中）。
+func (o *chatOrchestrator) isDangerousCommand(command string) bool {
+	if o.deps.Remote == nil {
+		return false
 	}
+	return o.deps.Remote.CheckDangerousCommand(command).Matched
+}
 
-	// 运行 ID 登记。
-	orch.mu.Lock()
-	orch.seq++
-	orch.runs[run.ID] = run
-	orch.mu.Unlock()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	run.cancel = cancel
-
-	userText := question + contextNote
-	go func() {
-		defer cancel()
-		defer func() {
-			orch.mu.Lock()
-			delete(orch.runs, run.ID)
-			orch.mu.Unlock()
-			close(run.events)
-			close(run.done)
-		}()
-
-		// 用户问题先落历史。
-		if keepHistory {
-			_ = s.AppendChatMessage(&ChatMessage{RunID: run.ID, SessionKind: kind,
-				SessionKey: sessionKey, AgentID: run.AgentID, Role: "user", Content: question})
-		}
-
-		emit := func(ev agent.Event) {
-			ce := ChatEvent{RunID: run.ID}
-			switch ev.Kind {
-			case agent.EventText:
-				ce.Type, ce.Text = "text", ev.Text
-			case agent.EventReasoning:
-				ce.Type, ce.Text = "reasoning", ev.Text
-			case agent.EventToolStart:
-				ce.Type, ce.ToolCallID, ce.Tool, ce.Args = "tool_start", ev.ToolCallID, ev.ToolName, ev.ToolArgs
-			case agent.EventToolDone:
-				ce.Type, ce.ToolCallID, ce.Tool, ce.Text, ce.IsError =
-					"tool_done", ev.ToolCallID, ev.ToolName, ev.Text, ev.IsError
-			case agent.EventDone:
-				ce.Type = "done"
-			case agent.EventError:
-				ce.Type, ce.Text, ce.IsError = "error", ev.Text, true
-			}
-			switch ce.Type {
-			case "done", "error":
-				// 关键事件必须送达：等缓冲有空间（消费方持续读取，不会久等）。
-				run.events <- ce
-			default:
-				// 文本/工具增量可丢（缓冲满时），避免慢消费阻塞模型流。
-				select {
-				case run.events <- ce:
-				default:
-				}
-			}
-		}
-
-		newMsgs, err := agent.Run(ctx, agentCfg, history, userText, images, emit)
-
-		// 助手回复落历史（含最终消息文本；工具明细在事件流里，前端已渲染）。
-		if keepHistory && err == nil && len(newMsgs) > 0 {
-			final := newMsgs[len(newMsgs)-1]
-			if final.Role == llm.RoleAssistant && strings.TrimSpace(final.Text) != "" {
-				_ = s.AppendChatMessage(&ChatMessage{RunID: run.ID, SessionKind: kind,
-					SessionKey: sessionKey, AgentID: run.AgentID, Role: "assistant", Content: final.Text})
-			}
-		}
-		if err != nil && ctx.Err() == nil {
-			select {
-			case run.events <- ChatEvent{Type: "error", Text: err.Error(), IsError: true, RunID: run.ID}:
-			default:
-			}
-		}
+// runChatAgent 异步执行一次代理运行：流式事件转为 SSE 推送，结束后落历史并清理运行表。
+//
+// 参数 Parameters:
+//   - orch (*chatOrchestrator): 问答编排器。
+//   - run (*ChatRun): 本次运行。
+//   - agentCfg (agent.Config): 代理运行配置。
+//   - ctx (context.Context): 运行上下文（取消即中止）。
+//   - cancel (context.CancelFunc): 运行结束时释放。
+//   - history ([]llm.Message): 历史对话上下文。
+//   - userText (string): 用户问题 + 上下文注释。
+//   - images ([]llm.Image): 附加图片。
+//   - keepHistory (bool): 是否保存对话到本机数据库。
+//   - kind (string): 会话类型 ssh / vnc。
+//   - sessionKey (string): 会话标识。
+func (s *Service) runChatAgent(orch *chatOrchestrator, run *ChatRun, agentCfg agent.Config,
+	ctx context.Context, cancel context.CancelFunc,
+	history []llm.Message, userText string, images []llm.Image,
+	keepHistory bool, kind, sessionKey string,
+) {
+	defer cancel()
+	defer func() {
+		orch.mu.Lock()
+		delete(orch.runs, run.ID)
+		orch.mu.Unlock()
+		close(run.events)
+		close(run.done)
 	}()
 
-	return run, nil
+	// 用户问题先落历史。
+	if keepHistory {
+		_ = s.AppendChatMessage(&ChatMessage{RunID: run.ID, SessionKind: kind,
+			SessionKey: sessionKey, AgentID: run.AgentID, Role: "user", Content: run.Question})
+	}
+
+	emit := func(ev agent.Event) {
+		ce := ChatEvent{RunID: run.ID}
+		switch ev.Kind {
+		case agent.EventText:
+			ce.Type, ce.Text = "text", ev.Text
+		case agent.EventReasoning:
+			ce.Type, ce.Text = "reasoning", ev.Text
+		case agent.EventToolStart:
+			ce.Type, ce.ToolCallID, ce.Tool, ce.Args = "tool_start", ev.ToolCallID, ev.ToolName, ev.ToolArgs
+		case agent.EventToolDone:
+			ce.Type, ce.ToolCallID, ce.Tool, ce.Text, ce.IsError =
+				"tool_done", ev.ToolCallID, ev.ToolName, ev.Text, ev.IsError
+		case agent.EventDone:
+			ce.Type = "done"
+		case agent.EventError:
+			ce.Type, ce.Text, ce.IsError = "error", ev.Text, true
+		}
+		switch ce.Type {
+		case "done", "error":
+			// 关键事件必须送达：等缓冲有空间（消费方持续读取，不会久等）。
+			run.events <- ce
+		default:
+			// 文本/工具增量可丢（缓冲满时），避免慢消费阻塞模型流。
+			select {
+			case run.events <- ce:
+			default:
+			}
+		}
+	}
+
+	newMsgs, err := agent.Run(ctx, agentCfg, history, userText, images, emit)
+
+	// 助手回复落历史（含最终消息文本；工具明细在事件流里，前端已渲染）。
+	if keepHistory && err == nil && len(newMsgs) > 0 {
+		final := newMsgs[len(newMsgs)-1]
+		if final.Role == llm.RoleAssistant && strings.TrimSpace(final.Text) != "" {
+			_ = s.AppendChatMessage(&ChatMessage{RunID: run.ID, SessionKind: kind,
+				SessionKey: sessionKey, AgentID: run.AgentID, Role: "assistant", Content: final.Text})
+		}
+	}
+	if err != nil && ctx.Err() == nil {
+		select {
+		case run.events <- ChatEvent{Type: "error", Text: err.Error(), IsError: true, RunID: run.ID}:
+		default:
+		}
+	}
 }
 
 // GetChatRun 按运行 ID 取进行中的运行。

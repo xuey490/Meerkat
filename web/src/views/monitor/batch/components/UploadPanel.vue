@@ -52,17 +52,27 @@
           action="#"
         >
           <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
-          <div class="el-upload__text">将文件拖到此处，或 <em>点击选择文件</em></div>
+          <div class="el-upload__text">
+            将文件拖到此处，或
+            <em>点击选择文件</em>
+          </div>
           <template #tip>
             <div class="el-upload__tip">
-              支持一次选择多个文件；单文件上限 64MB，单次总大小上限 256MB；同名文件会覆盖目标机已有文件。
+              支持一次选择多个文件；单文件上限 64MB，单次总大小上限
+              256MB；同名文件会覆盖目标机已有文件。
             </div>
           </template>
         </el-upload>
       </el-form-item>
 
       <el-form-item label="并发机器数">
-        <el-input-number v-model="concurrency" :min="1" :max="16" :step="1" controls-position="right" />
+        <el-input-number
+          v-model="concurrency"
+          :min="1"
+          :max="16"
+          :step="1"
+          controls-position="right"
+        />
         <span class="form-hint">同时处理的目标机器数量（1~16），单机内文件按顺序上传。</span>
       </el-form-item>
 
@@ -74,9 +84,15 @@
           :disabled="!canSubmit"
           @click="handleSubmit"
         >
-          {{ submitting ? "正在上传..." : `开始上传（${selectedAgents.length} 台 · ${files.length} 个文件）` }}
+          {{
+            submitting
+              ? "正在上传..."
+              : `开始上传（${selectedAgents.length} 台 · ${files.length} 个文件）`
+          }}
         </el-button>
-        <span v-if="totalSize > 0" class="form-hint">待上传总大小：{{ formatBytes(totalSize) }}</span>
+        <span v-if="totalSize > 0" class="form-hint">
+          待上传总大小：{{ formatBytes(totalSize) }}
+        </span>
       </el-form-item>
     </el-form>
 
@@ -228,14 +244,14 @@ defineExpose({ pickerRef });
 .form-hint {
   margin-left: 10px;
   font-size: 12px;
-  color: var(--el-text-color-secondary);
   line-height: 1.5;
+  color: var(--el-text-color-secondary);
 }
 .form-hint.block {
   display: block;
-  margin-left: 0;
   width: 100%;
   margin-top: 4px;
+  margin-left: 0;
 }
 .dir-input {
   width: 420px;
@@ -254,8 +270,8 @@ defineExpose({ pickerRef });
   font-size: 40px;
 }
 .result-block {
-  margin-top: 16px;
   padding-top: 12px;
+  margin-top: 16px;
   border-top: 1px dashed var(--el-border-color-lighter);
 }
 .result-table {
@@ -266,7 +282,7 @@ defineExpose({ pickerRef });
   font-size: 12px;
 }
 .dim {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 </style>

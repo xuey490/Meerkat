@@ -117,7 +117,6 @@ export default defineConfig(({ mode }: ConfigEnv): UserConfig => {
         "pinia",
         "axios",
         "@vueuse/core",
-        "codemirror-editor-vue3",
         "exceljs",
         "path-to-regexp",
         "echarts/core",

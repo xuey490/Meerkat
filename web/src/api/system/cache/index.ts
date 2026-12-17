@@ -1,12 +1,6 @@
 import request from "@/utils/request";
 import type { PageResult } from "@/api/common";
-import type {
-  CacheDetail,
-  CacheGroup,
-  CacheItem,
-  CacheOverview,
-  CacheQueryParams,
-} from "./types";
+import type { CacheDetail, CacheGroup, CacheItem, CacheOverview, CacheQueryParams } from "./types";
 
 const CACHE_BASE_URL = "/api/v1/cache";
 

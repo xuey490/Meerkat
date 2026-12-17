@@ -47,13 +47,25 @@
               :class="{ 'is-active': processFilter === chip.key }"
               @click="processFilter = chip.key"
             >
-              {{ chip.label }} <span class="chip__count">{{ chip.count }}</span>
+              {{ chip.label }}
+              <span class="chip__count">{{ chip.count }}</span>
             </button>
           </div>
           <span class="toolbar__hint">共 {{ filteredProcesses.length }} 条，按内存占用降序</span>
         </div>
-        <el-alert v-if="procError" :title="procError" type="error" :closable="false" class="err-alert" />
-        <el-table v-loading="procLoading" :data="filteredProcesses" stripe max-height="calc(100vh - 240px)">
+        <el-alert
+          v-if="procError"
+          :title="procError"
+          type="error"
+          :closable="false"
+          class="err-alert"
+        />
+        <el-table
+          v-loading="procLoading"
+          :data="filteredProcesses"
+          stripe
+          max-height="calc(100vh - 240px)"
+        >
           <el-table-column prop="pid" label="PID" width="90" />
           <el-table-column label="进程名" min-width="180" show-overflow-tooltip>
             <template #default="{ row }">
@@ -74,7 +86,8 @@
           <el-table-column label="状态" width="120">
             <template #default="{ row }">
               <span class="proc-status" :class="`is-${processStatus(row.status).tone}`">
-                <i class="dot" />{{ processStatus(row.status).label }}
+                <i class="dot" />
+                {{ processStatus(row.status).label }}
               </span>
             </template>
           </el-table-column>
@@ -97,7 +110,13 @@
 
       <!-- ============ 网络 ============ -->
       <div v-else-if="activeTab === 'network'">
-        <el-alert v-if="netError" :title="netError" type="error" :closable="false" class="err-alert" />
+        <el-alert
+          v-if="netError"
+          :title="netError"
+          type="error"
+          :closable="false"
+          class="err-alert"
+        />
         <div v-loading="netLoading" class="net-wrap">
           <div v-if="network.interfaces.length" class="iface-grid">
             <div v-for="nic in network.interfaces" :key="nic.name" class="iface-card">
@@ -110,7 +129,9 @@
               <div v-if="nic.description" class="iface-card__desc">{{ nic.description }}</div>
               <div class="iface-row">
                 <span class="iface-label">IP 地址</span>
-                <span class="iface-value mono">{{ [...nic.ipv4, ...nic.ipv6].join("、") || "-" }}</span>
+                <span class="iface-value mono">
+                  {{ [...nic.ipv4, ...nic.ipv6].join("、") || "-" }}
+                </span>
               </div>
               <div class="iface-row">
                 <span class="iface-label">MAC 地址</span>
@@ -128,19 +149,29 @@
               </div>
             </div>
           </div>
-          <el-empty v-else-if="!netLoading && !netError" description="暂无网络接口数据" :image-size="60" />
+          <el-empty
+            v-else-if="!netLoading && !netError"
+            description="暂无网络接口数据"
+            :image-size="60"
+          />
 
           <template v-if="network.routes.length">
             <div class="section-title">路由表</div>
             <el-table :data="network.routes" stripe>
               <el-table-column prop="destination" label="目标网络" min-width="150">
-                <template #default="{ row }"><span class="mono">{{ row.destination }}</span></template>
+                <template #default="{ row }">
+                  <span class="mono">{{ row.destination }}</span>
+                </template>
               </el-table-column>
               <el-table-column label="网关" min-width="140">
-                <template #default="{ row }"><span class="mono">{{ row.gateway || "-" }}</span></template>
+                <template #default="{ row }">
+                  <span class="mono">{{ row.gateway || "-" }}</span>
+                </template>
               </el-table-column>
               <el-table-column prop="mask" label="子网掩码" min-width="140">
-                <template #default="{ row }"><span class="mono">{{ row.mask || "-" }}</span></template>
+                <template #default="{ row }">
+                  <span class="mono">{{ row.mask || "-" }}</span>
+                </template>
               </el-table-column>
               <el-table-column prop="metric" label="跃点" width="90" />
               <el-table-column label="端口" min-width="120">
@@ -163,13 +194,25 @@
               :class="{ 'is-active': portProto === chip.key }"
               @click="portProto = chip.key"
             >
-              {{ chip.label }} <span class="chip__count">{{ chip.count }}</span>
+              {{ chip.label }}
+              <span class="chip__count">{{ chip.count }}</span>
             </button>
           </div>
           <span class="toolbar__hint">监听中的端口（TCP / UDP）</span>
         </div>
-        <el-alert v-if="portsError" :title="portsError" type="error" :closable="false" class="err-alert" />
-        <el-table v-loading="portsLoading" :data="filteredPorts" stripe max-height="calc(100vh - 240px)">
+        <el-alert
+          v-if="portsError"
+          :title="portsError"
+          type="error"
+          :closable="false"
+          class="err-alert"
+        />
+        <el-table
+          v-loading="portsLoading"
+          :data="filteredPorts"
+          stripe
+          max-height="calc(100vh - 240px)"
+        >
           <el-table-column prop="port" label="端口" width="100" />
           <el-table-column label="协议" width="90">
             <template #default="{ row }">
@@ -183,20 +226,32 @@
             <template #default="{ row }">{{ row.pid || "-" }}</template>
           </el-table-column>
           <el-table-column label="地址" min-width="180" show-overflow-tooltip>
-            <template #default="{ row }"><span class="mono">{{ row.address || "-" }}</span></template>
+            <template #default="{ row }">
+              <span class="mono">{{ row.address || "-" }}</span>
+            </template>
           </el-table-column>
         </el-table>
       </div>
 
       <!-- ============ 磁盘 ============ -->
       <div v-else-if="activeTab === 'disks'">
-        <el-alert v-if="disksError" :title="disksError" type="error" :closable="false" class="err-alert" />
+        <el-alert
+          v-if="disksError"
+          :title="disksError"
+          type="error"
+          :closable="false"
+          class="err-alert"
+        />
         <el-table v-loading="disksLoading" :data="disks" stripe>
           <el-table-column label="设备" min-width="160">
-            <template #default="{ row }"><span class="mono">{{ row.device }}</span></template>
+            <template #default="{ row }">
+              <span class="mono">{{ row.device }}</span>
+            </template>
           </el-table-column>
           <el-table-column label="挂载点" min-width="140">
-            <template #default="{ row }"><span class="mono">{{ row.mountPoint }}</span></template>
+            <template #default="{ row }">
+              <span class="mono">{{ row.mountPoint }}</span>
+            </template>
           </el-table-column>
           <el-table-column prop="fsType" label="文件系统" width="120" />
           <el-table-column label="容量" width="120">
@@ -223,19 +278,33 @@
 
       <!-- ============ 用户 ============ -->
       <div v-else-if="activeTab === 'users'">
-        <el-alert v-if="usersError" :title="usersError" type="error" :closable="false" class="err-alert" />
+        <el-alert
+          v-if="usersError"
+          :title="usersError"
+          type="error"
+          :closable="false"
+          class="err-alert"
+        />
         <el-table v-loading="usersLoading" :data="users" stripe>
           <el-table-column label="用户名" min-width="160">
-            <template #default="{ row }"><span class="mono">{{ row.username }}</span></template>
+            <template #default="{ row }">
+              <span class="mono">{{ row.username }}</span>
+            </template>
           </el-table-column>
           <el-table-column label="UID / SID" min-width="200" show-overflow-tooltip>
-            <template #default="{ row }"><span class="mono">{{ row.uid || "-" }}</span></template>
+            <template #default="{ row }">
+              <span class="mono">{{ row.uid || "-" }}</span>
+            </template>
           </el-table-column>
           <el-table-column label="主目录" min-width="160" show-overflow-tooltip>
-            <template #default="{ row }"><span class="mono">{{ row.home || "-" }}</span></template>
+            <template #default="{ row }">
+              <span class="mono">{{ row.home || "-" }}</span>
+            </template>
           </el-table-column>
           <el-table-column label="Shell" min-width="150" show-overflow-tooltip>
-            <template #default="{ row }"><span class="mono">{{ row.shell || "-" }}</span></template>
+            <template #default="{ row }">
+              <span class="mono">{{ row.shell || "-" }}</span>
+            </template>
           </el-table-column>
           <el-table-column label="说明" min-width="180" show-overflow-tooltip>
             <template #default="{ row }">{{ row.description || "-" }}</template>
@@ -243,7 +312,9 @@
           <el-table-column label="状态" width="140">
             <template #default="{ row }">
               <el-tag v-if="row.disabled" size="small" type="info">已禁用</el-tag>
-              <el-tag v-else-if="row.system" size="small" type="warning" effect="plain">系统用户</el-tag>
+              <el-tag v-else-if="row.system" size="small" type="warning" effect="plain">
+                系统用户
+              </el-tag>
               <el-tag v-else size="small" type="success" effect="plain">普通用户</el-tag>
             </template>
           </el-table-column>
@@ -252,18 +323,34 @@
 
       <!-- ============ 用户组 ============ -->
       <div v-else-if="activeTab === 'groups'">
-        <el-alert v-if="groupsError" :title="groupsError" type="error" :closable="false" class="err-alert" />
+        <el-alert
+          v-if="groupsError"
+          :title="groupsError"
+          type="error"
+          :closable="false"
+          class="err-alert"
+        />
         <el-table v-loading="groupsLoading" :data="groups" stripe>
           <el-table-column label="组名" min-width="200">
-            <template #default="{ row }"><span class="mono">{{ row.name }}</span></template>
+            <template #default="{ row }">
+              <span class="mono">{{ row.name }}</span>
+            </template>
           </el-table-column>
           <el-table-column label="GID / SID" min-width="220" show-overflow-tooltip>
-            <template #default="{ row }"><span class="mono">{{ row.gid || "-" }}</span></template>
+            <template #default="{ row }">
+              <span class="mono">{{ row.gid || "-" }}</span>
+            </template>
           </el-table-column>
           <el-table-column label="成员" min-width="280">
             <template #default="{ row }">
               <template v-if="row.members && row.members.length">
-                <el-tag v-for="m in row.members" :key="m" size="small" type="info" class="member-tag">
+                <el-tag
+                  v-for="m in row.members"
+                  :key="m"
+                  size="small"
+                  type="info"
+                  class="member-tag"
+                >
                   {{ m }}
                 </el-tag>
               </template>
@@ -428,8 +515,16 @@ const portsError = ref("");
 const ports = ref<SystemPort[]>([]);
 const portProto = ref<"tcp" | "udp">("tcp");
 const portChips = computed(() => [
-  { key: "tcp" as const, label: "TCP", count: ports.value.filter((p) => p.protocol === "tcp").length },
-  { key: "udp" as const, label: "UDP", count: ports.value.filter((p) => p.protocol === "udp").length },
+  {
+    key: "tcp" as const,
+    label: "TCP",
+    count: ports.value.filter((p) => p.protocol === "tcp").length,
+  },
+  {
+    key: "udp" as const,
+    label: "UDP",
+    count: ports.value.filter((p) => p.protocol === "udp").length,
+  },
 ]);
 const filteredPorts = computed(() => ports.value.filter((p) => p.protocol === portProto.value));
 
@@ -605,27 +700,27 @@ onMounted(async () => {
 }
 .sys-header {
   display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
 }
 .sys-header__left {
   display: flex;
-  align-items: center;
-  gap: 12px;
   flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
 }
 .sys-header__right {
   display: flex;
-  align-items: center;
-  gap: 10px;
   flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
 }
 .sys-title {
   display: flex;
-  align-items: baseline;
   gap: 10px;
+  align-items: baseline;
 }
 .sys-title h2 {
   margin: 0;
@@ -634,47 +729,47 @@ onMounted(async () => {
   color: var(--el-text-color-primary);
 }
 .sys-sub {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
   margin-bottom: 12px;
 }
 .toolbar__hint {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .chips {
   display: flex;
-  gap: 8px;
   flex-wrap: wrap;
+  gap: 8px;
 }
 .chip {
   display: inline-flex;
-  align-items: center;
   gap: 6px;
+  align-items: center;
   padding: 4px 12px;
-  border: 1px solid var(--el-border-color);
-  border-radius: 14px;
-  background: var(--el-bg-color);
   font-size: 12px;
   color: var(--el-text-color-regular);
   cursor: pointer;
   user-select: none;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color);
+  border-radius: 14px;
 }
 .chip.is-active {
-  border-color: var(--el-color-primary);
   color: var(--el-color-primary);
   background: var(--el-color-primary-light-9);
+  border-color: var(--el-color-primary);
 }
 .chip__count {
-  color: var(--el-text-color-secondary);
   font-size: 11px;
+  color: var(--el-text-color-secondary);
 }
 .err-alert {
   margin-bottom: 10px;
@@ -692,15 +787,15 @@ onMounted(async () => {
 }
 .proc-status {
   display: inline-flex;
-  align-items: center;
   gap: 5px;
+  align-items: center;
   font-size: 12.5px;
 }
 .proc-status .dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
   background: var(--el-color-info);
+  border-radius: 50%;
 }
 .proc-status.is-success {
   color: #15803d;
@@ -734,31 +829,31 @@ onMounted(async () => {
   }
 }
 .iface-card {
-  border: 1px solid var(--el-border-color-light);
-  border-radius: 8px;
   padding: 12px 14px;
   background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 8px;
 }
 .iface-card__head {
   display: flex;
+  gap: 8px;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
   margin-bottom: 6px;
   font-size: 13px;
 }
 .iface-card__desc {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
   margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .iface-row {
   display: flex;
-  align-items: flex-start;
   gap: 12px;
+  align-items: flex-start;
   padding: 4px 0;
-  border-top: 1px dashed var(--el-border-color-extra-light);
   font-size: 12.5px;
+  border-top: 1px dashed var(--el-border-color-extra-light);
 }
 .iface-label {
   flex: 0 0 86px;
@@ -767,8 +862,8 @@ onMounted(async () => {
 .iface-value {
   flex: 1;
   min-width: 0;
-  word-break: break-all;
   color: var(--el-text-color-primary);
+  word-break: break-all;
 }
 .section-title {
   margin: 18px 0 10px;

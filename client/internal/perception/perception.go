@@ -17,7 +17,6 @@ package perception
 
 import (
 	"bufio"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -28,6 +27,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"monitor-client/internal/ids"
 )
 
 // Signal 是一条感知信号，字段与 proto PerceptionSignal / 事件中心 Signal 同名同义。
@@ -163,13 +164,8 @@ func (s Signal) withTags(tags ...string) Signal {
 	return s
 }
 
-func newSignalID() string {
-	raw := make([]byte, 16)
-	if _, err := rand.Read(raw); err != nil {
-		return fmt.Sprintf("%x", time.Now().UnixNano())
-	}
-	return hex.EncodeToString(raw)
-}
+// newSignalID 信号随机 ID（P2-3：三份重复的随机 ID 生成收编到 internal/ids）。
+func newSignalID() string { return ids.New() }
 
 func truncate(s string, n int) string {
 	if len(s) <= n {

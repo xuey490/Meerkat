@@ -9,6 +9,14 @@
   - GET /monitor/agents/:id/snapshot（实时快照，30 秒刷新）
   - GET /monitor/agents/:id/metrics（InfluxDB 时序，服务端聚合，60 秒刷新）
   - GET /monitor/agents/:id（父页面加载的资产信息）
+
+  TODO(P2-2 后续拆分计划，本轮仅完成样式外迁至 OverviewPanel.scss)：
+  script 仍有约 880 行，按职责拆分为 composables：
+  1. useMetricTrend  — 指标页签/时间区间状态、ECharts 面积图 option 构建、定时刷新与销毁；
+  2. useLiveSnapshot  — snapshot 轮询（30s）、实时 CPU/内存/磁盘迷你趋势数据流；
+  3. useProcessTable  — 进程排序/分页/展示；
+  4. useColorPalette  — getCssVar 取色、rgba 调透明度等展示辅助。
+  拆分时保持对外 props/defineExpose 不变，父页面 index.vue 无需改动。
 -->
 <template>
   <div v-loading="loading" class="overview">
@@ -69,12 +77,19 @@
           <div class="trend-summary">
             <strong class="trend-summary__value">{{ summary.currentText }}</strong>
             <div class="trend-summary__stats">
-              <span>平均 <b>{{ summary.avgText }}</b></span>
-              <span>峰值 <b>{{ summary.peakText }}</b></span>
+              <span>
+                平均
+                <b>{{ summary.avgText }}</b>
+              </span>
+              <span>
+                峰值
+                <b>{{ summary.peakText }}</b>
+              </span>
             </div>
             <div v-if="trendModel.defs.length > 1" class="trend-legend">
               <span v-for="def in trendModel.defs" :key="def.name" class="trend-legend__item">
-                <i class="legend-dot" :style="{ background: def.color }" />{{ def.name }}
+                <i class="legend-dot" :style="{ background: def.color }" />
+                {{ def.name }}
               </span>
             </div>
           </div>
@@ -107,7 +122,10 @@
         <section class="card live-card">
           <header class="card__head">
             <h3 class="card__title">实时监控</h3>
-            <span class="live-flag"><i class="live-flag__dot" />实时更新</span>
+            <span class="live-flag">
+              <i class="live-flag__dot" />
+              实时更新
+            </span>
           </header>
           <div class="live-list">
             <div v-for="item in liveCards" :key="item.key" class="live-item">
@@ -157,7 +175,9 @@
     </div>
 
     <div class="overview__footer">
-      <span v-if="snapshot">指标采样时间：{{ formatDateTime(snapshot.collectedAt) }}</span>
+      <span v-if="snapshot">
+        指标采样时间：{{ formatDateTime(snapshot.collectedAt, { local: true }) }}
+      </span>
       <span v-if="agent.id">主机标识：{{ agent.id }}</span>
     </div>
 
@@ -189,7 +209,7 @@ import MonitorAPI, {
   type MonitorSnapshot,
 } from "@/api/monitor";
 import ECharts from "@/components/ECharts/index.vue";
-import { formatBinarySize, formatByteRate } from "@/utils/format";
+import { formatBinarySize, formatByteRate, formatDateTime } from "@/utils/format";
 import { getCssVar } from "@/utils/theme";
 import { useSettingsStore } from "@/stores/settings";
 
@@ -297,15 +317,8 @@ function colorWithAlpha(color: string, alpha: number): string {
   return value;
 }
 
-function formatDateTime(value?: string): string {
-  if (!value) return "-";
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) {
-    return value.replace("T", " ").slice(0, 19);
-  }
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}:${pad(parsed.getSeconds())}`;
-}
+// formatDateTime 已收编至 @/utils/format（P2-3）：local 模式保留本页原有的
+// “解析为本地时间（带秒）”语义，模板中直接使用导入的实现。
 
 function formatUptime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return "-";
@@ -391,10 +404,7 @@ function mergeTimes(...maps: Record<number, number>[]): number[] {
   return [...set].sort((left, right) => left - right);
 }
 
-function toPoints(
-  times: number[],
-  source: Record<number, number>
-): (number | null)[] {
+function toPoints(times: number[], source: Record<number, number>): (number | null)[] {
   return times.map((ts) => (typeof source[ts] === "number" ? source[ts] : null));
 }
 
@@ -796,8 +806,7 @@ const liveCards = computed(() => {
     snap?.load?.cpuCores || props.agent.logicalCpuCores || props.agent.physicalCpuCores || 0;
   const memTotal = snap?.memory?.totalBytes || props.agent.memoryTotalBytes || 0;
   const memUsed = snap?.memory?.usedBytes || props.agent.memoryUsedBytes || 0;
-  const memPercent =
-    snap?.memory?.usedPercent ?? (memTotal > 0 ? (memUsed / memTotal) * 100 : NaN);
+  const memPercent = snap?.memory?.usedPercent ?? (memTotal > 0 ? (memUsed / memTotal) * 100 : NaN);
   const disk = snap?.disks?.[0];
 
   return [
@@ -850,8 +859,7 @@ const runtimeRows = computed(() => {
     {
       key: "ports",
       label: "监听端口",
-      value:
-        props.agent.listeningPortCount > 0 ? String(props.agent.listeningPortCount) : "-",
+      value: props.agent.listeningPortCount > 0 ? String(props.agent.listeningPortCount) : "-",
       hint: "心跳上报的监听端口总数",
       clickable: false,
     },
@@ -1074,475 +1082,7 @@ onBeforeUnmount(() => {
 });
 </script>
 
-<style scoped>
-.overview {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-
-.overview__alert {
-  border-radius: 12px;
-}
-
-.overview__grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.9fr) minmax(300px, 1fr);
-  gap: 14px;
-  align-items: start;
-}
-
-.overview__col {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-width: 0;
-}
-
-.card {
-  min-width: 0;
-  background: var(--el-bg-color-overlay);
-  border: 1px solid var(--card-border);
-  border-radius: 14px;
-  box-shadow: var(--card-shadow);
-}
-
-.card__head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 18px 12px;
-}
-
-.card__title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 650;
-  line-height: 1.3;
-  color: var(--el-text-color-primary);
-}
-
-/* ===== 性能趋势 ===== */
-.trend-card__tools {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.seg {
-  display: inline-flex;
-  padding: 3px;
-  background: var(--el-fill-color-light);
-  border-radius: 9px;
-}
-
-.seg__btn {
-  padding: 4px 10px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  cursor: pointer;
-  background: transparent;
-  border: none;
-  border-radius: 7px;
-  transition:
-    color 0.16s,
-    background-color 0.16s,
-    box-shadow 0.16s;
-}
-
-.seg__btn:hover {
-  color: var(--el-text-color-primary);
-}
-
-.seg__btn.is-active {
-  font-weight: 600;
-  color: var(--el-color-primary);
-  background: var(--el-bg-color-overlay);
-  box-shadow: 0 1px 3px rgb(15 23 42 / 12%);
-}
-
-.icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  color: var(--el-text-color-secondary);
-  cursor: pointer;
-  background: var(--el-bg-color-overlay);
-  border: 1px solid var(--card-border);
-  border-radius: 9px;
-  transition:
-    color 0.16s,
-    border-color 0.16s,
-    background-color 0.16s;
-}
-
-.icon-btn:hover:not(:disabled) {
-  color: var(--el-color-primary);
-  background: color-mix(in srgb, var(--el-color-primary) 8%, var(--el-bg-color-overlay));
-  border-color: color-mix(in srgb, var(--el-color-primary) 32%, var(--card-border));
-}
-
-.icon-btn:disabled {
-  cursor: default;
-  opacity: 0.7;
-}
-
-.is-spinning {
-  animation: spin 0.8s linear infinite;
-}
-
-.metric-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 0 18px 4px;
-}
-
-.metric-tab {
-  padding: 5px 12px;
-  font-size: 12.5px;
-  color: var(--el-text-color-secondary);
-  cursor: pointer;
-  background: transparent;
-  border: none;
-  border-radius: 8px;
-  transition:
-    color 0.16s,
-    background-color 0.16s;
-}
-
-.metric-tab:hover {
-  color: var(--el-color-primary);
-  background: color-mix(in srgb, var(--el-color-primary) 6%, transparent);
-}
-
-.metric-tab.is-active {
-  font-weight: 600;
-  color: var(--el-color-primary);
-  background: color-mix(in srgb, var(--el-color-primary) 10%, transparent);
-}
-
-.trend-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  align-items: baseline;
-  padding: 10px 18px 2px;
-}
-
-.trend-summary__value {
-  font-size: 32px;
-  font-weight: 700;
-  line-height: 1.1;
-  color: var(--el-text-color-primary);
-  letter-spacing: -0.5px;
-  font-variant-numeric: tabular-nums;
-}
-
-.trend-summary__stats {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.trend-summary__stats b {
-  font-weight: 600;
-  color: var(--el-text-color-regular);
-}
-
-.trend-legend {
-  display: inline-flex;
-  gap: 12px;
-  align-items: center;
-  margin-left: auto;
-  font-size: 11.5px;
-  color: var(--el-text-color-secondary);
-}
-
-.trend-legend__item {
-  display: inline-flex;
-  gap: 5px;
-  align-items: center;
-}
-
-.legend-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-}
-
-.trend-chart {
-  min-height: 236px;
-  padding: 0 8px 10px 6px;
-}
-
-.trend-chart__empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 236px;
-}
-
-/* ===== 主机信息 ===== */
-.info-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 13px 28px;
-  padding: 2px 18px 18px;
-}
-
-.info-item {
-  display: flex;
-  gap: 10px;
-  align-items: baseline;
-  min-width: 0;
-  font-size: 13px;
-}
-
-.info-item__label {
-  flex-shrink: 0;
-  width: 68px;
-  color: var(--el-text-color-secondary);
-}
-
-.info-item__value {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-/* ===== 实时监控 ===== */
-.live-flag {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-
-.live-flag__dot {
-  width: 7px;
-  height: 7px;
-  background: var(--el-color-success);
-  border-radius: 50%;
-  animation: livePulse 1.8s ease-out infinite;
-}
-
-.live-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  padding: 0 18px 12px;
-}
-
-.live-item {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 13px 0;
-}
-
-.live-item:first-child {
-  padding-top: 4px;
-}
-
-.live-item:last-child {
-  padding-bottom: 6px;
-}
-
-/* 指标之间的点划分隔线 */
-.live-item + .live-item {
-  border-top: 1px dashed color-mix(in srgb, var(--el-border-color) 70%, transparent);
-}
-
-.live-item__info {
-  display: flex;
-  /* 左侧文字区固定占位，把剩余宽度全部让给右侧趋势图（X 轴拉长对齐右边缘） */
-  flex: 0 0 140px;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.live-item__label {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-
-.live-item__value {
-  display: flex;
-  gap: 2px;
-  align-items: baseline;
-  line-height: 1.15;
-}
-
-.live-item__value strong {
-  font-size: 24px;
-  font-weight: 700;
-  color: var(--el-text-color-primary);
-  letter-spacing: -0.3px;
-  font-variant-numeric: tabular-nums;
-}
-
-.live-item__unit {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--el-text-color-secondary);
-}
-
-.live-item__sub {
-  overflow: hidden;
-  font-size: 11.5px;
-  color: var(--el-text-color-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.live-item__spark {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  justify-content: flex-end;
-  /* 撑满信息区右侧剩余空间，迷你趋势随容器宽度自适应（ECharts 内置 ResizeObserver） */
-  width: auto;
-  min-width: 0;
-  height: 44px;
-}
-
-.live-item__spark-empty {
-  font-size: 11px;
-  color: var(--el-text-color-placeholder);
-}
-
-/* ===== 运行指标 ===== */
-.runtime-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  padding: 0 18px 12px;
-}
-
-.runtime-row {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 9px 4px;
-  border-radius: 8px;
-  transition: background-color 0.16s;
-}
-
-/* 运行指标之间的点划分隔线 */
-.runtime-row + .runtime-row {
-  border-top: 1px dashed color-mix(in srgb, var(--el-border-color) 70%, transparent);
-  border-radius: 0 0 8px 8px;
-}
-
-.runtime-row:first-child {
-  border-radius: 8px 8px 0 0;
-}
-
-.runtime-row:only-child {
-  border-radius: 8px;
-}
-
-.runtime-row.is-clickable {
-  cursor: pointer;
-}
-
-.runtime-row.is-clickable:hover {
-  background: color-mix(in srgb, var(--el-color-primary) 6%, transparent);
-}
-
-.runtime-row__label {
-  font-size: 13px;
-  color: var(--el-text-color-secondary);
-}
-
-.runtime-row__value {
-  overflow: hidden;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.overview__footer {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-  justify-content: space-between;
-  padding: 0 4px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.process-hint {
-  margin-bottom: 10px;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes livePulse {
-  0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--el-color-success) 55%, transparent);
-  }
-  70% {
-    box-shadow: 0 0 0 6px transparent;
-  }
-  100% {
-    box-shadow: 0 0 0 0 transparent;
-  }
-}
-
-@media (max-width: 1180px) {
-  .overview__grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 720px) {
-  .info-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .trend-summary__value {
-    font-size: 28px;
-  }
-
-  .live-item__info {
-    flex-basis: 112px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .live-flag__dot,
-  .is-spinning {
-    animation: none;
-  }
-}
+<!-- P2-2 巨型文件瘦身：样式原样外迁至 ./OverviewPanel.scss，@use 引入，scoped 编译语义不变。 -->
+<style scoped lang="scss">
+@use "./OverviewPanel";
 </style>

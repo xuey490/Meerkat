@@ -2,10 +2,8 @@ package transport
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -16,6 +14,7 @@ import (
 	"time"
 
 	"monitor-client/internal/config"
+	"monitor-client/internal/ids"
 	"monitor-client/internal/perception"
 	"monitor-client/internal/security"
 	"monitor-client/internal/spool"
@@ -28,13 +27,25 @@ import (
 	collectorv1 "monitor-client/collector/v1"
 )
 
-var bootID = newBootID()
+var bootID = ids.New()
 var backlogMu sync.Mutex
 var backlogRateBytesPerSecond int64 = 1 << 20
-var backlogTokens float64
-var backlogLastRefill time.Time
+var backlog backlogBucket
 
 func BootID() string { return bootID }
+
+// StartedAt 是 Agent 进程启动时间（UTC）。原 main.go 与本包各持有一份私有
+// var startedAt（P2-3 重复代码），收编为本包导出变量：心跳的
+// AgentStartedAtUnixNano 与健康接口的 uptime_seconds 共用同一时间源。
+var StartedAt = time.Now().UTC()
+
+// RuntimeMemory 返回当前进程堆内存占用（runtime.MemStats.Alloc，字节）。
+// 原 main.go 的 runtimeMem 与本包的 runtimeMemory 双份实现，收编为一处。
+func RuntimeMemory() uint64 {
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	return stats.Alloc
+}
 
 func Run(ctx context.Context, cfg config.Config, store *spool.Store, health *telegraf.Monitor, system *systeminfo.Monitor) error {
 	backoff := time.Second
@@ -45,18 +56,14 @@ func Run(ctx context.Context, cfg config.Config, store *spool.Store, health *tel
 		}
 		if err != nil {
 			log.Printf("collector %s: %v; retry in %s", cfg.ServerAddress, err, backoff)
-			jitter := time.Duration(time.Now().UnixNano()%int64(backoff/2+1)) - backoff/4
-			timer := time.NewTimer(backoff + jitter)
+			timer := time.NewTimer(jitteredBackoff(backoff, time.Now().UnixNano()))
 			select {
 			case <-ctx.Done():
 				timer.Stop()
 				return nil
 			case <-timer.C:
 			}
-			backoff *= 2
-			if backoff > cfg.ReconnectMax {
-				backoff = cfg.ReconnectMax
-			}
+			backoff = growBackoff(backoff, cfg.ReconnectMax)
 			continue
 		}
 		backoff = time.Second
@@ -64,19 +71,86 @@ func Run(ctx context.Context, cfg config.Config, store *spool.Store, health *tel
 	return nil
 }
 
+// growBackoff 指数退避：间隔翻倍，封顶到 max。
+func growBackoff(current, max time.Duration) time.Duration {
+	current *= 2
+	if current > max {
+		current = max
+	}
+	return current
+}
+
+// jitteredBackoff 在 base 上叠加 ±25% 抖动：jitter ∈ [-base/4, +base/4)。
+// jitterSeed 扮演随机源（原实现取 time.Now().UnixNano()），抽成参数便于
+// 单测序列 1s→2s→4s→…→max 与抖动上下界。
+func jitteredBackoff(base time.Duration, jitterSeed int64) time.Duration {
+	jitter := time.Duration(jitterSeed%int64(base/2+1)) - base/4
+	return base + jitter
+}
+
+// session 是一次 Connect 流会话的全部状态（P2-2：runSession 原约 200 行，
+// 按阶段拆为本结构上的私有方法——注册与配置应用 newSession/register、
+// 心跳构建 heartbeatMessage、积压补传 flushBacklogBatch、下行消息处理
+// pumpPending/awaitEvent，主循环 loop 只剩 select 编排）。行为与拆分前零变化。
+type session struct {
+	ctx    context.Context
+	cfg    config.Config
+	store  *spool.Store
+	health *telegraf.Monitor
+	system *systeminfo.Monitor
+
+	conn   *grpc.ClientConn
+	stream grpc.BidiStreamingClient[collectorv1.AgentMessage, collectorv1.ServerMessage]
+	// cancel 对应会话级 sessionCtx：会话结束时让各 worker 协程退出。
+	cancel context.CancelFunc
+	in     inbound
+
+	// worker 感知采集 worker（未启用为 nil）。
+	worker *perception.Worker
+	// scanResults / perceptOut / restoreResults 是各 worker 协程回传的结果队列
+	//（主循环单协程消费后统一 Send，见 sendAndReceive 的锁步说明）。
+	scanResults    chan *collectorv1.AgentMessage
+	perceptOut     chan perceptionOut
+	restoreResults chan *collectorv1.AgentMessage
+
+	ticker              *time.Ticker
+	lastSystemDetailsAt time.Time
+}
+
 func runSession(ctx context.Context, cfg config.Config, store *spool.Store, health *telegraf.Monitor, system *systeminfo.Monitor) error {
-	creds, err := clientCredentials(cfg)
+	s, err := newSession(ctx, cfg, store, health, system)
 	if err != nil {
 		return err
+	}
+	defer s.close()
+	return s.loop()
+}
+
+// close 释放会话资源；顺序与拆分前 defer 的 LIFO 顺序一致：
+// ticker.Stop → cancel（worker 协程退出）→ conn.Close。
+func (s *session) close() {
+	if s.ticker != nil {
+		s.ticker.Stop()
+	}
+	s.cancel()
+	_ = s.conn.Close()
+}
+
+// newSession 完成「注册与配置应用」阶段：建立连接、装配 worker 协程通道、
+// 发送 Register 并同步消费首帧响应（首帧可能夹带积压速率设置与下行指令）。
+func newSession(ctx context.Context, cfg config.Config, store *spool.Store, health *telegraf.Monitor, system *systeminfo.Monitor) (*session, error) {
+	creds, err := clientCredentials(cfg)
+	if err != nil {
+		return nil, err
 	}
 	conn, err := grpc.NewClient(cfg.ServerAddress, grpc.WithTransportCredentials(creds))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer conn.Close()
 	stream, err := collectorv1.NewCollectorServiceClient(conn).Connect(ctx)
 	if err != nil {
-		return err
+		_ = conn.Close()
+		return nil, err
 	}
 	hostname, _ := os.Hostname()
 	reportIP := cfg.ReportIP
@@ -85,50 +159,270 @@ func runSession(ctx context.Context, cfg config.Config, store *spool.Store, heal
 	}
 	// 远程安全扫描：接收队列 + 独立执行协程 + 结果队列，主循环单协程 Send
 	// （gRPC 流不允许并发 Send）。会话结束时 sessionCancel 让执行协程退出。
-	sessionCtx, sessionCancel := context.WithCancel(ctx)
-	defer sessionCancel()
+	sessionCtx, cancel := context.WithCancel(ctx)
+	s := &session{
+		ctx:    sessionCtx,
+		cancel: cancel,
+		cfg:    cfg,
+		store:  store, health: health, system: system,
+		conn: conn, stream: stream,
+		worker: newPerceptWorker(cfg),
+	}
+	s.startWorkers()
+	if err := s.register(hostname, reportIP); err != nil {
+		s.close()
+		return nil, err
+	}
+	s.ticker = time.NewTicker(cfg.HeartbeatInterval)
+	return s, nil
+}
+
+// newPerceptWorker 构建感知采集 worker（v1.6）：独立协程做快照 diff 与登录日志
+// 解析，信号落本地队列；本协程只负责把队列头部批次经主循环发出（成功后提交队列）。
+//
+// P1-13（已知限制，有意为之，保持现状）：perception.NewWorker 在每次会话
+// 内创建，即每次重连都会重建一个 Worker。不改为全局单例的理由：
+//  1. 重建后的首轮 collectOnce 会重新对照快照：快照文件持久化在
+//     StateDir，正常重连只是续用磁盘快照继续 diff；只有快照缺失/损坏时
+//     才重建基线。离线期间的「基线重跑」可视为离线后的正确刷新语义。
+//  2. 数据不丢：信号落磁盘队列（queue.jsonl），与 Worker 生命周期
+//     解耦，新会话的 drain 协程从队列头继续发送，中心按 DedupKey 去重。
+//  3. 会话内 worker goroutine 随 sessionCtx 退出，不存在旧会话协程
+//     泄漏；改单例需要处理跨会话的 ctx 切换与并发热更新，风险大于收益。
+func newPerceptWorker(cfg config.Config) *perception.Worker {
+	if !cfg.Perception.Enabled {
+		return nil
+	}
+	opts := perception.DefaultOptions(cfg.StateDirectory)
+	opts.Enabled = cfg.Perception.Enabled
+	opts.Interval = cfg.Perception.Interval
+	opts.ExtraFiles = cfg.Perception.ExtraFiles
+	opts.AuthFailBurst = cfg.Perception.AuthFailBurst
+	opts.LogPaths = cfg.Perception.LogPaths
+	opts.WebRoots = cfg.Perception.WebRoots
+	opts.LogGrowthBytesPerMin = cfg.Perception.LogGrowthBytesPerMin
+	return perception.NewWorker(opts)
+}
+
+// startWorkers 启动会话配套的三类 worker 协程（远程安全扫描、感知采集、
+// 变更回滚）。约定同 scanWorker：各协程只往 channel 投递，唯一的
+// stream.Send 发生在主循环。
+func (s *session) startWorkers() {
 	scanRequests := make(chan *collectorv1.SecurityScanRequest, 4)
-	scanResults := make(chan *collectorv1.AgentMessage, 4)
-	go scanWorker(sessionCtx, cfg.AgentID, scanRequests, scanResults)
+	s.scanResults = make(chan *collectorv1.AgentMessage, 4)
+	go scanWorker(s.ctx, s.cfg.AgentID, scanRequests, s.scanResults)
 	changeSettings := make(chan *collectorv1.ChangeSettings, 4)
 	restoreRequests := make(chan *collectorv1.ChangeRestoreRequest, 4)
-	restoreResults := make(chan *collectorv1.AgentMessage, 4)
-	in := inbound{scans: scanRequests, changeSettings: changeSettings, restores: restoreRequests}
-	// 感知采集（v1.6）：独立协程做快照 diff 与登录日志解析，信号落本地队列；
-	// 本协程只负责把队列头部批次经主循环发出（成功后提交队列）。
-	//
-	// P1-13（已知限制，有意为之，保持现状）：perception.NewWorker 在 runSession
-	// 内创建，即每次重连都会重建一个 Worker。不改为全局单例的理由：
-	//   1. 重建后的首轮 collectOnce 会重新对照快照：快照文件持久化在
-	//      StateDir，正常重连只是续用磁盘快照继续 diff；只有快照缺失/损坏时
-	//      才重建基线。离线期间的「基线重跑」可视为离线后的正确刷新语义。
-	//   2. 数据不丢：信号落磁盘队列（queue.jsonl），与 Worker 生命周期
-	//      解耦，新会话的 drain 协程从队列头继续发送，中心按 DedupKey 去重。
-	//   3. 会话内 worker goroutine 随 sessionCtx 退出，不存在旧会话协程
-	//      泄漏；改单例需要处理跨会话的 ctx 切换与并发热更新，风险大于收益。
-	var perceptWorker *perception.Worker
-	if cfg.Perception.Enabled {
-		opts := perception.DefaultOptions(cfg.StateDirectory)
-		opts.Enabled = cfg.Perception.Enabled
-		opts.Interval = cfg.Perception.Interval
-		opts.ExtraFiles = cfg.Perception.ExtraFiles
-		opts.AuthFailBurst = cfg.Perception.AuthFailBurst
-		opts.LogPaths = cfg.Perception.LogPaths
-		opts.WebRoots = cfg.Perception.WebRoots
-		opts.LogGrowthBytesPerMin = cfg.Perception.LogGrowthBytesPerMin
-		perceptWorker = perception.NewWorker(opts)
+	s.restoreResults = make(chan *collectorv1.AgentMessage, 4)
+	s.in = inbound{scans: scanRequests, changeSettings: changeSettings, restores: restoreRequests}
+	s.perceptOut = make(chan perceptionOut, 4)
+	go perceptionWorker(s.ctx, s.cfg, s.worker, s.perceptOut, changeSettings)
+	go restoreWorker(s.ctx, s.worker, restoreRequests, s.restoreResults)
+}
+
+// register 发送注册帧并消费首帧响应。
+func (s *session) register(hostname, reportIP string) error {
+	return sendAndReceive(s.stream, s.in, registerMessage(s.cfg, hostname, reportIP))
+}
+
+// loop 是会话主循环，只剩 select 编排：优先积压补传（有到期批次立即发），
+// 没有积压时阻塞等待心跳 tick 与各类下行指令。
+func (s *session) loop() error {
+	for s.ctx.Err() == nil {
+		// 积压补传：有到期批次就立即发一批，节奏只由 waitBacklog 的字节速率令牌桶约束。
+		// 不能按心跳周期限流（旧实现每个心跳周期最多 10 批 = 2 批/秒），否则中心离线
+		// 几小时后积压追平需要几十分钟，期间新采集的实时指标也会被压在队列后面，
+		// 看板/详情页长时间看不到当前数据。
+		sent, err := s.flushBacklogBatch()
+		if err != nil {
+			return err
+		}
+		if sent {
+			// 补传期间也要及时响应心跳与下行指令：每发完一批非阻塞地处理一条待办。
+			if err := s.pumpPending(); err != nil {
+				return err
+			}
+			continue
+		}
+		// 没有积压：阻塞等待心跳与各类下行指令，250ms 兜底轮询一次队列。
+		if err := s.awaitEvent(); err != nil {
+			return err
+		}
 	}
-	perceptOut := make(chan perceptionOut, 4)
-	go perceptionWorker(sessionCtx, cfg, perceptWorker, perceptOut, changeSettings)
-	go restoreWorker(sessionCtx, perceptWorker, restoreRequests, restoreResults)
-	// P0-8：明文传输（insecure_tls: true）时在 Register.capabilities 中向中心
-	// 声明 "insecure-transport"，让服务端/运维能识别哪些 Agent 走的是明文链路；
-	// 已有能力（如 hostctl）保留，追加不覆盖。
+	return nil
+}
+
+// flushBacklogBatch 是积压补传阶段：取一条到期批次，经字节速率令牌桶限速后
+// 发送并等一帧响应，成功才 Ack。返回 false 表示当前没有到期批次。
+func (s *session) flushBacklogBatch() (bool, error) {
+	batch, err := s.store.NextDue(time.Now().UTC())
+	if err != nil {
+		return false, err
+	}
+	if batch == nil {
+		return false, nil
+	}
+	if err := waitBacklog(s.ctx, len(batch.Payload), s.cfg.BacklogRateBytes); err != nil {
+		return false, err
+	}
+	if err := s.stream.Send(metricMessage(s.cfg.AgentID, batch)); err != nil {
+		_ = s.store.Retry(batch.ID, s.cfg.RetryBase, s.cfg.RetryMax)
+		return false, err
+	}
+	if err := receiveResponse(s.stream, s.in); err != nil {
+		_ = s.store.Retry(batch.ID, s.cfg.RetryBase, s.cfg.RetryMax)
+		return false, err
+	}
+	if err := s.store.Ack(batch.ID); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// pumpPending 非阻塞处理一条待办（心跳 tick / 扫描结果 / 感知批次 / 回滚结果）。
+func (s *session) pumpPending() error {
+	select {
+	case <-s.ctx.Done():
+		return nil
+	case <-s.ticker.C:
+		return s.sendHeartbeat()
+	case result := <-s.scanResults:
+		return s.sendResult(result)
+	case out := <-s.perceptOut:
+		return s.sendPerception(out)
+	case result := <-s.restoreResults:
+		return s.sendResult(result)
+	default:
+		return nil
+	}
+}
+
+// awaitEvent 阻塞等待心跳与各类下行指令，250ms 兜底轮询一次（驱动一次 Recv，
+// 保证中心指令最坏延迟约一个心跳周期）。
+func (s *session) awaitEvent() error {
+	timer := time.NewTimer(250 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-s.ctx.Done():
+		return nil
+	case <-s.ticker.C:
+		return s.sendHeartbeat()
+	case result := <-s.scanResults:
+		return s.sendResult(result)
+	case out := <-s.perceptOut:
+		return s.sendPerception(out)
+	case result := <-s.restoreResults:
+		return s.sendResult(result)
+	case <-timer.C:
+		return nil
+	}
+}
+
+// sendResult 回传一帧 worker 结果（安全扫描 / 变更回滚）；中心会在响应里
+// 夹带基线配置等指令，照常消费。
+func (s *session) sendResult(result *collectorv1.AgentMessage) error {
+	return sendAndReceive(s.stream, s.in, result)
+}
+
+// sendPerception 上报一批感知信号；发送成功才提交本地队列（会话中断则原样保留，
+// 下一轮会话重发；中心按信号指纹与 DedupKey 去重，重复无害）。
+func (s *session) sendPerception(out perceptionOut) error {
+	if err := sendAndReceive(s.stream, s.in, out.batch); err != nil {
+		return err
+	}
+	out.commit()
+	return nil
+}
+
+// sendHeartbeat 采集并上报一次心跳（队列水位、系统详情、感知源状态等）。
+func (s *session) sendHeartbeat() error {
+	stats, err := s.store.StatsDetailed()
+	if err != nil {
+		return err
+	}
+	var healthState telegraf.Snapshot
+	if s.health != nil {
+		healthState = s.health.Snapshot()
+	}
+	var systemState systeminfo.Snapshot
+	if s.system != nil {
+		systemState = s.system.Snapshot()
+	}
+	msg, detailsAt := heartbeatMessage(heartbeatInput{
+		agentID:       s.cfg.AgentID,
+		stats:         stats,
+		health:        healthState,
+		system:        systemState,
+		lastDetailsAt: s.lastSystemDetailsAt,
+		now:           time.Now(),
+		worker:        s.worker,
+	})
+	s.lastSystemDetailsAt = detailsAt
+	return sendAndReceive(s.stream, s.in, msg)
+}
+
+// heartbeatInput 聚合一次心跳需要的各路快照（时钟由调用方注入 now，纯逻辑可单测）。
+type heartbeatInput struct {
+	agentID string
+	stats   spool.QueueStats
+	health  telegraf.Snapshot
+	system  systeminfo.Snapshot
+	// lastDetailsAt 上次上报系统明细（进程/温度）的时间；零值表示本会话还没报过。
+	lastDetailsAt time.Time
+	now           time.Time
+	worker        *perception.Worker
+}
+
+// heartbeatMessage 组装一帧心跳。第二个返回值是更新后的「上次明细上报时间」：
+// 本次带明细则为 now（明细 30s 节流，见下方分支），否则原样返回。
+func heartbeatMessage(in heartbeatInput) (*collectorv1.AgentMessage, time.Time) {
+	processes := processMessages(in.system.Processes)
+	temperatures := temperatureMessages(in.system.Temperatures)
+	detailsAt := in.lastDetailsAt
+	if !detailsAt.IsZero() && in.now.Sub(detailsAt) < 30*time.Second {
+		processes = nil
+		temperatures = nil
+	} else {
+		detailsAt = in.now
+	}
+	return &collectorv1.AgentMessage{
+		Payload: &collectorv1.AgentMessage_Heartbeat{Heartbeat: &collectorv1.Heartbeat{
+			AgentId: in.agentID, BootId: bootID,
+			SentAtUnixNano: in.now.UTC().UnixNano(), AgentStartedAtUnixNano: StartedAt.UnixNano(),
+			TelegrafState:   map[bool]string{true: "healthy", false: "down"}[in.health.Running],
+			TelegrafVersion: in.health.Version, TelegrafRunning: in.health.Running,
+			TelegrafPid: in.health.PID, TelegrafLastMetricUnixNano: in.health.LastMetricAt.UnixNano(),
+			QueueBytes: uint64(in.stats.Bytes), DroppedMetricBatches: in.stats.Dropped,
+			QueueCapacityBytes: uint64(in.stats.Capacity), QueueUsagePercent: in.stats.Usage,
+			QueueAlertLevel: in.stats.AlertLevel, AgentMemoryBytes: RuntimeMemory(),
+			AgentGoroutines: uint64(runtime.NumGoroutine()),
+			OsVersion:       in.system.OSVersion, SystemTimeUnixNano: in.system.SystemTime.UnixNano(),
+			MemoryTotalBytes: in.system.MemoryTotalBytes, MemoryUsedBytes: in.system.MemoryUsedBytes,
+			ProcessCount: in.system.ProcessCount, ListeningPortCount: in.system.ListeningPortCount,
+			Load1: in.system.Load1, SystemUptimeSeconds: in.system.UptimeSeconds,
+			CpuModel: in.system.CPUModel, PhysicalCpuCores: in.system.PhysicalCPUCores,
+			LogicalCpuCores:            in.system.LogicalCPUCores,
+			HardwareTemperatureC:       in.system.HardwareTempC,
+			Processes:                  processes,
+			Temperatures:               temperatures,
+			EventMetricsJson:           encodeEventMetrics(in.system.EventMetrics),
+			ChangeSourcesJson:          changeSourcesJSON(in.worker),
+			PerceptionCapabilitiesJson: perceptionCapabilitiesJSON(in.worker),
+		}},
+	}, detailsAt
+}
+
+// registerMessage 组装 Register 帧（纯函数，便于单测字段映射）。
+//
+// P0-8：明文传输（insecure_tls: true）时在 Register.capabilities 中向中心
+// 声明 "insecure-transport"，让服务端/运维能识别哪些 Agent 走的是明文链路；
+// 已有能力（如 hostctl）保留，追加不覆盖。
+func registerMessage(cfg config.Config, hostname, reportIP string) *collectorv1.AgentMessage {
 	capabilities := AgentCapabilities(cfg)
 	if cfg.InsecureTLS {
 		capabilities = append(capabilities, "insecure-transport")
 	}
-	if err := sendAndReceive(stream, in, &collectorv1.AgentMessage{
+	return &collectorv1.AgentMessage{
 		Payload: &collectorv1.AgentMessage_Register{Register: &collectorv1.Register{
 			AgentId: cfg.AgentID, BootId: bootID, Hostname: hostname,
 			IpAddress: reportIP,
@@ -136,149 +430,6 @@ func runSession(ctx context.Context, cfg config.Config, store *spool.Store, heal
 			AgentVersion: cfg.AgentVersion, ConfigVersion: cfg.ConfigVersion,
 			Labels: cfg.Labels, Capabilities: capabilities,
 		}},
-	}); err != nil {
-		return err
-	}
-	ticker := time.NewTicker(cfg.HeartbeatInterval)
-	defer ticker.Stop()
-	lastSystemDetailsAt := time.Time{}
-
-	// sendHeartbeat 采集并上报一次心跳（队列水位、系统详情、感知源状态等）。
-	sendHeartbeat := func() error {
-		stats, statsErr := store.StatsDetailed()
-		if statsErr != nil {
-			return statsErr
-		}
-		var healthState telegraf.Snapshot
-		if health != nil {
-			healthState = health.Snapshot()
-		}
-		var systemState systeminfo.Snapshot
-		if system != nil {
-			systemState = system.Snapshot()
-		}
-		processes := processMessages(systemState.Processes)
-		temperatures := temperatureMessages(systemState.Temperatures)
-		if !lastSystemDetailsAt.IsZero() && time.Since(lastSystemDetailsAt) < 30*time.Second {
-			processes = nil
-			temperatures = nil
-		} else {
-			lastSystemDetailsAt = time.Now()
-		}
-		return sendAndReceive(stream, in, &collectorv1.AgentMessage{
-			Payload: &collectorv1.AgentMessage_Heartbeat{Heartbeat: &collectorv1.Heartbeat{
-				AgentId: cfg.AgentID, BootId: bootID,
-				SentAtUnixNano: time.Now().UTC().UnixNano(), AgentStartedAtUnixNano: startedAt.UnixNano(),
-				TelegrafState:   map[bool]string{true: "healthy", false: "down"}[healthState.Running],
-				TelegrafVersion: healthState.Version, TelegrafRunning: healthState.Running,
-				TelegrafPid: healthState.PID, TelegrafLastMetricUnixNano: healthState.LastMetricAt.UnixNano(),
-				QueueBytes: uint64(stats.Bytes), DroppedMetricBatches: stats.Dropped,
-				QueueCapacityBytes: uint64(stats.Capacity), QueueUsagePercent: stats.Usage,
-				QueueAlertLevel: stats.AlertLevel, AgentMemoryBytes: runtimeMemory(),
-				AgentGoroutines: uint64(runtime.NumGoroutine()),
-				OsVersion:       systemState.OSVersion, SystemTimeUnixNano: systemState.SystemTime.UnixNano(),
-				MemoryTotalBytes: systemState.MemoryTotalBytes, MemoryUsedBytes: systemState.MemoryUsedBytes,
-				ProcessCount: systemState.ProcessCount, ListeningPortCount: systemState.ListeningPortCount,
-				Load1: systemState.Load1, SystemUptimeSeconds: systemState.UptimeSeconds,
-				CpuModel: systemState.CPUModel, PhysicalCpuCores: systemState.PhysicalCPUCores,
-				LogicalCpuCores:            systemState.LogicalCPUCores,
-				HardwareTemperatureC:       systemState.HardwareTempC,
-				Processes:                  processes,
-				Temperatures:               temperatures,
-				EventMetricsJson:           encodeEventMetrics(systemState.EventMetrics),
-				ChangeSourcesJson:          changeSourcesJSON(perceptWorker),
-				PerceptionCapabilitiesJson: perceptionCapabilitiesJSON(perceptWorker),
-			}},
-		})
-	}
-	// handleScanResult 回传一轮安全检查结果；中心会在响应里夹带基线配置，照常消费。
-	handleScanResult := func(result *collectorv1.AgentMessage) error {
-		return sendAndReceive(stream, in, result)
-	}
-	// handlePerceptOut 上报一批感知信号；发送成功才提交本地队列（会话中断则原样保留，
-	// 下一轮会话重发；中心按信号指纹与 DedupKey 去重，重复无害）。
-	handlePerceptOut := func(out perceptionOut) error {
-		if err := sendAndReceive(stream, in, out.batch); err != nil {
-			return err
-		}
-		out.commit()
-		return nil
-	}
-	// handleRestoreResult 回传变更回滚执行结果。
-	handleRestoreResult := func(result *collectorv1.AgentMessage) error {
-		return sendAndReceive(stream, in, result)
-	}
-
-	for {
-		// 积压补传：有到期批次就立即发一批，节奏只由 waitBacklog 的字节速率令牌桶约束。
-		// 不能按心跳周期限流（旧实现每个心跳周期最多 10 批 = 2 批/秒），否则中心离线
-		// 几小时后积压追平需要几十分钟，期间新采集的实时指标也会被压在队列后面，
-		// 看板/详情页长时间看不到当前数据。
-		batch, batchErr := store.NextDue(time.Now().UTC())
-		if batchErr != nil {
-			return batchErr
-		}
-		if batch != nil {
-			if err := waitBacklog(ctx, len(batch.Payload), cfg.BacklogRateBytes); err != nil {
-				return err
-			}
-			if err := stream.Send(metricMessage(cfg.AgentID, batch)); err != nil {
-				_ = store.Retry(batch.ID, cfg.RetryBase, cfg.RetryMax)
-				return err
-			}
-			if err := receiveResponse(stream, in); err != nil {
-				_ = store.Retry(batch.ID, cfg.RetryBase, cfg.RetryMax)
-				return err
-			}
-			if err := store.Ack(batch.ID); err != nil {
-				return err
-			}
-			// 补传期间也要及时响应心跳与下行指令：每发完一批非阻塞地处理一条待办。
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-ticker.C:
-				if err := sendHeartbeat(); err != nil {
-					return err
-				}
-			case result := <-scanResults:
-				if err := handleScanResult(result); err != nil {
-					return err
-				}
-			case out := <-perceptOut:
-				if err := handlePerceptOut(out); err != nil {
-					return err
-				}
-			case result := <-restoreResults:
-				if err := handleRestoreResult(result); err != nil {
-					return err
-				}
-			default:
-			}
-			continue
-		}
-		// 没有积压：阻塞等待心跳与各类下行指令，250ms 兜底轮询一次队列。
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-			if err := sendHeartbeat(); err != nil {
-				return err
-			}
-		case result := <-scanResults:
-			if err := handleScanResult(result); err != nil {
-				return err
-			}
-		case out := <-perceptOut:
-			if err := handlePerceptOut(out); err != nil {
-				return err
-			}
-		case result := <-restoreResults:
-			if err := handleRestoreResult(result); err != nil {
-				return err
-			}
-		case <-time.After(250 * time.Millisecond):
-		}
 	}
 }
 
@@ -641,6 +792,35 @@ func metricMessage(agentID string, batch *spool.Batch) *collectorv1.AgentMessage
 	}
 }
 
+// backlogBucket 是积压补传的字节速率令牌桶（纯逻辑，时钟由调用方注入 now，
+// 便于单测速率行为）：容量（突发上限）= rate 字节，按经过时间补充令牌。
+// take 返回取走 size 字节前需要等待的时长（0 表示立即可发），并推进桶状态。
+type backlogBucket struct {
+	tokens     float64
+	lastRefill time.Time
+}
+
+func (b *backlogBucket) take(now time.Time, size int, rate int64) time.Duration {
+	if b.lastRefill.IsZero() {
+		b.lastRefill = now
+		b.tokens = float64(rate)
+	}
+	b.tokens += now.Sub(b.lastRefill).Seconds() * float64(rate)
+	if burst := float64(rate); b.tokens > burst {
+		b.tokens = burst
+	}
+	b.lastRefill = now
+	var waitSeconds float64
+	if b.tokens < float64(size) {
+		waitSeconds = (float64(size) - b.tokens) / float64(rate)
+		b.tokens = 0
+		b.lastRefill = now.Add(time.Duration(waitSeconds * float64(time.Second)))
+	} else {
+		b.tokens -= float64(size)
+	}
+	return time.Duration(waitSeconds * float64(time.Second))
+}
+
 func waitBacklog(ctx context.Context, size int, rate int64) error {
 	if rate <= 0 {
 		rate = 1 << 20
@@ -654,26 +834,8 @@ func waitBacklog(ctx context.Context, size int, rate int64) error {
 		effectiveRate = 1 << 20
 	}
 	now := time.Now()
-	if backlogLastRefill.IsZero() {
-		backlogLastRefill = now
-		backlogTokens = float64(effectiveRate)
-	}
-	elapsed := now.Sub(backlogLastRefill).Seconds()
-	backlogTokens += elapsed * float64(effectiveRate)
-	burst := float64(effectiveRate)
-	if backlogTokens > burst {
-		backlogTokens = burst
-	}
-	backlogLastRefill = now
-	waitSeconds := 0.0
-	if backlogTokens < float64(size) {
-		waitSeconds = (float64(size) - backlogTokens) / float64(effectiveRate)
-		backlogTokens = 0
-		backlogLastRefill = now.Add(time.Duration(waitSeconds * float64(time.Second)))
-	} else {
-		backlogTokens -= float64(size)
-	}
-	target := now.Add(time.Duration(waitSeconds * float64(time.Second)))
+	wait := backlog.take(now, size, effectiveRate)
+	target := now.Add(wait)
 	backlogMu.Unlock()
 	timer := time.NewTimer(time.Until(target))
 	defer timer.Stop()
@@ -683,22 +845,6 @@ func waitBacklog(ctx context.Context, size int, rate int64) error {
 	case <-timer.C:
 		return nil
 	}
-}
-
-var startedAt = time.Now().UTC()
-
-func runtimeMemory() uint64 {
-	var stats runtime.MemStats
-	runtime.ReadMemStats(&stats)
-	return stats.Alloc
-}
-
-func newBootID() string {
-	raw := make([]byte, 16)
-	if _, err := rand.Read(raw); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
-	}
-	return hex.EncodeToString(raw)
 }
 
 // clientCredentials 构建 gRPC 传输凭据。Connect（遥测流，runSession）与

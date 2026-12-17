@@ -111,10 +111,7 @@ const MonitorAPI = {
    * @param id 主机标识（agent_id）
    */
   cleanAgentMetrics(id: string) {
-    return request<
-      unknown,
-      { agentId: string; influxCleared: boolean; receiptsDeleted: number }
-    >({
+    return request<unknown, { agentId: string; influxCleared: boolean; receiptsDeleted: number }>({
       url: `${BASE_URL}/agents/${encodeURIComponent(id)}/metrics`,
       method: "delete",
     });

@@ -53,7 +53,13 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { Loading, RefreshLeft, VideoPause, VideoPlay, WarningFilled } from "@element-plus/icons-vue";
+import {
+  Loading,
+  RefreshLeft,
+  VideoPause,
+  VideoPlay,
+  WarningFilled,
+} from "@element-plus/icons-vue";
 import Guacamole from "guacamole-common-js";
 
 import MonitorAPI, { type UnifiedSession } from "@/api/monitor";
@@ -279,8 +285,8 @@ onBeforeUnmount(teardown);
 }
 .player__meta {
   display: flex;
-  align-items: center;
   gap: 10px;
+  align-items: center;
   font-size: 13px;
   color: var(--el-text-color-regular);
 }
@@ -292,9 +298,9 @@ onBeforeUnmount(teardown);
   position: relative;
   flex: 1;
   min-height: 320px;
+  overflow: hidden;
   background: #000;
   border-radius: 6px;
-  overflow: hidden;
 }
 .player__canvas {
   display: flex;
@@ -310,12 +316,12 @@ onBeforeUnmount(teardown);
   inset: 0;
   display: flex;
   flex-direction: column;
+  gap: 8px;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  font-size: 13px;
   color: rgb(255 255 255 / 82%);
   background: rgb(0 0 0 / 55%);
-  font-size: 13px;
 }
 .player__spin {
   font-size: 26px;
@@ -327,18 +333,18 @@ onBeforeUnmount(teardown);
 }
 .player__controls {
   display: flex;
-  align-items: center;
   gap: 14px;
+  align-items: center;
 }
 .player__slider {
   flex: 1;
 }
 .player__time {
   min-width: 96px;
-  text-align: right;
   font-family: Consolas, "Courier New", monospace;
   font-size: 13px;
   color: var(--el-text-color-regular);
+  text-align: right;
 }
 @keyframes player-spin {
   to {

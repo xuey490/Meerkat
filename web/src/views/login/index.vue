@@ -651,9 +651,9 @@ $input-h: 44px;
 
 .login-security-hint {
   margin-top: 10px;
-  color: var(--el-color-danger);
   font-size: 13px;
   line-height: 1.5;
+  color: var(--el-color-danger);
   text-align: center;
 }
 

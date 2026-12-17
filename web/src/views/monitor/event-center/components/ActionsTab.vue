@@ -2,12 +2,25 @@
   <div class="actions-tab">
     <el-form inline class="filter-form">
       <el-form-item>
-        <el-select v-model="tool" placeholder="全部工具" clearable filterable style="width: 180px" @change="fetchData">
+        <el-select
+          v-model="tool"
+          placeholder="全部工具"
+          clearable
+          filterable
+          style="width: 180px"
+          @change="fetchData"
+        >
           <el-option v-for="t in toolOptions" :key="t" :value="t" :label="t" />
         </el-select>
       </el-form-item>
       <el-form-item>
-        <el-select v-model="verdict" placeholder="全部裁决" clearable style="width: 130px" @change="fetchData">
+        <el-select
+          v-model="verdict"
+          placeholder="全部裁决"
+          clearable
+          style="width: 130px"
+          @change="fetchData"
+        >
           <el-option v-for="v in verdictOptions" :key="v.value" :value="v.value" :label="v.label" />
         </el-select>
       </el-form-item>
@@ -35,7 +48,13 @@
       </el-form-item>
     </el-form>
 
-    <el-table ref="tableRef" v-loading="loading" :data="list" stripe @selection-change="handleSelectionChange">
+    <el-table
+      ref="tableRef"
+      v-loading="loading"
+      :data="list"
+      stripe
+      @selection-change="handleSelectionChange"
+    >
       <el-table-column type="selection" width="42" fixed="left" align="center" />
       <el-table-column label="时间" width="160">
         <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
@@ -55,7 +74,9 @@
       </el-table-column>
       <el-table-column label="裁决" width="90">
         <template #default="{ row }">
-          <el-tag size="small" :type="verdictTagType(row.verdict)">{{ verdictText(row.verdict) }}</el-tag>
+          <el-tag size="small" :type="verdictTagType(row.verdict)">
+            {{ verdictText(row.verdict) }}
+          </el-tag>
         </template>
       </el-table-column>
       <el-table-column label="耗时" width="90">
@@ -70,7 +91,9 @@
       <el-table-column prop="operator" label="操作人" width="100" />
       <el-table-column label="来源" width="100">
         <template #default="{ row }">
-          <el-tag size="small" :type="sourceTagType(row.source)">{{ sourceText(row.source) }}</el-tag>
+          <el-tag size="small" :type="sourceTagType(row.source)">
+            {{ sourceText(row.source) }}
+          </el-tag>
         </template>
       </el-table-column>
     </el-table>
@@ -254,7 +277,7 @@ onMounted(fetchData);
   font-size: 12px;
 }
 .page-pagination {
-  margin-top: 12px;
   justify-content: flex-end;
+  margin-top: 12px;
 }
 </style>

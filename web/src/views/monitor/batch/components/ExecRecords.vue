@@ -1,12 +1,29 @@
 <template>
   <div class="records-panel">
     <div class="filter-bar">
-      <el-select v-model="query.os" placeholder="全部系统" clearable class="filter-select" @change="handleSearch">
+      <el-select
+        v-model="query.os"
+        placeholder="全部系统"
+        clearable
+        class="filter-select"
+        @change="handleSearch"
+      >
         <el-option label="Linux" value="linux" />
         <el-option label="Windows" value="windows" />
       </el-select>
-      <el-select v-model="query.status" placeholder="全部状态" clearable class="filter-select" @change="handleSearch">
-        <el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
+      <el-select
+        v-model="query.status"
+        placeholder="全部状态"
+        clearable
+        class="filter-select"
+        @change="handleSearch"
+      >
+        <el-option
+          v-for="item in statusOptions"
+          :key="item.value"
+          :label="item.label"
+          :value="item.value"
+        />
       </el-select>
       <el-input
         v-model="query.keyword"
@@ -45,7 +62,9 @@
       <el-table-column prop="id" label="ID" width="70" />
       <el-table-column label="系统" width="86">
         <template #default="{ row }">
-          <el-tag size="small" :type="osTagType(row.os)" effect="plain">{{ osLabel(row.os) }}</el-tag>
+          <el-tag size="small" :type="osTagType(row.os)" effect="plain">
+            {{ osLabel(row.os) }}
+          </el-tag>
         </template>
       </el-table-column>
       <el-table-column label="脚本类型" width="106">
@@ -63,14 +82,16 @@
       <el-table-column label="机器" width="160">
         <template #default="{ row }">
           <span class="count-ok">{{ row.successCount }}</span>
-          <span class="dim"> / </span>
+          <span class="dim">/</span>
           <span class="count-bad">{{ row.failedCount }}</span>
-          <span class="dim"> / 共 {{ row.total }} 台</span>
+          <span class="dim">/ 共 {{ row.total }} 台</span>
         </template>
       </el-table-column>
       <el-table-column label="状态" width="100">
         <template #default="{ row }">
-          <el-tag size="small" :type="taskStatusTagType(row.status)">{{ taskStatusLabel(row.status) }}</el-tag>
+          <el-tag size="small" :type="taskStatusTagType(row.status)">
+            {{ taskStatusLabel(row.status) }}
+          </el-tag>
         </template>
       </el-table-column>
       <el-table-column prop="operator" label="操作人" width="100" show-overflow-tooltip />
@@ -82,7 +103,9 @@
       </el-table-column>
       <el-table-column label="操作" width="130" fixed="right">
         <template #default="{ row }">
-          <el-button type="primary" size="small" link @click="openDetail(row as BatchExecTask)">详情</el-button>
+          <el-button type="primary" size="small" link @click="openDetail(row as BatchExecTask)">
+            详情
+          </el-button>
           <el-button
             v-hasPerm="'monitor:batch:delete'"
             type="danger"
@@ -109,7 +132,12 @@
     </div>
 
     <!-- 详情弹窗 -->
-    <el-dialog v-model="detail.visible" :title="`执行记录 #${detail.task?.id ?? ''}`" width="1080px" append-to-body>
+    <el-dialog
+      v-model="detail.visible"
+      :title="`执行记录 #${detail.task?.id ?? ''}`"
+      width="1080px"
+      append-to-body
+    >
       <div v-loading="detail.loading">
         <template v-if="detail.task">
           <el-descriptions :column="3" border size="small">
@@ -128,17 +156,30 @@
                 {{ taskStatusLabel(detail.task.status) }}
               </el-tag>
             </el-descriptions-item>
-            <el-descriptions-item label="操作人">{{ detail.task.operator || "-" }}</el-descriptions-item>
-            <el-descriptions-item label="单机超时">{{ detail.task.timeoutSeconds }} 秒</el-descriptions-item>
-            <el-descriptions-item label="并发数">{{ detail.task.concurrency }}</el-descriptions-item>
+            <el-descriptions-item label="操作人">
+              {{ detail.task.operator || "-" }}
+            </el-descriptions-item>
+            <el-descriptions-item label="单机超时">
+              {{ detail.task.timeoutSeconds }} 秒
+            </el-descriptions-item>
+            <el-descriptions-item label="并发数">
+              {{ detail.task.concurrency }}
+            </el-descriptions-item>
             <el-descriptions-item label="目标机器">{{ detail.task.total }} 台</el-descriptions-item>
             <el-descriptions-item label="成功 / 失败">
-              <span class="count-ok">{{ detail.task.successCount }}</span> /
+              <span class="count-ok">{{ detail.task.successCount }}</span>
+              /
               <span class="count-bad">{{ detail.task.failedCount }}</span>
             </el-descriptions-item>
-            <el-descriptions-item label="总耗时">{{ formatDuration(detail.task.durationMs) }}</el-descriptions-item>
-            <el-descriptions-item label="开始时间">{{ formatTime(detail.task.startedAt) }}</el-descriptions-item>
-            <el-descriptions-item label="结束时间" :span="2">{{ formatTime(detail.task.finishedAt) }}</el-descriptions-item>
+            <el-descriptions-item label="总耗时">
+              {{ formatDuration(detail.task.durationMs) }}
+            </el-descriptions-item>
+            <el-descriptions-item label="开始时间">
+              {{ formatTime(detail.task.startedAt) }}
+            </el-descriptions-item>
+            <el-descriptions-item label="结束时间" :span="2">
+              {{ formatTime(detail.task.finishedAt) }}
+            </el-descriptions-item>
             <el-descriptions-item label="脚本内容" :span="3">
               <pre class="script-view">{{ detail.task.script }}</pre>
             </el-descriptions-item>
@@ -160,12 +201,16 @@
             </el-table-column>
             <el-table-column label="结果" width="78">
               <template #default="{ row }">
-                <el-tag size="small" :type="itemStatusTagType(row.status)">{{ itemStatusLabel(row.status) }}</el-tag>
+                <el-tag size="small" :type="itemStatusTagType(row.status)">
+                  {{ itemStatusLabel(row.status) }}
+                </el-tag>
               </template>
             </el-table-column>
             <el-table-column label="退出码" width="80">
               <template #default="{ row }">
-                <span :class="row.exitCode === 0 ? 'count-ok' : 'count-bad'">{{ row.exitCode }}</span>
+                <span :class="row.exitCode === 0 ? 'count-ok' : 'count-bad'">
+                  {{ row.exitCode }}
+                </span>
               </template>
             </el-table-column>
             <el-table-column label="耗时" width="86">
@@ -181,7 +226,14 @@
             </el-table-column>
             <el-table-column label="操作" width="92" fixed="right">
               <template #default="{ row }">
-                <el-button type="primary" size="small" link @click="openOutput(row as BatchExecItem)">查看输出</el-button>
+                <el-button
+                  type="primary"
+                  size="small"
+                  link
+                  @click="openOutput(row as BatchExecItem)"
+                >
+                  查看输出
+                </el-button>
               </template>
             </el-table-column>
           </el-table>
@@ -373,9 +425,9 @@ onMounted(() => {
 <style scoped>
 .filter-bar {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  align-items: center;
   margin-bottom: 12px;
 }
 .filter-select {
@@ -385,42 +437,42 @@ onMounted(() => {
   width: 230px;
 }
 .filter-actions {
-  margin-left: auto;
   display: flex;
   gap: 8px;
+  margin-left: auto;
 }
 .pager {
-  margin-top: 12px;
   display: flex;
   justify-content: flex-end;
+  margin-top: 12px;
 }
 .mono {
   font-family: var(--el-font-family-mono, Consolas, Monaco, monospace);
   font-size: 12px;
 }
 .dim {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .count-ok {
-  color: var(--el-color-success);
   font-weight: 600;
+  color: var(--el-color-success);
 }
 .count-bad {
-  color: var(--el-color-danger);
   font-weight: 600;
+  color: var(--el-color-danger);
 }
 .detail-table {
   margin-top: 12px;
 }
 .script-view {
-  margin: 0;
   max-height: 180px;
+  margin: 0;
   overflow: auto;
   font-family: var(--el-font-family-mono, Consolas, Monaco, monospace);
   font-size: 12px;
   line-height: 1.6;
-  white-space: pre-wrap;
   word-break: break-word;
+  white-space: pre-wrap;
 }
 </style>

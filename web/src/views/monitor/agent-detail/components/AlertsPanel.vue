@@ -147,6 +147,7 @@ import MonitorAPI, {
   type MonitorAlert,
   type PageResult,
 } from "@/api/monitor";
+import { formatDateTime } from "@/utils/format";
 import AlertDetailDrawer from "@/views/monitor/alert/components/AlertDetailDrawer.vue";
 
 defineOptions({ name: "AgentAlertsPanel" });
@@ -264,12 +265,7 @@ function summaryOf(row: MonitorAlert): string {
   }
 }
 
-/** formatDateTime 统一时间展示格式。 */
-function formatDateTime(value?: string): string {
-  if (!value) return "-";
-  const normalized = value.replace("T", " ").replace(/\.\d+(?=[+-]\d{2}:?\d{2}|Z)?/, "");
-  return normalized.slice(0, 19);
-}
+// formatDateTime 已收编至 @/utils/format（P2-3），模板中直接使用导入的实现。
 
 /** openDetail 打开告警详情抽屉。 */
 function openDetail(row: MonitorAlert): void {

@@ -15,7 +15,12 @@
             >
               清理选中
             </el-button>
-            <el-button v-hasPerm="'monitor:job-log:delete'" type="danger" size="small" @click="handleClean">
+            <el-button
+              v-hasPerm="'monitor:job-log:delete'"
+              type="danger"
+              size="small"
+              @click="handleClean"
+            >
               清空日志
             </el-button>
           </div>
@@ -24,7 +29,12 @@
 
       <el-form :model="searchForm" inline class="search-form">
         <el-form-item label="任务名称">
-          <el-input v-model="searchForm.jobName" placeholder="请输入任务名称筛选" clearable style="width: 220px" />
+          <el-input
+            v-model="searchForm.jobName"
+            placeholder="请输入任务名称筛选"
+            clearable
+            style="width: 220px"
+          />
         </el-form-item>
         <el-form-item>
           <el-button type="primary" @click="fetchData">查询</el-button>
@@ -37,7 +47,12 @@
         <el-table-column prop="id" label="ID" width="70" />
         <el-table-column prop="name" label="任务名称" min-width="160" show-overflow-tooltip />
         <el-table-column prop="group" label="任务组" width="100" />
-        <el-table-column prop="invokeTarget" label="调用目标" min-width="160" show-overflow-tooltip />
+        <el-table-column
+          prop="invokeTarget"
+          label="调用目标"
+          min-width="160"
+          show-overflow-tooltip
+        />
         <el-table-column prop="jobMessage" label="日志信息" min-width="260" show-overflow-tooltip />
         <el-table-column label="执行状态" width="90">
           <template #default="{ row }">
@@ -46,7 +61,12 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="exceptionInfo" label="异常信息" min-width="200" show-overflow-tooltip />
+        <el-table-column
+          prop="exceptionInfo"
+          label="异常信息"
+          min-width="200"
+          show-overflow-tooltip
+        />
         <el-table-column label="执行时间" width="170">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
@@ -72,6 +92,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import MonitorAPI from "@/api/monitor";
 import type { JobLog } from "@/api/monitor";
 import { useTableSelection } from "@/composables";
+import { formatDateTime } from "@/utils/format";
 
 const loading = ref(false);
 const list = ref<JobLog[]>([]);
@@ -85,11 +106,7 @@ const { selectedIds, hasSelection, handleSelectionChange, clearSelection } =
 
 const searchForm = reactive({ jobName: "" });
 
-function formatDateTime(value?: string): string {
-  if (!value) return "-";
-  const normalized = value.replace("T", " ").replace(/\.\d+(?=[+-]\d{2}:?\d{2}|Z)?/, "");
-  return normalized.slice(0, 19);
-}
+// formatDateTime 已收编至 @/utils/format（P2-3），模板中直接使用导入的实现。
 
 function resetSearch() {
   searchForm.jobName = "";
@@ -159,8 +176,8 @@ onMounted(fetchData);
 }
 .card-header {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  justify-content: space-between;
 }
 .card-header__actions {
   display: flex;
@@ -170,7 +187,7 @@ onMounted(fetchData);
   margin-bottom: 16px;
 }
 .pagination {
-  margin-top: 16px;
   justify-content: flex-end;
+  margin-top: 16px;
 }
 </style>

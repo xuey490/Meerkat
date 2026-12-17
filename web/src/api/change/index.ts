@@ -184,7 +184,11 @@ export default {
 
   /** 保存采集设置（返回下发成功/失败主机数） */
   saveSettings(data: ChangeSettings) {
-    return request<unknown, SaveSettingsResult>({ url: `${BASE_URL}/settings`, method: "put", data });
+    return request<unknown, SaveSettingsResult>({
+      url: `${BASE_URL}/settings`,
+      method: "put",
+      data,
+    });
   },
 };
 

@@ -20,8 +20,8 @@
     </div>
     <div class="process-hint">
       数据由后端通过 SSH 查询，结果会短暂缓存（约 8 秒）以支持快速重开；点「刷新」可强制重新采集。
-      默认按内存占用从高到低排列。
-      「重启」只对 systemd 托管的服务有效（后端按 cgroup 反查 unit），重启期间该服务会短暂中断。
+      默认按内存占用从高到低排列。 「重启」只对 systemd 托管的服务有效（后端按 cgroup 反查
+      unit），重启期间该服务会短暂中断。
     </div>
 
     <!-- 新鲜度提示：有旧数据时先画出来、后台再刷新，这里说明眼前的数字有多旧 -->
@@ -45,13 +45,17 @@
         <template #default="{ row }">{{ row.user || "-" }}</template>
       </el-table-column>
       <el-table-column label="CPU" width="80" align="right">
-        <template #default="{ row }">{{ row.cpuPercent ? `${row.cpuPercent.toFixed(1)}%` : "-" }}</template>
+        <template #default="{ row }">
+          {{ row.cpuPercent ? `${row.cpuPercent.toFixed(1)}%` : "-" }}
+        </template>
       </el-table-column>
       <el-table-column label="内存" width="95" align="right">
         <template #default="{ row }">{{ formatBytes(row.rssBytes) }}</template>
       </el-table-column>
       <el-table-column label="内存占比" width="95" align="right">
-        <template #default="{ row }">{{ row.memPercent ? `${row.memPercent.toFixed(1)}%` : "-" }}</template>
+        <template #default="{ row }">
+          {{ row.memPercent ? `${row.memPercent.toFixed(1)}%` : "-" }}
+        </template>
       </el-table-column>
       <el-table-column label="命令" min-width="220" show-overflow-tooltip>
         <template #default="{ row }">{{ row.command || "-" }}</template>
@@ -83,11 +87,7 @@
     </el-table>
 
     <!-- 二级抽屉：点击某一行后展开该进程的详情（数据来自 /proc/<pid>） -->
-    <ProcessDetailDrawer
-      v-model:visible="detailVisible"
-      :agent-id="agentId"
-      :pid="detailPid"
-    />
+    <ProcessDetailDrawer v-model:visible="detailVisible" :agent-id="agentId" :pid="detailPid" />
   </el-drawer>
 </template>
 
@@ -228,9 +228,13 @@ function stopAgeTimer(): void {
 }
 
 // 跟随抽屉显隐启停计时器；immediate 让首帧与 visible 初值保持一致。
-watch(() => props.visible, (visible) => (visible ? startAgeTimer() : stopAgeTimer()), {
-  immediate: true,
-});
+watch(
+  () => props.visible,
+  (visible) => (visible ? startAgeTimer() : stopAgeTimer()),
+  {
+    immediate: true,
+  }
+);
 onBeforeUnmount(stopAgeTimer);
 
 /** kill 结束进程：二次确认后调用，成功则刷新列表。 */
@@ -323,10 +327,10 @@ function formatBytes(bytes?: number): string {
   color: var(--el-text-color-secondary);
 }
 .process-error {
-  margin-bottom: 10px;
   padding: 8px 10px;
-  color: var(--el-color-danger);
+  margin-bottom: 10px;
   font-size: 12px;
+  color: var(--el-color-danger);
   background: var(--el-color-danger-light-9);
   border-radius: 4px;
 }

@@ -23,9 +23,12 @@
       </div>
 
       <div class="kpi-side">
-        <el-tag v-if="stats?.paused" type="danger" effect="dark" size="small">已急停（只读）</el-tag>
+        <el-tag v-if="stats?.paused" type="danger" effect="dark" size="small">
+          已急停（只读）
+        </el-tag>
         <el-tag v-else type="success" size="small">
-          <span class="ok-dot" />自主运行中
+          <span class="ok-dot" />
+          自主运行中
         </el-tag>
         <el-tag v-if="stats?.learning" type="warning" size="small" class="ml4">学习期</el-tag>
         <el-button
@@ -44,7 +47,12 @@
     <!-- 页签 -->
     <el-tabs v-model="tab" class="ec-tabs">
       <el-tab-pane label="事件" name="incidents">
-        <IncidentsTab ref="incidentsRef" :fixed-agent-id="fixedAgentId" :agent-id="agentId" @changed="loadStats" />
+        <IncidentsTab
+          ref="incidentsRef"
+          :fixed-agent-id="fixedAgentId"
+          :agent-id="agentId"
+          @changed="loadStats"
+        />
       </el-tab-pane>
       <el-tab-pane label="攻击链" name="campaigns" lazy>
         <CampaignsTab
@@ -78,7 +86,12 @@
         />
       </el-tab-pane>
       <el-tab-pane label="信号流" name="signals" lazy>
-        <SignalsTab ref="signalsRef" :fixed-agent-id="fixedAgentId" :agent-id="agentId" @changed="loadStats" />
+        <SignalsTab
+          ref="signalsRef"
+          :fixed-agent-id="fixedAgentId"
+          :agent-id="agentId"
+          @changed="loadStats"
+        />
       </el-tab-pane>
     </el-tabs>
   </div>
@@ -196,12 +209,12 @@ onMounted(() => {
   margin-bottom: 6px;
 }
 .kpi-card {
-  border: 1px solid var(--el-border-color-light);
-  border-left: 3px solid var(--el-border-color);
-  border-radius: 6px;
   padding: 10px 14px;
   cursor: pointer;
   background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-light);
+  border-left: 3px solid var(--el-border-color);
+  border-radius: 6px;
 }
 .kpi-card:hover {
   border-color: var(--el-color-primary-light-5);
@@ -219,39 +232,39 @@ onMounted(() => {
   border-left-color: var(--el-color-success);
 }
 .kpi-label {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .kpi-value {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 2px;
   font-size: 22px;
   font-weight: 700;
-  margin-top: 2px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 .kpi-side {
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  align-items: flex-end;
   gap: 6px;
+  align-items: flex-end;
+  justify-content: center;
 }
 .ok-dot {
   display: inline-block;
   width: 6px;
   height: 6px;
-  border-radius: 50%;
-  background: var(--el-color-success);
   margin-right: 4px;
+  background: var(--el-color-success);
+  border-radius: 50%;
   animation: pulse 2s infinite;
 }
 .live-dot {
   display: inline-block;
   width: 7px;
   height: 7px;
-  border-radius: 50%;
   background: var(--el-color-warning);
+  border-radius: 50%;
   animation: pulse 1.5s infinite;
 }
 .ml4 {

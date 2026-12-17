@@ -78,7 +78,10 @@
           <el-table-column label="用户名" prop="username" width="140" />
           <el-table-column label="状态" prop="status" width="90" align="center">
             <template #default="{ row }">
-              <el-tag :type="row.status === LOGIN_STATUS_SUCCESS ? 'success' : 'danger'" size="small">
+              <el-tag
+                :type="row.status === LOGIN_STATUS_SUCCESS ? 'success' : 'danger'"
+                size="small"
+              >
                 {{ row.status === LOGIN_STATUS_SUCCESS ? "成功" : "失败" }}
               </el-tag>
             </template>
@@ -112,7 +115,10 @@
       <el-descriptions :column="1" border>
         <el-descriptions-item label="用户名">{{ detailData.username }}</el-descriptions-item>
         <el-descriptions-item label="状态">
-          <el-tag :type="detailData.status === LOGIN_STATUS_SUCCESS ? 'success' : 'danger'" size="small">
+          <el-tag
+            :type="detailData.status === LOGIN_STATUS_SUCCESS ? 'success' : 'danger'"
+            size="small"
+          >
             {{ detailData.status === LOGIN_STATUS_SUCCESS ? "成功" : "失败" }}
           </el-tag>
         </el-descriptions-item>
@@ -159,7 +165,13 @@ const { loading, list, total, params, fetchData, handleQuery, handleResetQuery }
   LoginLogItem,
   LoginLogQueryParams
 >({
-  initialParams: { pageNum: 1, pageSize: 10, keywords: "", status: undefined, createTime: undefined },
+  initialParams: {
+    pageNum: 1,
+    pageSize: 10,
+    keywords: "",
+    status: undefined,
+    createTime: undefined,
+  },
   request: LoginLogAPI.getPage,
   onBeforeReset: () => queryFormRef.value?.resetFields(),
 });

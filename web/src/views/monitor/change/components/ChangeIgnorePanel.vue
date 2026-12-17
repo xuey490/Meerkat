@@ -14,7 +14,13 @@
         <template #header>
           <div class="block-header">
             <span>忽略规则</span>
-            <el-button v-hasPerm="'monitor:change:config'" link type="primary" size="small" @click="openAdd">
+            <el-button
+              v-hasPerm="'monitor:change:config'"
+              link
+              type="primary"
+              size="small"
+              @click="openAdd"
+            >
               新增规则
             </el-button>
           </div>
@@ -41,8 +47,15 @@
           </el-table-column>
         </el-table>
         <div class="dim hint">
-          支持通配：<code>*</code> 匹配单个路径段，<code>**</code> 跨目录匹配（Linux 如
-          <code>/var/log/**</code>，Windows 如 <code>C:/ProgramData/ssh/logs/**</code>）。
+          支持通配：
+          <code>*</code>
+          匹配单个路径段，
+          <code>**</code>
+          跨目录匹配（Linux 如
+          <code>/var/log/**</code>
+          ，Windows 如
+          <code>C:/ProgramData/ssh/logs/**</code>
+          ）。
         </div>
         <div v-if="blocked.length" class="blocked-box">
           <div class="blocked-title">代码级硬屏蔽（不可通过配置解除）</div>
@@ -83,7 +96,9 @@
                 class="source-switch"
               />
             </div>
-            <div class="dim switch-hint">关闭某类采集后，该类型的变更不再被发现；已记录的历史不受影响。</div>
+            <div class="dim switch-hint">
+              关闭某类采集后，该类型的变更不再被发现；已记录的历史不受影响。
+            </div>
           </el-form-item>
           <el-form-item label="监视目录">
             <el-select
@@ -93,7 +108,11 @@
               allow-create
               default-first-option
               class="full"
-              :placeholder="isWindows ? '绝对路径，如 C:/Windows/System32/drivers/etc，回车追加' : '绝对路径，如 /etc，回车追加'"
+              :placeholder="
+                isWindows
+                  ? '绝对路径，如 C:/Windows/System32/drivers/etc，回车追加'
+                  : '绝对路径，如 /etc，回车追加'
+              "
             />
           </el-form-item>
           <el-form-item label="排除模式">
@@ -104,17 +123,24 @@
               allow-create
               default-first-option
               class="full"
-              :placeholder="isWindows ? 'glob，如 C:/ProgramData/ssh/logs/**，回车追加' : 'glob，如 /var/log/**，回车追加'"
+              :placeholder="
+                isWindows
+                  ? 'glob，如 C:/ProgramData/ssh/logs/**，回车追加'
+                  : 'glob，如 /var/log/**，回车追加'
+              "
             />
           </el-form-item>
           <el-form-item label="实时监听">
             <el-switch v-model="settings.realtime" active-text="启用 fsnotify 实时通道" />
-            <div class="dim switch-hint">
-              关闭后只按周期扫描：变更发现会延迟，资源占用更低。
-            </div>
+            <div class="dim switch-hint">关闭后只按周期扫描：变更发现会延迟，资源占用更低。</div>
           </el-form-item>
           <el-form-item label="周期扫描间隔">
-            <el-input-number v-model="settings.scanIntervalSeconds" :min="30" :max="3600" controls-position="right" />
+            <el-input-number
+              v-model="settings.scanIntervalSeconds"
+              :min="30"
+              :max="3600"
+              controls-position="right"
+            />
             <span class="unit">秒</span>
           </el-form-item>
           <el-form-item label="单文件上限">
@@ -123,20 +149,37 @@
               :min="1"
               :max="64"
               controls-position="right"
-              @update:model-value="(value) => (settings!.maxFileBytes = Number(value) * 1024 * 1024)"
+              @update:model-value="
+                (value) => (settings!.maxFileBytes = Number(value) * 1024 * 1024)
+              "
             />
             <span class="unit">MB（超过只记存在性，不做内容对比）</span>
           </el-form-item>
           <el-form-item label="事件保留">
-            <el-input-number v-model="settings.metaRetentionDays" :min="1" :max="3650" controls-position="right" />
+            <el-input-number
+              v-model="settings.metaRetentionDays"
+              :min="1"
+              :max="3650"
+              controls-position="right"
+            />
             <span class="unit">天</span>
           </el-form-item>
           <el-form-item label="差异正文保留">
-            <el-input-number v-model="settings.diffRetentionDays" :min="1" :max="3650" controls-position="right" />
+            <el-input-number
+              v-model="settings.diffRetentionDays"
+              :min="1"
+              :max="3650"
+              controls-position="right"
+            />
             <span class="unit">天</span>
           </el-form-item>
           <el-form-item label="快照保留">
-            <el-input-number v-model="settings.snapshotRetentionDays" :min="1" :max="3650" controls-position="right" />
+            <el-input-number
+              v-model="settings.snapshotRetentionDays"
+              :min="1"
+              :max="3650"
+              controls-position="right"
+            />
             <span class="unit">天</span>
           </el-form-item>
           <el-form-item label="差异正文配额">
@@ -145,12 +188,19 @@
               :min="0"
               :max="10240"
               controls-position="right"
-              @update:model-value="(value) => (settings!.diffQuotaBytes = Number(value) * 1024 * 1024)"
+              @update:model-value="
+                (value) => (settings!.diffQuotaBytes = Number(value) * 1024 * 1024)
+              "
             />
             <span class="unit">MB（0 表示不限制；配额用尽仍写元数据）</span>
           </el-form-item>
           <el-form-item>
-            <el-button v-hasPerm="'monitor:change:config'" type="primary" :loading="saving" @click="saveSettings">
+            <el-button
+              v-hasPerm="'monitor:change:config'"
+              type="primary"
+              :loading="saving"
+              @click="saveSettings"
+            >
               保存设置
             </el-button>
             <span class="dim unit">保存后立即下发给在线 Agent 并回报成功/失败数量</span>
@@ -216,7 +266,7 @@ const settings = ref<ChangeSettings | null>(null);
 // 全部主机模式下编辑的平台默认规则（指定主机时以后端解析的 agents.os 为准）。
 const platform = ref<"linux" | "windows">("linux");
 const isWindows = computed(() =>
-  props.agentId ? settings.value?.platform === "windows" : platform.value === "windows",
+  props.agentId ? settings.value?.platform === "windows" : platform.value === "windows"
 );
 
 const addVisible = ref(false);
@@ -243,7 +293,7 @@ async function load(): Promise<void> {
     try {
       const loaded = await ChangeAPI.getSettings(
         props.agentId || undefined,
-        props.agentId ? undefined : platform.value,
+        props.agentId ? undefined : platform.value
       );
       // 旧版后端没有 sources 字段：前端补齐全开，避免开关渲染成 undefined。
       if (!loaded.sources) {
@@ -321,7 +371,9 @@ async function saveSettings(): Promise<void> {
   try {
     const result = await ChangeAPI.saveSettings(settings.value);
     if (result.failed > 0) {
-      ElMessage.warning(`设置已保存：成功下发 ${result.pushed} 台，失败 ${result.failed} 台（离线主机会在重连后生效）`);
+      ElMessage.warning(
+        `设置已保存：成功下发 ${result.pushed} 台，失败 ${result.failed} 台（离线主机会在重连后生效）`
+      );
     } else if (result.pushed > 0) {
       ElMessage.success(`设置已保存并下发到 ${result.pushed} 台在线主机`);
     } else {
@@ -341,15 +393,15 @@ async function saveSettings(): Promise<void> {
 }
 .block-header {
   display: flex;
-  align-items: center;
-  gap: 12px;
   flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
 }
 .platform-picker {
-  margin-left: auto;
   display: flex;
-  align-items: center;
   gap: 8px;
+  align-items: center;
+  margin-left: auto;
 }
 .platform-tag {
   margin-left: auto;
@@ -359,16 +411,16 @@ async function saveSettings(): Promise<void> {
   line-height: 1.5;
 }
 .dim {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .hint {
   margin-top: 8px;
 }
 .unit {
   margin-left: 8px;
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .full {
   width: 100%;
@@ -386,14 +438,14 @@ async function saveSettings(): Promise<void> {
   margin-top: 4px;
 }
 .blocked-box {
-  margin-top: 12px;
   padding-top: 10px;
+  margin-top: 12px;
   border-top: 1px dashed var(--el-border-color-lighter);
 }
 .blocked-title {
+  margin-bottom: 4px;
   font-size: 12.5px;
   font-weight: 600;
-  margin-bottom: 4px;
 }
 .blocked-item {
   line-height: 1.7;

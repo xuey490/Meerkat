@@ -23,7 +23,10 @@
 
       <div class="health-row">
         <div v-for="item in stats?.health ?? []" :key="item.kind" class="health-item">
-          <span class="dot" :class="{ alive: item.runningKnown ? item.running : item.alive }"></span>
+          <span
+            class="dot"
+            :class="{ alive: item.runningKnown ? item.running : item.alive }"
+          ></span>
           <span>{{ item.label }}</span>
           <span class="dim">{{ item.count }} 条</span>
           <el-tooltip v-if="item.lastAt" placement="top" :content="`最近：${item.lastAt}`">
@@ -57,13 +60,26 @@
 
     <!-- 过滤：类型 + 判定 -->
     <div class="filter-bar">
-      <el-select v-model="agentId" placeholder="全部主机" clearable class="agent-select" @change="reloadAll">
-        <el-option v-for="agent in agents" :key="agent.id" :label="agent.hostname || agent.id" :value="agent.id" />
+      <el-select
+        v-model="agentId"
+        placeholder="全部主机"
+        clearable
+        class="agent-select"
+        @change="reloadAll"
+      >
+        <el-option
+          v-for="agent in agents"
+          :key="agent.id"
+          :label="agent.hostname || agent.id"
+          :value="agent.id"
+        />
       </el-select>
 
       <el-radio-group v-model="kindFilter" size="small" @change="reloadList">
         <el-radio-button value="">全部</el-radio-button>
-        <el-radio-button v-for="(label, key) in KIND_LABELS" :key="key" :value="key">{{ label }}</el-radio-button>
+        <el-radio-button v-for="(label, key) in KIND_LABELS" :key="key" :value="key">
+          {{ label }}
+        </el-radio-button>
       </el-radio-group>
 
       <el-radio-group v-model="verdictFilter" size="small" @change="reloadList">
@@ -120,7 +136,9 @@
         </el-table-column>
         <el-table-column label="类型" width="100">
           <template #default="{ row }">
-            <el-tag size="small" :type="kindTag(row.kind)">{{ row.kindLabel || KIND_LABELS[row.kind] || row.kind }}</el-tag>
+            <el-tag size="small" :type="kindTag(row.kind)">
+              {{ row.kindLabel || KIND_LABELS[row.kind] || row.kind }}
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="对象" min-width="260" show-overflow-tooltip>
@@ -141,7 +159,12 @@
           <template #default="{ row }">
             <span v-if="row.actorUser">{{ row.actorUser }}</span>
             <span v-else class="dim">未知</span>
-            <el-tag v-if="row.confidence === 'inferred'" size="small" type="warning" class="inferred-tag">
+            <el-tag
+              v-if="row.confidence === 'inferred'"
+              size="small"
+              type="warning"
+              class="inferred-tag"
+            >
               推测
             </el-tag>
           </template>
@@ -158,7 +181,9 @@
             <el-tooltip
               v-if="row.campaignId"
               placement="top"
-              :content="row.campaign?.title || '该变更已被判定为攻击链的持久化环节，并入同一条攻击链'"
+              :content="
+                row.campaign?.title || '该变更已被判定为攻击链的持久化环节，并入同一条攻击链'
+              "
             >
               <el-tag
                 size="small"
@@ -190,7 +215,14 @@
         </el-table-column>
         <el-table-column label="操作" width="80" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" @click.stop="openDetail(row as ChangeEvent)">详情</el-button>
+            <el-button
+              link
+              type="primary"
+              size="small"
+              @click.stop="openDetail(row as ChangeEvent)"
+            >
+              详情
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -225,7 +257,11 @@
     />
     <!-- 分析 = 打开该变更关联的事件中心事件（判定 / 处置 / 关联信号 / 动作链），
          与「详情」分开：「详情」看的是变更事实本身（复核理由 / diff / 回滚）。 -->
-    <IncidentDetailDialog v-model="analysisVisible" :incident-id="analysisIncidentId" @changed="reloadAll" />
+    <IncidentDetailDialog
+      v-model="analysisVisible"
+      :incident-id="analysisIncidentId"
+      @changed="reloadAll"
+    />
   </div>
 </template>
 
@@ -259,8 +295,12 @@ const pageNum = ref(1);
 const pageSize = ref(10);
 const tableRef = ref<TableInstance>();
 /** 多选：选中的变更记录（agentId + id 成对定位）用于批量删除。 */
-const { selectedCount, hasSelection, handleSelectionChange: onSelectionChange, clearSelection } =
-  useTableSelection<ChangeEvent>();
+const {
+  selectedCount,
+  hasSelection,
+  handleSelectionChange: onSelectionChange,
+  clearSelection,
+} = useTableSelection<ChangeEvent>();
 /** 选中行数据：删除需要 agentId（事件 ID 只在单个 Agent 内唯一），不能只靠 ID 反查。 */
 const selectedRows = ref<ChangeEvent[]>([]);
 
@@ -441,7 +481,7 @@ async function handleVerify(): Promise<void> {
     await ElMessageBox.alert(
       `发现 ${status.breaks?.length ?? 0} 处断点：\n${(status.breaks ?? []).slice(0, 5).join("\n")}`,
       "哈希链校验失败",
-      { type: "error" },
+      { type: "error" }
     );
   } finally {
     verifying.value = false;
@@ -568,20 +608,20 @@ onMounted(async () => {
 
 <style scoped>
 .monitor-page {
-  padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  padding: 16px;
 }
 .card-header {
   display: flex;
-  align-items: center;
   gap: 10px;
+  align-items: center;
 }
 .header-actions {
-  margin-left: auto;
   display: flex;
   gap: 8px;
+  margin-left: auto;
 }
 .health-row {
   display: flex;
@@ -590,15 +630,15 @@ onMounted(async () => {
 }
 .health-item {
   display: flex;
-  align-items: center;
   gap: 6px;
+  align-items: center;
   font-size: 13px;
 }
 .dot {
   width: 8px;
   height: 8px;
-  border-radius: 50%;
   background: var(--el-color-info-light-5);
+  border-radius: 50%;
 }
 .dot.alive {
   background: #15803d;
@@ -612,9 +652,9 @@ onMounted(async () => {
 }
 .filter-bar {
   display: flex;
-  align-items: center;
-  gap: 10px;
   flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
 }
 .agent-select {
   width: 180px;
@@ -625,8 +665,8 @@ onMounted(async () => {
 }
 .table-toolbar {
   display: flex;
-  align-items: center;
   gap: 8px;
+  align-items: center;
   margin-bottom: 10px;
 }
 .time-cell {
@@ -639,15 +679,15 @@ onMounted(async () => {
   font-size: 12px;
 }
 .add {
-  color: #15803d;
   margin-right: 6px;
+  color: #15803d;
 }
 .del {
   color: #b91c1c;
 }
 .dim {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .score {
   margin-left: 4px;
@@ -667,8 +707,8 @@ onMounted(async () => {
   margin-left: 4px;
 }
 .pager {
-  margin-top: 12px;
   display: flex;
   justify-content: flex-end;
+  margin-top: 12px;
 }
 </style>

@@ -176,18 +176,20 @@ function renderLines(lines: string[]): string {
     const [head, ...body] = table;
     blocks.push({
       kind: "html",
-      value:
-        `<table class="md-table"><thead><tr>${head
-          .map((cell) => `<th>${renderInline(cell)}</th>`)
-          .join("")}</tr></thead><tbody>${body
-          .map((row) => `<tr>${row.map((cell) => `<td>${renderInline(cell)}</td>`).join("")}</tr>`)
-          .join("")}</tbody></table>`,
+      value: `<table class="md-table"><thead><tr>${head
+        .map((cell) => `<th>${renderInline(cell)}</th>`)
+        .join("")}</tr></thead><tbody>${body
+        .map((row) => `<tr>${row.map((cell) => `<td>${renderInline(cell)}</td>`).join("")}</tr>`)
+        .join("")}</tbody></table>`,
     });
     table = null;
   };
   const flushQuote = () => {
     if (!quote) return;
-    blocks.push({ kind: "html", value: `<blockquote class="md-quote">${renderLines(quote)}</blockquote>` });
+    blocks.push({
+      kind: "html",
+      value: `<blockquote class="md-quote">${renderLines(quote)}</blockquote>`,
+    });
     quote = null;
   };
   const splitRow = (line: string) =>
@@ -229,7 +231,10 @@ function renderLines(lines: string[]): string {
       flushTable();
       flushQuote();
       const level = heading[1].length;
-      blocks.push({ kind: "html", value: `<h${level} class="md-h">${renderInline(heading[2])}</h${level}>` });
+      blocks.push({
+        kind: "html",
+        value: `<h${level} class="md-h">${renderInline(heading[2])}</h${level}>`,
+      });
       blankSeen = false;
       continue;
     }

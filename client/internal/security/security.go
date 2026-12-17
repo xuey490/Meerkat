@@ -5,6 +5,11 @@
 // Agent 模块的独立精简副本——client 与 webserver 是两个 Go module，无法共享
 // internal 包。改检查项时两边同步。评分公式（基线 40 分制，warn 半权重）与
 // webserver 的 ComputeScore 保持一致，保证多机汇总口径统一。
+//
+// TODO(P2-3): 本包与 webserver/internal/security 是同一套扫描逻辑的手工同步
+// 副本（基线检查项、威胁扫描、评分公式双份维护），属跨模块重复代码。后续应
+// 抽成独立共享 module（或以生成代码同步），消除「改一处忘一处」的风险；本轮
+// 评审项仅要求标注，不做跨模块重构。
 package security
 
 import (

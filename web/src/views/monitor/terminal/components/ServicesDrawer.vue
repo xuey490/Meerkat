@@ -7,7 +7,13 @@
     @open="onOpen"
   >
     <div class="services-toolbar">
-      <el-input v-model="keyword" size="small" placeholder="搜索服务" clearable class="filter-input" />
+      <el-input
+        v-model="keyword"
+        size="small"
+        placeholder="搜索服务"
+        clearable
+        class="filter-input"
+      />
       <el-button size="small" :icon="Refresh" :loading="loading || refreshing" @click="reload">
         刷新
       </el-button>
@@ -51,7 +57,7 @@
                 trigger="click"
                 @command="(command: string) => operate(row as MonitorServiceUnit, command)"
               >
-                <el-button size="small" :loading="operatingUnit === row.unit"> 操作 ▾ </el-button>
+                <el-button size="small" :loading="operatingUnit === row.unit">操作 ▾</el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="start">启动</el-dropdown-item>
@@ -69,11 +75,7 @@
     </el-table>
 
     <!-- 二级抽屉：点击某一行后展开该服务的详情与日志 -->
-    <ServiceDetailDrawer
-      v-model:visible="detailVisible"
-      :agent-id="agentId"
-      :unit="detailUnit"
-    />
+    <ServiceDetailDrawer v-model:visible="detailVisible" :agent-id="agentId" :unit="detailUnit" />
   </el-drawer>
 </template>
 
@@ -239,9 +241,13 @@ function stopAgeTimer(): void {
 }
 
 // 跟随抽屉显隐启停计时器；immediate 让首帧与 visible 初值保持一致。
-watch(() => props.visible, (visible) => (visible ? startAgeTimer() : stopAgeTimer()), {
-  immediate: true,
-});
+watch(
+  () => props.visible,
+  (visible) => (visible ? startAgeTimer() : stopAgeTimer()),
+  {
+    immediate: true,
+  }
+);
 onBeforeUnmount(stopAgeTimer);
 
 /**
@@ -295,10 +301,10 @@ async function operate(row: MonitorServiceUnit, action: string): Promise<void> {
   color: var(--el-text-color-secondary);
 }
 .services-error {
-  margin-bottom: 10px;
   padding: 8px 10px;
-  color: var(--el-color-danger);
+  margin-bottom: 10px;
   font-size: 12px;
+  color: var(--el-color-danger);
   background: var(--el-color-danger-light-9);
   border-radius: 4px;
 }

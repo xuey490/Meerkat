@@ -4,7 +4,12 @@
       <template #header>
         <div class="card-header">
           <span>高危命令管理</span>
-          <el-button v-hasPerm="'monitor:dangerous-command:create'" type="primary" size="small" @click="openDialog()">
+          <el-button
+            v-hasPerm="'monitor:dangerous-command:create'"
+            type="primary"
+            size="small"
+            @click="openDialog()"
+          >
             新增规则
           </el-button>
         </div>
@@ -12,7 +17,12 @@
 
       <el-form :model="searchForm" inline class="search-form">
         <el-form-item label="规则名称">
-          <el-input v-model="searchForm.keyword" placeholder="请输入规则名称" clearable style="width: 220px" />
+          <el-input
+            v-model="searchForm.keyword"
+            placeholder="请输入规则名称"
+            clearable
+            style="width: 220px"
+          />
         </el-form-item>
         <el-form-item>
           <el-button type="primary" @click="fetchData">查询</el-button>
@@ -26,7 +36,9 @@
         <el-table-column prop="pattern" label="匹配内容" min-width="200" show-overflow-tooltip />
         <el-table-column label="匹配类型" width="100">
           <template #default="{ row }">
-            <el-tag :type="matchTypeTagType(row.matchType)">{{ matchTypeText(row.matchType) }}</el-tag>
+            <el-tag :type="matchTypeTagType(row.matchType)">
+              {{ matchTypeText(row.matchType) }}
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="description" label="描述" min-width="200" show-overflow-tooltip />
@@ -74,13 +86,28 @@
     </el-card>
 
     <!-- 新增/编辑弹窗 -->
-    <el-dialog v-model="dialog.visible" :title="dialog.isEdit ? '编辑规则' : '新增规则'" width="560px" append-to-body>
+    <el-dialog
+      v-model="dialog.visible"
+      :title="dialog.isEdit ? '编辑规则' : '新增规则'"
+      width="560px"
+      append-to-body
+    >
       <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
         <el-form-item label="规则名称" prop="name">
-          <el-input v-model="form.name" placeholder="如：禁止关机" maxlength="128" show-word-limit />
+          <el-input
+            v-model="form.name"
+            placeholder="如：禁止关机"
+            maxlength="128"
+            show-word-limit
+          />
         </el-form-item>
         <el-form-item label="匹配内容" prop="pattern">
-          <el-input v-model="form.pattern" placeholder="如：shutdown 或 ^rm\s+-rf\s+/" type="textarea" :rows="2" />
+          <el-input
+            v-model="form.pattern"
+            placeholder="如：shutdown 或 ^rm\s+-rf\s+/"
+            type="textarea"
+            :rows="2"
+          />
         </el-form-item>
         <el-form-item label="匹配类型" prop="matchType">
           <el-select v-model="form.matchType" placeholder="请选择匹配类型" style="width: 100%">
@@ -261,7 +288,7 @@ onMounted(fetchData);
   margin-bottom: 12px;
 }
 .page-pagination {
-  margin-top: 12px;
   justify-content: flex-end;
+  margin-top: 12px;
 }
 </style>

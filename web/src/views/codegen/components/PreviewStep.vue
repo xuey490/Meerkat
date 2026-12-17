@@ -125,16 +125,8 @@
             <el-icon class="empty-icon"><DocumentCopy /></el-icon>
             <div class="empty-text">点击左侧文件预览代码</div>
           </div>
-          <Codemirror
-            v-else
-            ref="cmRef"
-            :value="code"
-            :options="cmOptions"
-            border
-            :readonly="true"
-            height="100%"
-            width="100%"
-          />
+          <!-- CM6 统一封装（P2-4 移除 CM5 双版本）；预览只读，按 JS 高亮与原 CM5 mode: text/javascript 口径一致 -->
+          <CodeEditor v-else :model-value="code" language="javascript" :readonly="true" />
         </el-scrollbar>
       </div>
     </div>
@@ -142,12 +134,9 @@
 </template>
 
 <script setup lang="ts">
-import "codemirror/mode/javascript/javascript.js";
-import Codemirror from "codemirror-editor-vue3";
-import type { CmComponentRef } from "codemirror-editor-vue3";
-import type { EditorConfiguration } from "codemirror";
 import GeneratorAPI from "@/api/codegen";
 import type { GenConfigForm } from "@/api/codegen";
+import CodeEditor from "@/components/CodeEditor.vue";
 import { getFileIcon } from "../utils/tree-builder";
 
 const props = defineProps<{
@@ -168,8 +157,6 @@ const emit = defineEmits<{
   (_e: "copy"): void;
 }>();
 
-const cmRef = ref<CmComponentRef>();
-const cmOptions: EditorConfiguration = { mode: "text/javascript" };
 const fileTreeRef = ref();
 const fileTreeWidth = ref(280);
 
@@ -211,11 +198,12 @@ function handleDownload() {
   GeneratorAPI.download(props.tableName, pageType as "classic" | "curd", "ts");
 }
 
+/**
+ * 兼容保留：父组件 GeneratorDrawer 在切换文件后会调用本方法。
+ * CM6 自带尺寸观测与重绘，无需手动 refresh，这里保留为空实现以维持对外 API。
+ */
 function refreshEditor() {
-  const inst = cmRef.value as any;
-  inst?.cminstance?.refresh?.();
-  inst?.cm?.refresh?.();
-  inst?.editor?.refresh?.();
+  /* no-op: CodeEditor(CM6) 自动完成度量与重绘 */
 }
 
 function startResize(e: MouseEvent) {
@@ -233,10 +221,6 @@ function startResize(e: MouseEvent) {
 }
 
 defineExpose({ refreshEditor, fileTreeRef });
-
-onBeforeUnmount(() => {
-  cmRef.value?.destroy();
-});
 </script>
 
 <style scoped lang="scss">

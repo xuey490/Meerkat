@@ -145,4 +145,3 @@ defineExpose({ openSsh, openRemoteDesktop });
   min-height: 520px;
 }
 </style>
-

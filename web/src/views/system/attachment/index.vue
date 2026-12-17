@@ -111,11 +111,7 @@
               :http-request="handleUpload"
               :before-upload="beforeUpload"
             >
-              <el-button
-                v-hasPerm="['sys:attachment:upload']"
-                type="primary"
-                :loading="uploading"
-              >
+              <el-button v-hasPerm="['sys:attachment:upload']" type="primary" :loading="uploading">
                 <el-icon><UploadFilled /></el-icon>
                 上传附件
               </el-button>
@@ -139,13 +135,7 @@
         </div>
 
         <div class="page-table-wrapper">
-          <el-table
-            v-loading="loading"
-            class="page-table"
-            :data="list"
-            height="100%"
-            border
-          >
+          <el-table v-loading="loading" class="page-table" :data="list" height="100%" border>
             <el-table-column label="预览" width="90" align="center">
               <template #default="{ row }">
                 <el-image
@@ -178,12 +168,7 @@
               </template>
             </el-table-column>
             <el-table-column label="大小" prop="sizeInfo" width="110" align="right" />
-            <el-table-column
-              label="类型"
-              prop="mimeType"
-              min-width="160"
-              show-overflow-tooltip
-            />
+            <el-table-column label="类型" prop="mimeType" min-width="160" show-overflow-tooltip />
             <el-table-column label="上传时间" prop="createTime" width="170" />
             <el-table-column fixed="right" label="操作" width="240" align="center">
               <template #default="{ row }">
@@ -715,11 +700,11 @@ function handleDownload(row: AttachmentItem): void {
  * 删除附件
  */
 async function handleDeleteAttachment(row: AttachmentItem): Promise<void> {
-  await ElMessageBox.confirm(
-    `确认删除附件「${row.originName ?? row.objectName}」?`,
-    "警告",
-    { confirmButtonText: "确定", cancelButtonText: "取消", type: "warning" }
-  );
+  await ElMessageBox.confirm(`确认删除附件「${row.originName ?? row.objectName}」?`, "警告", {
+    confirmButtonText: "确定",
+    cancelButtonText: "取消",
+    type: "warning",
+  });
   await AttachmentAPI.deleteById(row.id);
   ElMessage.success("删除成功");
   await fetchData();
@@ -736,8 +721,8 @@ onMounted(async () => {
   .category-panel {
     display: flex;
     flex-direction: column;
-    height: 100%;
     gap: 8px;
+    height: 100%;
 
     &__header {
       display: flex;

@@ -131,14 +131,18 @@ http.interceptors.response.use(
       const permissionStore = usePermissionStoreHook();
       await permissionStore.refreshPermissions();
       ElMessage.error(msg || "权限不足");
-      return Promise.reject(new ApiError(msg || "权限不足", code, (response.data as ApiResult)?.data));
+      return Promise.reject(
+        new ApiError(msg || "权限不足", code, (response.data as ApiResult)?.data)
+      );
     }
 
     if (!config?.silent) {
       ElMessage.error(msg || "请求失败");
     }
     // 附带业务码与 data：登录失败（401/423）的剩余尝试次数、解锁倒计时等都在 data 里。
-    return Promise.reject(new ApiError(msg || "请求失败", code, (response.data as ApiResult)?.data));
+    return Promise.reject(
+      new ApiError(msg || "请求失败", code, (response.data as ApiResult)?.data)
+    );
   }
 );
 

@@ -23,14 +23,42 @@ export interface AiPreset {
 }
 
 export const AI_PRESETS: AiPreset[] = [
-  { label: "Claude", kind: "anthropic", url: "https://api.anthropic.com", color: "#d97757", authStyle: "api_key" },
+  {
+    label: "Claude",
+    kind: "anthropic",
+    url: "https://api.anthropic.com",
+    color: "#d97757",
+    authStyle: "api_key",
+  },
   { label: "OpenAI", kind: "openai", url: "https://api.openai.com/v1", color: "#10a37f" },
-  { label: "Gemini", kind: "openai", url: "https://generativelanguage.googleapis.com/v1beta/openai", color: "#3b82f6" },
+  {
+    label: "Gemini",
+    kind: "openai",
+    url: "https://generativelanguage.googleapis.com/v1beta/openai",
+    color: "#3b82f6",
+  },
   { label: "DeepSeek", kind: "openai", url: "https://api.deepseek.com/v1", color: "#4d6bfe" },
   { label: "Kimi", kind: "openai", url: "https://api.moonshot.cn/v1", color: "#1b1b1f" },
-  { label: "Qwen", kind: "openai", url: "https://dashscope.aliyuncs.com/compatible-mode/v1", color: "#615ced" },
-  { label: "Zhipu", kind: "openai", url: "https://api.z.ai/api/paas/v4", urlZH: "https://open.bigmodel.cn/api/paas/v4", color: "#3b6cff" },
-  { label: "MiniMax", kind: "openai", url: "https://api.minimax.io/v1", urlZH: "https://api.minimaxi.com/v1", color: "#e3236a" },
+  {
+    label: "Qwen",
+    kind: "openai",
+    url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    color: "#615ced",
+  },
+  {
+    label: "Zhipu",
+    kind: "openai",
+    url: "https://api.z.ai/api/paas/v4",
+    urlZH: "https://open.bigmodel.cn/api/paas/v4",
+    color: "#3b6cff",
+  },
+  {
+    label: "MiniMax",
+    kind: "openai",
+    url: "https://api.minimax.io/v1",
+    urlZH: "https://api.minimaxi.com/v1",
+    color: "#e3236a",
+  },
   { label: "Ollama", kind: "openai", url: "http://localhost:11434/v1", color: "#111111" },
   { label: "自定义", kind: "openai", custom: true, color: "#909399" },
 ];

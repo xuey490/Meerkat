@@ -13,15 +13,25 @@
           <el-descriptions-item label="状态">
             <el-tag :type="stateTagType(detail.alert.state)">{{ detail.alert.state }}</el-tag>
           </el-descriptions-item>
-          <el-descriptions-item label="指标">{{ report?.metric.name || detail.alert.metricKey || "-" }}</el-descriptions-item>
+          <el-descriptions-item label="指标">
+            {{ report?.metric.name || detail.alert.metricKey || "-" }}
+          </el-descriptions-item>
           <el-descriptions-item label="当前值">
             {{ detail.alert.currentValue }}{{ report?.metric.unit || "" }}
             <span v-if="detail.alert.targetId" class="dim">（{{ detail.alert.targetId }}）</span>
           </el-descriptions-item>
-          <el-descriptions-item label="首次触发">{{ formatTime(detail.alert.firstFiredAt) }}</el-descriptions-item>
-          <el-descriptions-item label="恢复时间">{{ detail.alert.recoveredAt ? formatTime(detail.alert.recoveredAt) : "-" }}</el-descriptions-item>
-          <el-descriptions-item label="规则来源">{{ sourceLabel(report?.ruleSource) }}</el-descriptions-item>
-          <el-descriptions-item label="已确认">{{ detail.alert.acknowledged ? "是" : "否" }}</el-descriptions-item>
+          <el-descriptions-item label="首次触发">
+            {{ formatTime(detail.alert.firstFiredAt) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="恢复时间">
+            {{ detail.alert.recoveredAt ? formatTime(detail.alert.recoveredAt) : "-" }}
+          </el-descriptions-item>
+          <el-descriptions-item label="规则来源">
+            {{ sourceLabel(report?.ruleSource) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="已确认">
+            {{ detail.alert.acknowledged ? "是" : "否" }}
+          </el-descriptions-item>
         </el-descriptions>
 
         <template v-if="report">
@@ -31,16 +41,23 @@
               {{ report.metric.threshold }}{{ report.metric.unit }}
             </el-descriptions-item>
             <el-descriptions-item label="生效阈值">
-              警告 {{ report.metric.warning }} / 严重 {{ report.metric.critical }}{{ report.metric.unit }}
+              警告 {{ report.metric.warning }} / 严重 {{ report.metric.critical
+              }}{{ report.metric.unit }}
             </el-descriptions-item>
             <el-descriptions-item label="窗口超标点">
-              {{ report.metric.breachPoints }}/{{ report.metric.totalPoints }}
-              （{{ Math.round(report.metric.breachRatio * 100) }}%）
+              {{ report.metric.breachPoints }}/{{ report.metric.totalPoints }} （{{
+                Math.round(report.metric.breachRatio * 100)
+              }}%）
             </el-descriptions-item>
-            <el-descriptions-item label="已持续">{{ formatDuration(report.metric.sustainedSeconds) }}</el-descriptions-item>
-            <el-descriptions-item label="判定口径" :span="2">{{ report.metric.explain }}</el-descriptions-item>
+            <el-descriptions-item label="已持续">
+              {{ formatDuration(report.metric.sustainedSeconds) }}
+            </el-descriptions-item>
+            <el-descriptions-item label="判定口径" :span="2">
+              {{ report.metric.explain }}
+            </el-descriptions-item>
             <el-descriptions-item v-if="report.cpuDetail" label="CPU 明细" :span="2">
-              user {{ report.cpuDetail.user }}% · system {{ report.cpuDetail.system }}% · iowait {{ report.cpuDetail.iowait }}%
+              user {{ report.cpuDetail.user }}% · system {{ report.cpuDetail.system }}% · iowait
+              {{ report.cpuDetail.iowait }}%
             </el-descriptions-item>
           </el-descriptions>
 
@@ -59,7 +76,9 @@
             </el-table-column>
           </el-table>
           <div v-if="attributionSource" class="dim">
-            数据来源：{{ attributionSource === "procstat" ? "进程级采集（procstat）" : "心跳进程内存快照" }}
+            数据来源：{{
+              attributionSource === "procstat" ? "进程级采集（procstat）" : "心跳进程内存快照"
+            }}
             <template v-if="attributionSource === 'heartbeat'">
               —— 未启用进程级采集时只能给出内存维度，CPU 占比为空
             </template>
@@ -68,13 +87,20 @@
           <div class="section-title">系统上下文</div>
           <el-descriptions :column="2" size="small" border>
             <el-descriptions-item label="load1（核数倍数）">
-              {{ report.context.load1 }}（{{ report.context.cpuCores }} 核，{{ report.context.loadPerCore.toFixed(2) }} 倍）
+              {{ report.context.load1 }}（{{ report.context.cpuCores }} 核，{{
+                report.context.loadPerCore.toFixed(2)
+              }}
+              倍）
             </el-descriptions-item>
-            <el-descriptions-item label="内存利用率">{{ report.context.memoryUsedPercent.toFixed(1) }}%</el-descriptions-item>
+            <el-descriptions-item label="内存利用率">
+              {{ report.context.memoryUsedPercent.toFixed(1) }}%
+            </el-descriptions-item>
             <el-descriptions-item v-if="report.context.swapUsedPercent" label="swap 使用率">
               {{ report.context.swapUsedPercent.toFixed(1) }}%
             </el-descriptions-item>
-            <el-descriptions-item label="进程总数">{{ report.context.processCount ?? "-" }}</el-descriptions-item>
+            <el-descriptions-item label="进程总数">
+              {{ report.context.processCount ?? "-" }}
+            </el-descriptions-item>
           </el-descriptions>
 
           <template v-if="(report.correlated || []).length > 0">
@@ -102,8 +128,12 @@
             :type="timelineType(event.toState)"
           >
             <div class="event-line">
-              <el-tag size="small" :type="stateTagType(event.toState)">{{ eventLabel(event.event) }}</el-tag>
-              <span class="dim">{{ event.fromState }} → {{ event.toState }}，值 {{ event.value }}</span>
+              <el-tag size="small" :type="stateTagType(event.toState)">
+                {{ eventLabel(event.event) }}
+              </el-tag>
+              <span class="dim">
+                {{ event.fromState }} → {{ event.toState }}，值 {{ event.value }}
+              </span>
             </div>
           </el-timeline-item>
         </el-timeline>
@@ -333,8 +363,8 @@ function formatTime(value?: string): string {
   font-weight: 600;
 }
 .dim {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .correlated {
   display: flex;
@@ -346,8 +376,8 @@ function formatTime(value?: string): string {
 }
 .event-line {
   display: flex;
-  align-items: center;
   gap: 8px;
+  align-items: center;
 }
 .event-pagination {
   justify-content: flex-end;

@@ -18,13 +18,17 @@
           <el-tag size="small" :type="statusTagType(detail.incident.status)">
             {{ statusText(detail.incident.status) }}
           </el-tag>
-          <el-tag v-if="detail.incident.mode" size="small" :type="modeTagType(detail.incident.mode)">
+          <el-tag
+            v-if="detail.incident.mode"
+            size="small"
+            :type="modeTagType(detail.incident.mode)"
+          >
             {{ modeText(detail.incident.mode) }}
           </el-tag>
           <el-tag v-if="detail.incident.campaignId" size="small" type="danger">攻击链</el-tag>
           <span class="meta-text">
-            {{ formatTime(detail.incident.firstSeen) }} → {{ formatTime(detail.incident.lastSeen) }}
-            · 共 {{ detail.incident.count }} 次信号
+            {{ formatTime(detail.incident.firstSeen) }} →
+            {{ formatTime(detail.incident.lastSeen) }} · 共 {{ detail.incident.count }} 次信号
           </span>
         </div>
         <el-descriptions :column="3" size="small" border class="desc">
@@ -115,7 +119,9 @@
 
         <!-- 处置动作（隔离 / 封禁 / 冻结） -->
         <div class="section-block">
-          <div class="section-title">处置动作（经 SSH / Agent 控制通道在目标主机执行，全部留痕）</div>
+          <div class="section-title">
+            处置动作（经 SSH / Agent 控制通道在目标主机执行，全部留痕）
+          </div>
           <div class="action-row">
             <el-button
               v-hasPerm="'monitor:eventcenter:quarantine'"
@@ -194,12 +200,16 @@
             </el-table-column>
             <el-table-column label="状态" width="90">
               <template #default="{ row }">
-                <el-tag size="small" :type="runStatusTag(row.status)">{{ runStatusText(row.status) }}</el-tag>
+                <el-tag size="small" :type="runStatusTag(row.status)">
+                  {{ runStatusText(row.status) }}
+                </el-tag>
               </template>
             </el-table-column>
             <el-table-column prop="policyName" label="策略" width="140" show-overflow-tooltip />
             <el-table-column label="步骤/工具/写" width="110">
-              <template #default="{ row }">{{ row.steps }}/{{ row.tools }}/{{ row.writes }}</template>
+              <template #default="{ row }">
+                {{ row.steps }}/{{ row.tools }}/{{ row.writes }}
+              </template>
             </el-table-column>
             <el-table-column prop="summary" label="摘要" min-width="240" show-overflow-tooltip />
           </el-table>
@@ -209,7 +219,12 @@
         <div v-if="detail.quarantine.length || detail.blocks.length" class="section-block">
           <div class="section-title">本事件的隔离与封禁</div>
           <el-table v-if="detail.quarantine.length" :data="detail.quarantine" size="small" stripe>
-            <el-table-column prop="originalPath" label="隔离文件" min-width="280" show-overflow-tooltip />
+            <el-table-column
+              prop="originalPath"
+              label="隔离文件"
+              min-width="280"
+              show-overflow-tooltip
+            />
             <el-table-column label="状态" width="100">
               <template #default="{ row }">
                 <el-tag size="small" :type="row.restoredAt ? 'success' : 'warning'">
@@ -273,12 +288,19 @@
       </el-form>
       <template #footer>
         <el-button @click="quarantineVisible = false">取消</el-button>
-        <el-button type="warning" :loading="actionLoading" @click="submitQuarantine">确认隔离</el-button>
+        <el-button type="warning" :loading="actionLoading" @click="submitQuarantine">
+          确认隔离
+        </el-button>
       </template>
     </el-dialog>
 
     <!-- 封禁 IP -->
-    <el-dialog v-model="blockVisible" title="临时封禁 IP（到期自动解封）" width="520px" append-to-body>
+    <el-dialog
+      v-model="blockVisible"
+      title="临时封禁 IP（到期自动解封）"
+      width="520px"
+      append-to-body
+    >
       <el-form label-width="90px">
         <el-form-item label="IP 地址" required>
           <el-input v-model="blockForm.ip" placeholder="192.168.1.100" />
@@ -297,7 +319,12 @@
     </el-dialog>
 
     <!-- 冻结进程 -->
-    <el-dialog v-model="freezeVisible" title="冻结进程（SIGSTOP，可恢复）" width="520px" append-to-body>
+    <el-dialog
+      v-model="freezeVisible"
+      title="冻结进程（SIGSTOP，可恢复）"
+      width="520px"
+      append-to-body
+    >
       <el-form label-width="90px">
         <el-form-item label="匹配串" required>
           <el-input v-model="freezeForm.pattern" placeholder="进程名或命令行关键字，如 minerd" />
@@ -364,7 +391,9 @@ const freezeForm = ref({ pattern: "" });
 
 /** incidentActive 事件是否仍可处置（本地计算属性，供模板禁用按钮）。 */
 const incidentActive = computed(() =>
-  detail.value ? ["open", "triggered", "running", "awaiting_approval"].includes(detail.value.incident.status) : false
+  detail.value
+    ? ["open", "triggered", "running", "awaiting_approval"].includes(detail.value.incident.status)
+    : false
 );
 
 watch(
@@ -436,11 +465,15 @@ function changed(): void {
 async function onFeedback(verdict: "true_positive" | "false_positive"): Promise<void> {
   const label = verdict === "true_positive" ? "判断正确" : "误报";
   try {
-    await ElMessageBox.confirm(`确认将该事件判定为「${label}」？判定结果用于后续阈值调优。`, "人工判定", {
-      confirmButtonText: "确认",
-      cancelButtonText: "取消",
-      type: "info",
-    });
+    await ElMessageBox.confirm(
+      `确认将该事件判定为「${label}」？判定结果用于后续阈值调优。`,
+      "人工判定",
+      {
+        confirmButtonText: "确认",
+        cancelButtonText: "取消",
+        type: "info",
+      }
+    );
   } catch {
     return;
   }
@@ -475,11 +508,15 @@ async function onTakeover(): Promise<void> {
 async function onIgnore(): Promise<void> {
   let note: string;
   try {
-    const result = await ElMessageBox.prompt("备注（可空）：同类事件 7 天内被忽略 2 次将不再自动处置", "忽略事件", {
-      confirmButtonText: "忽略",
-      cancelButtonText: "取消",
-      inputPlaceholder: "忽略原因",
-    });
+    const result = await ElMessageBox.prompt(
+      "备注（可空）：同类事件 7 天内被忽略 2 次将不再自动处置",
+      "忽略事件",
+      {
+        confirmButtonText: "忽略",
+        cancelButtonText: "取消",
+        inputPlaceholder: "忽略原因",
+      }
+    );
     note = result.value || "";
   } catch {
     return;
@@ -568,7 +605,10 @@ async function submitFreeze(): Promise<void> {
   }
   actionLoading.value = true;
   try {
-    const res = await EventCenterAPI.freezeProcess(props.incidentId, freezeForm.value.pattern.trim());
+    const res = await EventCenterAPI.freezeProcess(
+      props.incidentId,
+      freezeForm.value.pattern.trim()
+    );
     ElMessage.success(res.output || "已冻结");
     changed();
   } catch {
@@ -585,7 +625,10 @@ async function submitResume(): Promise<void> {
   }
   actionLoading.value = true;
   try {
-    const res = await EventCenterAPI.resumeProcess(props.incidentId, freezeForm.value.pattern.trim());
+    const res = await EventCenterAPI.resumeProcess(
+      props.incidentId,
+      freezeForm.value.pattern.trim()
+    );
     ElMessage.success(res.output || "已恢复");
     changed();
   } catch {
@@ -616,14 +659,14 @@ defineExpose({ load });
 }
 .meta-row {
   display: flex;
-  align-items: center;
-  gap: 8px;
   flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
   margin-bottom: 12px;
 }
 .meta-text {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .desc {
   margin-bottom: 12px;
@@ -632,34 +675,34 @@ defineExpose({ load });
   margin-bottom: 12px;
 }
 .prewrap {
-  white-space: pre-wrap;
-  word-break: break-word;
   line-height: 1.6;
+  word-break: break-word;
+  white-space: pre-wrap;
 }
 .verdict-row {
   display: flex;
-  align-items: center;
-  gap: 4px;
   flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
   margin: 4px 0 14px;
 }
 .verdict-label {
-  color: var(--el-text-color-regular);
   font-size: 13px;
+  color: var(--el-text-color-regular);
 }
 .section-block {
   margin-top: 14px;
 }
 .section-title {
-  font-weight: 600;
-  font-size: 13px;
   margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--el-text-color-primary);
 }
 .action-row {
   display: flex;
-  gap: 8px;
   flex-wrap: wrap;
+  gap: 8px;
 }
 .mono {
   font-family: "JetBrains Mono", Consolas, monospace;

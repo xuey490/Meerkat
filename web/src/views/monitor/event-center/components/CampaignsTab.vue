@@ -19,7 +19,13 @@
       </el-button>
     </div>
 
-    <el-table ref="tableRef" v-loading="loading" :data="list" stripe @selection-change="handleSelectionChange">
+    <el-table
+      ref="tableRef"
+      v-loading="loading"
+      :data="list"
+      stripe
+      @selection-change="handleSelectionChange"
+    >
       <el-table-column type="selection" width="42" fixed="left" align="center" />
       <el-table-column label="时间" width="160">
         <template #default="{ row }">{{ formatTime(row.lastSeen) }}</template>
@@ -56,7 +62,9 @@
       </el-table-column>
       <el-table-column label="操作" width="90" fixed="right">
         <template #default="{ row }">
-          <el-button size="small" link type="primary" @click="openCampaign(row as EventCampaign)">事件</el-button>
+          <el-button size="small" link type="primary" @click="openCampaign(row as EventCampaign)">
+            事件
+          </el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -71,7 +79,12 @@
     />
 
     <!-- 攻击链关联事件 -->
-    <el-dialog v-model="detailVisible" :title="current?.title || '攻击链'" width="860px" append-to-body>
+    <el-dialog
+      v-model="detailVisible"
+      :title="current?.title || '攻击链'"
+      width="860px"
+      append-to-body
+    >
       <div v-if="current">
         <el-alert :title="current.narrative" type="warning" :closable="false" class="hint" />
         <el-table :data="incidents" size="small" stripe>
@@ -86,7 +99,9 @@
           </el-table-column>
           <el-table-column label="状态" width="100">
             <template #default="{ row }">
-              <el-tag size="small" :type="statusTagType(row.status)">{{ statusText(row.status) }}</el-tag>
+              <el-tag size="small" :type="statusTagType(row.status)">
+                {{ statusText(row.status) }}
+              </el-tag>
             </template>
           </el-table-column>
         </el-table>
@@ -205,25 +220,25 @@ onMounted(async () => {
 }
 .tab-toolbar {
   display: flex;
-  align-items: center;
   gap: 8px;
+  align-items: center;
   margin-bottom: 8px;
 }
 .camp-title {
-  font-weight: 600;
   font-size: 13px;
+  font-weight: 600;
 }
 .camp-sub {
-  color: var(--el-text-color-secondary);
-  font-size: 11.5px;
-  margin-top: 2px;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  margin-top: 2px;
   overflow: hidden;
+  -webkit-line-clamp: 2;
+  font-size: 11.5px;
+  color: var(--el-text-color-secondary);
+  -webkit-box-orient: vertical;
 }
 .page-pagination {
-  margin-top: 12px;
   justify-content: flex-end;
+  margin-top: 12px;
 }
 </style>

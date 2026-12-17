@@ -5,7 +5,13 @@
       <template #header>
         <div class="flex items-center justify-between">
           <span>安全总览</span>
-          <el-button v-hasPerm="'security:scan'" type="primary" size="small" :loading="scanning" @click="runScan">
+          <el-button
+            v-hasPerm="'security:scan'"
+            type="primary"
+            size="small"
+            :loading="scanning"
+            @click="runScan"
+          >
             立即体检
           </el-button>
         </div>
@@ -50,8 +56,15 @@
         </div>
 
         <div class="w-full">
-          <div v-for="(text, key) in overview.modules" :key="key" class="text-xs leading-6 text-[var(--el-text-color-secondary)]">
-            <span class="font-medium text-[var(--el-text-color-regular)]">{{ moduleLabel(String(key)) }}：</span>{{ text }}
+          <div
+            v-for="(text, key) in overview.modules"
+            :key="key"
+            class="text-xs leading-6 text-[var(--el-text-color-secondary)]"
+          >
+            <span class="font-medium text-[var(--el-text-color-regular)]">
+              {{ moduleLabel(String(key)) }}：
+            </span>
+            {{ text }}
           </div>
         </div>
       </div>
@@ -62,7 +75,13 @@
         <!-- 基线体检 -->
         <el-tab-pane label="基线体检" name="baseline">
           <div class="mb-3 flex justify-end">
-            <el-button v-hasPerm="'security:scan'" type="primary" size="small" :loading="scanning" @click="runScan">
+            <el-button
+              v-hasPerm="'security:scan'"
+              type="primary"
+              size="small"
+              :loading="scanning"
+              @click="runScan"
+            >
               开始体检
             </el-button>
           </div>
@@ -77,7 +96,12 @@
               </template>
             </el-table-column>
             <el-table-column prop="detail" label="明细" min-width="240" show-overflow-tooltip />
-            <el-table-column prop="suggestion" label="修复建议" min-width="220" show-overflow-tooltip />
+            <el-table-column
+              prop="suggestion"
+              label="修复建议"
+              min-width="220"
+              show-overflow-tooltip
+            />
             <el-table-column prop="weight" label="权重" width="70" />
           </el-table>
         </el-tab-pane>
@@ -128,7 +152,12 @@
                 <el-table-column prop="time" label="时间" min-width="160" />
                 <el-table-column prop="user" label="账户" min-width="120" />
                 <el-table-column prop="ip" label="来源 IP" min-width="140" />
-                <el-table-column prop="reason" label="判定原因" min-width="200" show-overflow-tooltip />
+                <el-table-column
+                  prop="reason"
+                  label="判定原因"
+                  min-width="200"
+                  show-overflow-tooltip
+                />
               </el-table>
             </div>
           </div>
@@ -138,7 +167,10 @@
         <el-tab-pane label="防火墙" name="firewall">
           <div v-loading="firewallLoading">
             <div class="mb-3 flex flex-y-center gap-3">
-              <span>后端：<el-tag size="small" type="info">{{ firewallState.backend || "未知" }}</el-tag></span>
+              <span>
+                后端：
+                <el-tag size="small" type="info">{{ firewallState.backend || "未知" }}</el-tag>
+              </span>
               <span>
                 状态：
                 <el-tag size="small" :type="firewallState.enabled ? 'success' : 'danger'">
@@ -176,7 +208,13 @@
 
             <el-form inline class="mb-3">
               <el-form-item label="端口">
-                <el-input-number v-model="fwForm.port" :min="1" :max="65535" controls-position="right" style="width: 130px" />
+                <el-input-number
+                  v-model="fwForm.port"
+                  :min="1"
+                  :max="65535"
+                  controls-position="right"
+                  style="width: 130px"
+                />
               </el-form-item>
               <el-form-item label="协议">
                 <el-select v-model="fwForm.proto" style="width: 90px">
@@ -191,7 +229,12 @@
                 </el-radio-group>
               </el-form-item>
               <el-form-item>
-                <el-button v-hasPerm="'security:firewall'" type="primary" :loading="fwSubmitting" @click="submitFwPort">
+                <el-button
+                  v-hasPerm="'security:firewall'"
+                  type="primary"
+                  :loading="fwSubmitting"
+                  @click="submitFwPort"
+                >
                   应用
                 </el-button>
               </el-form-item>
@@ -206,14 +249,19 @@
               <el-table-column prop="port" label="端口" min-width="120" show-overflow-tooltip />
               <el-table-column label="动作" width="90">
                 <template #default="{ row }">
-                  <el-tag :type="(row as FirewallRule).action === 'allow' ? 'success' : 'danger'" size="small">
+                  <el-tag
+                    :type="(row as FirewallRule).action === 'allow' ? 'success' : 'danger'"
+                    size="small"
+                  >
                     {{ (row as FirewallRule).action === "allow" ? "放行" : "拒绝" }}
                   </el-tag>
                 </template>
               </el-table-column>
               <el-table-column label="来源" width="100">
                 <template #default="{ row }">
-                  <el-tag v-if="(row as FirewallRule).managed" size="small" type="primary">面板创建</el-tag>
+                  <el-tag v-if="(row as FirewallRule).managed" size="small" type="primary">
+                    面板创建
+                  </el-tag>
                   <span v-else class="text-xs text-[var(--el-text-color-secondary)]">系统已有</span>
                 </template>
               </el-table-column>
@@ -240,7 +288,14 @@
         <el-tab-pane label="文件完整性" name="fim">
           <div v-loading="fimLoading">
             <div class="mb-3 flex justify-end">
-              <el-button v-hasPerm="'security:fim'" type="danger" plain size="small" :loading="fimRebuilding" @click="rebuildBaseline">
+              <el-button
+                v-hasPerm="'security:fim'"
+                type="danger"
+                plain
+                size="small"
+                :loading="fimRebuilding"
+                @click="rebuildBaseline"
+              >
                 重建基线
               </el-button>
             </div>
@@ -275,12 +330,20 @@
                 <el-table-column prop="path" label="路径" min-width="240" show-overflow-tooltip />
                 <el-table-column label="级别" width="90">
                   <template #default="{ row }">
-                    <el-tag :type="(row as FimChange).level === 'critical' ? 'danger' : 'warning'" size="small">
+                    <el-tag
+                      :type="(row as FimChange).level === 'critical' ? 'danger' : 'warning'"
+                      size="small"
+                    >
                       {{ (row as FimChange).level === "critical" ? "严重" : "警告" }}
                     </el-tag>
                   </template>
                 </el-table-column>
-                <el-table-column prop="message" label="说明" min-width="220" show-overflow-tooltip />
+                <el-table-column
+                  prop="message"
+                  label="说明"
+                  min-width="220"
+                  show-overflow-tooltip
+                />
                 <el-table-column label="时间" min-width="160">
                   <template #default="{ row }">
                     <span>{{ formatTime((row as FimChange).createdAt) }}</span>
@@ -295,7 +358,13 @@
         <el-tab-pane label="威胁检测" name="threat">
           <div v-loading="threatLoading">
             <div class="mb-3 flex justify-end">
-              <el-button v-hasPerm="'security:threat'" type="primary" size="small" :loading="threatScanning" @click="scanThreatsNow">
+              <el-button
+                v-hasPerm="'security:threat'"
+                type="primary"
+                size="small"
+                :loading="threatScanning"
+                @click="scanThreatsNow"
+              >
                 立即扫描
               </el-button>
             </div>
@@ -322,7 +391,10 @@
               </el-table-column>
               <el-table-column label="状态" width="90">
                 <template #default="{ row }">
-                  <el-tag :type="(row as ThreatFinding).status === 'active' ? 'danger' : 'success'" size="small">
+                  <el-tag
+                    :type="(row as ThreatFinding).status === 'active' ? 'danger' : 'success'"
+                    size="small"
+                  >
                     {{ (row as ThreatFinding).status === "active" ? "未处理" : "已处理" }}
                   </el-tag>
                 </template>
@@ -351,7 +423,9 @@
             <!-- 全平台基线汇总 -->
             <div class="fleet-summary">
               <div class="fleet-score">
-                <span class="fleet-score-value">{{ platformScanned > 0 ? platformAvgScore : "—" }}</span>
+                <span class="fleet-score-value">
+                  {{ platformScanned > 0 ? platformAvgScore : "—" }}
+                </span>
                 <span class="fleet-score-label">全平台基线得分（已扫描主机均分 / 40）</span>
               </div>
               <div class="fleet-meta">
@@ -373,16 +447,16 @@
                 <template #default="{ row }">
                   <div class="fleet-host">
                     <span class="fleet-hostname">{{ (row as AgentScanSummary).hostname }}</span>
-                    <span class="fleet-hostmeta">{{ (row as AgentScanSummary).agentId }} · {{ (row as AgentScanSummary).ip || "—" }}</span>
+                    <span class="fleet-hostmeta">
+                      {{ (row as AgentScanSummary).agentId }} ·
+                      {{ (row as AgentScanSummary).ip || "—" }}
+                    </span>
                   </div>
                 </template>
               </el-table-column>
               <el-table-column label="在线状态" width="100">
                 <template #default="{ row }">
-                  <el-tag
-                    size="small"
-                    :type="stateTagType((row as AgentScanSummary).onlineState)"
-                  >
+                  <el-tag size="small" :type="stateTagType((row as AgentScanSummary).onlineState)">
                     {{ stateLabel((row as AgentScanSummary).onlineState) }}
                   </el-tag>
                 </template>
@@ -544,7 +618,13 @@ const moduleScores = computed(() => {
   ];
   return defs.map((d) => {
     const value = Number(overview[d.key]) || 0;
-    return { key: d.key as string, label: d.label, value, max: d.max, percent: Math.round((value / d.max) * 100) };
+    return {
+      key: d.key as string,
+      label: d.label,
+      value,
+      max: d.max,
+      percent: Math.round((value / d.max) * 100),
+    };
   });
 });
 
@@ -573,7 +653,7 @@ async function runScan() {
   await ElMessageBox.confirm(
     "将重跑一轮基线体检并重新分析登录与防火墙（只读检查，约数秒），确定开始？",
     "立即体检",
-    { confirmButtonText: "开始", cancelButtonText: "取消", type: "info" },
+    { confirmButtonText: "开始", cancelButtonText: "取消", type: "info" }
   );
   scanning.value = true;
   try {
@@ -738,7 +818,10 @@ const fimChanges = ref<FimChange[]>([]);
 async function fetchFim() {
   fimLoading.value = true;
   try {
-    const [baselines, events] = await Promise.all([SecurityAPI.getFimBaselines(), SecurityAPI.getFimEvents()]);
+    const [baselines, events] = await Promise.all([
+      SecurityAPI.getFimBaselines(),
+      SecurityAPI.getFimEvents(),
+    ]);
     fimBaselines.value = baselines.list ?? [];
     fimChanges.value = events.list ?? [];
   } finally {
@@ -860,7 +943,9 @@ async function batchDispatchOnline() {
     if (failed === 0) {
       ElMessage.success(`已向 ${online.length} 台在线主机下发扫描，结果将异步回传`);
     } else {
-      ElMessage.warning(`已下发 ${online.length - failed} 台，${failed} 台失败（Collector 或 Agent 不在线）`);
+      ElMessage.warning(
+        `已下发 ${online.length - failed} 台，${failed} 台失败（Collector 或 Agent 不在线）`
+      );
     }
     // 稍后自动刷新一次，让失败/成功状态尽快反映。
     window.setTimeout(fetchAgentScans, 2000);
@@ -892,7 +977,9 @@ async function triggerScan(row: AgentScanSummary) {
     await SecurityAPI.triggerAgentScan(row.agentId);
     ElMessage.success("已下发扫描，结果将异步回传，稍后刷新查看");
   } catch (err) {
-    ElMessage.error(String((err as Error)?.message ?? "下发失败（Agent 可能离线或 Collector 通道未配置）"));
+    ElMessage.error(
+      String((err as Error)?.message ?? "下发失败（Agent 可能离线或 Collector 通道未配置）")
+    );
   } finally {
     agentScanTriggering.value = "";
   }
@@ -908,11 +995,11 @@ onMounted(async () => {
 /* 多机体检：全平台汇总条与主机单元格。 */
 .fleet-summary {
   display: flex;
+  gap: 16px;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 12px;
   padding: 10px 14px;
+  margin-bottom: 12px;
   background: var(--el-fill-color-light);
   border-radius: 6px;
 }
@@ -928,8 +1015,8 @@ onMounted(async () => {
 }
 .fleet-meta {
   display: flex;
-  align-items: center;
   gap: 12px;
+  align-items: center;
   font-size: 13px;
   color: var(--el-text-color-regular);
 }
@@ -971,7 +1058,7 @@ onMounted(async () => {
 }
 
 .score-bad {
-  color: var(--el-color-danger);
   font-weight: 600;
+  color: var(--el-color-danger);
 }
 </style>

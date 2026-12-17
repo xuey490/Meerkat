@@ -129,7 +129,10 @@ const SecurityAPI = {
 
   /** 多机体检列表：全部纳管主机（含未扫描）+ 全平台基线均分与扫描覆盖数。 */
   getAgentScans() {
-    return request<unknown, { list: AgentScanSummary[]; total: number; avgScore: number; scanned: number }>({
+    return request<
+      unknown,
+      { list: AgentScanSummary[]; total: number; avgScore: number; scanned: number }
+    >({
       url: `${BASE_URL}/agents`,
       method: "get",
     });

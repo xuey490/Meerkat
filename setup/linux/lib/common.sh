@@ -428,5 +428,7 @@ unit_name() {  # unit_name <组件> → systemd 单元名
 }
 
 service_active() { systemctl is-active --quiet "$1" 2>/dev/null; }
-service_exists() { local n="${1%.service}"; systemctl list-unit-files --type=service --no-legend 2>/dev/null | awk '{print $1}' | grep -qx "$n.service"; }
+#service_exists() { local n="${1%.service}"; systemctl list-unit-files --type=service --no-legend 2>/dev/null | awk '{print $1}' | grep -qx "$n.service"; }
+service_exists() { systemctl cat "$1" >/dev/null 2>&1; }
+# 或 systemctl show -p LoadState --value "$1" | grep -qv not-found
 svc_enable_and_start() { systemctl daemon-reload; systemctl enable --now "$1" 2>/dev/null || systemctl restart "$1"; }

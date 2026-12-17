@@ -35,7 +35,11 @@
         <div v-if="!messages.length" class="panel-empty">
           <div class="empty-icon">🤖</div>
           <div class="empty-title">就这个{{ kind === "vnc" ? "桌面" : "终端" }}提问</div>
-          <div class="empty-sub">助手能看到{{ kind === "vnc" ? "屏幕画面" : "屏幕上的内容" }};在代理模式下,它还可以替你执行操作。</div>
+          <div class="empty-sub">
+            助手能看到{{
+              kind === "vnc" ? "屏幕画面" : "屏幕上的内容"
+            }};在代理模式下,它还可以替你执行操作。
+          </div>
           <div class="empty-suggestions">
             <button
               v-for="s in suggestions"
@@ -92,7 +96,11 @@
         </template>
 
         <div v-if="streaming && !assistantVisible" class="msg msg-assistant">
-          <div class="thinking-dots"><span /><span /><span /></div>
+          <div class="thinking-dots">
+            <span />
+            <span />
+            <span />
+          </div>
         </div>
       </div>
 
@@ -117,7 +125,9 @@
             <el-radio-button value="agent">代理</el-radio-button>
           </el-radio-group>
         </div>
-        <div v-if="mode === 'ask'" class="mode-hint">问答模式只回答问题;要执行命令请切换到代理模式。</div>
+        <div v-if="mode === 'ask'" class="mode-hint">
+          问答模式只回答问题;要执行命令请切换到代理模式。
+        </div>
         <div v-else-if="autoUpTo === 'god'" class="mode-hint mode-god">
           上帝模式:AI 将自动执行命令,不再弹出审批确认(极高危命令与安全护栏仍会拦截)。
         </div>
@@ -164,7 +174,9 @@
             <el-option label="SSH" value="ssh" />
             <el-option label="VNC" value="vnc" />
           </el-select>
-          <el-button size="small" type="primary" :icon="Search" @click="searchHistory">查询</el-button>
+          <el-button size="small" type="primary" :icon="Search" @click="searchHistory">
+            查询
+          </el-button>
         </div>
 
         <!-- 会话列表 -->
@@ -183,7 +195,9 @@
               <span class="history-time">{{ formatTime(s.lastAt) }}</span>
             </div>
             <div class="history-preview" :title="s.preview">{{ s.preview || "(无用户提问)" }}</div>
-            <div class="history-meta">{{ s.messageCount }} 条消息 · 会话 {{ s.sessionKey.replace(":", " #") }}</div>
+            <div class="history-meta">
+              {{ s.messageCount }} 条消息 · 会话 {{ s.sessionKey.replace(":", " #") }}
+            </div>
           </div>
           <div v-if="!historyLoading && !historySessions.length" class="history-empty">
             暂无对话历史
@@ -209,7 +223,8 @@
         <div class="history-detail-head">
           <el-button size="small" :icon="Back" @click="closeHistoryDetail">返回列表</el-button>
           <span class="history-detail-title">
-            {{ historyDetail.agentId || "未知机器" }} · 会话 {{ historyDetail.sessionKey.replace(":", " #") }}
+            {{ historyDetail.agentId || "未知机器" }} · 会话
+            {{ historyDetail.sessionKey.replace(":", " #") }}
           </span>
           <el-button
             size="small"
@@ -229,7 +244,9 @@
             </div>
             <div v-else class="history-tool">{{ m.content }}</div>
           </template>
-          <div v-if="!historyMsgLoading && !historyMsgs.length" class="history-empty">该会话暂无消息</div>
+          <div v-if="!historyMsgLoading && !historyMsgs.length" class="history-empty">
+            该会话暂无消息
+          </div>
         </div>
         <div class="history-pagination">
           <el-pagination
@@ -265,8 +282,20 @@ import {
 } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import AiAPI from "@/api/ai";
-import type { AiChatEvent, AiChatHistoryMessage, AiChatSessionSummary, AiRiskLevel, AiTerminalSession } from "@/api/ai";
-import { approveChatRun, cancelChatRun, exportChatSession, startChatRun, streamChatRun } from "@/api/ai/chat-stream";
+import type {
+  AiChatEvent,
+  AiChatHistoryMessage,
+  AiChatSessionSummary,
+  AiRiskLevel,
+  AiTerminalSession,
+} from "@/api/ai";
+import {
+  approveChatRun,
+  cancelChatRun,
+  exportChatSession,
+  startChatRun,
+  streamChatRun,
+} from "@/api/ai/chat-stream";
 import { renderMarkdown } from "../../provider/markdown";
 
 defineOptions({ name: "AiPanelDrawer" });
@@ -322,7 +351,10 @@ async function loadSessions() {
   try {
     const { list } = await AiAPI.terminalSessionsKind(props.kind);
     sessions.value = list ?? [];
-    if (props.currentSessionId && sessions.value.some((s) => s.sessionId === props.currentSessionId)) {
+    if (
+      props.currentSessionId &&
+      sessions.value.some((s) => s.sessionId === props.currentSessionId)
+    ) {
       selectedSession.value = props.currentSessionId;
     } else if (sessions.value.length) {
       // 终端页有首帧会话号时已精确绑定；VNC 页取最新打开的会话（列表末位）。
@@ -345,7 +377,16 @@ interface ToolMsg {
 }
 interface ApprovalMsg {
   role: "approval";
-  approval: { id: string; tool: string; command?: string; summary: string; target: string; level: string; reasons?: string[]; state: "pending" | "approved" | "declined" };
+  approval: {
+    id: string;
+    tool: string;
+    command?: string;
+    summary: string;
+    target: string;
+    level: string;
+    reasons?: string[];
+    state: "pending" | "approved" | "declined";
+  };
 }
 interface ChatMsg {
   role: "user" | "assistant";
@@ -377,7 +418,11 @@ const SSH_SUGGESTION_POOL = [
   "诊断高内存占用",
   "生成今日性能报告",
 ];
-const VNC_SUGGESTION_POOL = ["看看当前屏幕上是什么页面", "帮我打开任务管理器", "这个界面报错是什么原因?"];
+const VNC_SUGGESTION_POOL = [
+  "看看当前屏幕上是什么页面",
+  "帮我打开任务管理器",
+  "这个界面报错是什么原因?",
+];
 /** SUGGESTION_COUNT 每次展示的建议条数（池不足时全量展示）。 */
 const SUGGESTION_COUNT = 5;
 
@@ -480,11 +525,7 @@ async function send(preset?: string) {
       question,
     });
     abort = new AbortController();
-    await streamChatRun(
-      runId,
-      (ev: AiChatEvent) => handleEvent(ev),
-      abort.signal
-    );
+    await streamChatRun(runId, (ev: AiChatEvent) => handleEvent(ev), abort.signal);
   } catch (e) {
     const text = e instanceof Error ? e.message : String(e);
     if (text !== "The user aborted a request." && !text.includes("abort")) {
@@ -538,7 +579,8 @@ function handleEvent(ev: AiChatEvent) {
       const card = [...messages.value].reverse().find((m) => m.role === "tool");
       if (card && card.role === "tool") {
         card.isError = !!ev.isError;
-        const command = toolCommandFromArgs(card.content.replace(/^参数: /, "") || "null") || undefined;
+        const command =
+          toolCommandFromArgs(card.content.replace(/^参数: /, "") || "null") || undefined;
         const commandText = command ? `\n命令: ${command}` : "";
         card.content = `结果${ev.isError ? "(失败)" : ""}:${commandText}\n${ev.text ?? ""}`;
         card.open = ev.isError || /exit|命令|错误/.test(ev.text ?? "");
@@ -590,7 +632,9 @@ function newConversation() {
 
 async function clearSessionHistory() {
   try {
-    await ElMessageBox.confirm("将删除该终端保存的助手对话,确定清除?", "清除历史", { type: "warning" });
+    await ElMessageBox.confirm("将删除该终端保存的助手对话,确定清除?", "清除历史", {
+      type: "warning",
+    });
   } catch {
     return;
   }
@@ -726,14 +770,14 @@ onBeforeUnmount(() => abort?.abort());
 <style scoped>
 /* 根面板：与终端/桌面同层级的固定宽度侧栏（flex 兄弟节点），不产生遮罩。 */
 .panel {
-  width: 440px;
+  display: flex;
   flex-shrink: 0;
+  flex-direction: column;
+  width: 440px;
   height: 100%;
+  overflow: hidden;
   background: var(--el-bg-color);
   border-left: 1px solid var(--el-border-color-lighter);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
 }
 
 .panel-inner {
@@ -753,8 +797,8 @@ onBeforeUnmount(() => abort?.abort());
 
 .panel-title {
   display: flex;
-  align-items: center;
   gap: 6px;
+  align-items: center;
   font-weight: 600;
 }
 
@@ -767,26 +811,26 @@ onBeforeUnmount(() => abort?.abort());
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: 12px 14px 0;
   padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--el-fill-color-light);
+  margin: 12px 14px 0;
   font-size: 13px;
+  background: var(--el-fill-color-light);
+  border-radius: 8px;
 }
 
 .panel-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 14px;
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 10px;
+  min-height: 0;
+  padding: 14px;
+  overflow-y: auto;
 }
 
 .panel-empty {
-  text-align: center;
   padding: 60px 8px 0;
+  text-align: center;
 }
 
 .empty-icon {
@@ -801,8 +845,8 @@ onBeforeUnmount(() => abort?.abort());
 
 .empty-sub {
   margin-top: 6px;
-  color: var(--el-text-color-secondary);
   font-size: 13px;
+  color: var(--el-text-color-secondary);
 }
 
 .empty-suggestions {
@@ -818,12 +862,12 @@ onBeforeUnmount(() => abort?.abort());
   justify-content: space-between;
   width: 100%;
   padding: 12px 14px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 10px;
-  background: var(--el-fill-color-blank);
-  cursor: pointer;
   font-size: 13px;
   text-align: left;
+  cursor: pointer;
+  background: var(--el-fill-color-blank);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
   transition: background 0.15s;
 }
 
@@ -841,10 +885,10 @@ onBeforeUnmount(() => abort?.abort());
   align-self: flex-end;
   max-width: 85%;
   padding: 8px 12px;
-  border-radius: 12px 12px 2px 12px;
-  background: var(--el-color-primary-light-9);
-  white-space: pre-wrap;
   word-break: break-word;
+  white-space: pre-wrap;
+  background: var(--el-color-primary-light-9);
+  border-radius: 12px 12px 2px 12px;
 }
 
 .msg-assistant {
@@ -894,8 +938,8 @@ onBeforeUnmount(() => abort?.abort());
 }
 
 .answer :deep(.md-list) {
-  margin: 0 0 8px;
   padding-left: 20px;
+  margin: 0 0 8px;
 }
 
 .answer :deep(.md-list .md-list) {
@@ -907,34 +951,34 @@ onBeforeUnmount(() => abort?.abort());
 }
 
 .answer :deep(.md-table) {
-  margin: 0 0 8px;
-  border-collapse: collapse;
-  font-size: 12px;
-  max-width: 100%;
   display: block;
+  max-width: 100%;
+  margin: 0 0 8px;
   overflow-x: auto;
+  font-size: 12px;
+  border-collapse: collapse;
 }
 
 .answer :deep(.md-table th),
 .answer :deep(.md-table td) {
-  border: 1px solid var(--el-border-color-lighter);
   padding: 4px 8px;
   text-align: left;
+  border: 1px solid var(--el-border-color-lighter);
 }
 
 .answer :deep(.md-table th) {
-  background: var(--el-fill-color-light);
   font-weight: 600;
   white-space: nowrap;
+  background: var(--el-fill-color-light);
 }
 
 .answer :deep(.md-quote) {
-  margin: 0 0 8px;
   padding: 6px 10px;
-  border-left: 3px solid var(--el-color-primary-light-5);
-  background: var(--el-fill-color-light);
-  border-radius: 0 6px 6px 0;
+  margin: 0 0 8px;
   color: var(--el-text-color-regular);
+  background: var(--el-fill-color-light);
+  border-left: 3px solid var(--el-color-primary-light-5);
+  border-radius: 0 6px 6px 0;
 }
 
 .answer :deep(.md-quote .md-p) {
@@ -942,38 +986,38 @@ onBeforeUnmount(() => abort?.abort());
 }
 
 .answer :deep(.md-hr) {
+  margin: 10px 0;
   border: none;
   border-top: 1px solid var(--el-border-color-lighter);
-  margin: 10px 0;
 }
 
 .answer :deep(.md-code) {
   position: relative;
-  margin: 0 0 8px;
   padding: 10px 12px;
-  background: var(--el-fill-color-light);
-  border-radius: 6px;
-  font-size: 12px;
-  font-family: Consolas, "Courier New", monospace;
+  margin: 0 0 8px;
   overflow-x: auto;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 12px;
   line-height: 1.5;
   white-space: pre;
+  background: var(--el-fill-color-light);
+  border-radius: 6px;
 }
 
 .answer :deep(.md-lang) {
   display: block;
   margin-bottom: 4px;
-  color: var(--el-text-color-secondary);
   font-size: 11px;
+  color: var(--el-text-color-secondary);
 }
 
 .answer :deep(code.md-inline) {
   padding: 1px 5px;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 12px;
+  color: var(--el-color-primary);
   background: var(--el-fill-color-light);
   border-radius: 4px;
-  font-size: 12px;
-  font-family: Consolas, "Courier New", monospace;
-  color: var(--el-color-primary);
 }
 
 .answer :deep(a) {
@@ -981,34 +1025,34 @@ onBeforeUnmount(() => abort?.abort());
 }
 
 .answer :deep(pre.md-code code) {
-  background: none;
   padding: 0;
   color: inherit;
+  background: none;
 }
 
 .reasoning {
-  margin-bottom: 6px;
   padding: 6px 10px;
-  border-left: 3px solid var(--el-border-color);
-  color: var(--el-text-color-secondary);
+  margin-bottom: 6px;
   font-size: 12px;
+  color: var(--el-text-color-secondary);
   white-space: pre-wrap;
+  border-left: 3px solid var(--el-border-color);
 }
 
 .msg-tool {
+  overflow: hidden;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
-  overflow: hidden;
 }
 
 .tool-head {
   display: flex;
-  align-items: center;
   gap: 6px;
+  align-items: center;
   padding: 7px 10px;
+  font-size: 12px;
   cursor: pointer;
   background: var(--el-fill-color-lighter);
-  font-size: 12px;
 }
 
 .tool-name {
@@ -1016,8 +1060,8 @@ onBeforeUnmount(() => abort?.abort());
 }
 
 .tool-summary {
-  color: var(--el-text-color-secondary);
   flex: 1;
+  color: var(--el-text-color-secondary);
   text-align: right;
 }
 
@@ -1030,27 +1074,27 @@ onBeforeUnmount(() => abort?.abort());
 }
 
 .tool-body {
-  margin: 0;
-  padding: 8px 10px;
-  font-size: 12px;
-  font-family: var(--el-font-family, monospace);
-  white-space: pre-wrap;
-  word-break: break-all;
   max-height: 260px;
+  padding: 8px 10px;
+  margin: 0;
   overflow-y: auto;
+  font-family: var(--el-font-family, monospace);
+  font-size: 12px;
+  word-break: break-all;
+  white-space: pre-wrap;
 }
 
 .msg-approval {
-  border: 1px solid var(--el-color-warning-light-5);
-  border-radius: 8px;
   padding: 10px 12px;
   background: var(--el-color-warning-light-9);
+  border: 1px solid var(--el-color-warning-light-5);
+  border-radius: 8px;
 }
 
 .approval-head {
   display: flex;
-  align-items: center;
   gap: 8px;
+  align-items: center;
 }
 
 .approval-target {
@@ -1066,8 +1110,8 @@ onBeforeUnmount(() => abort?.abort());
 
 .approval-reasons {
   margin-top: 4px;
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 
 .approval-actions {
@@ -1083,15 +1127,15 @@ onBeforeUnmount(() => abort?.abort());
 }
 
 .panel-footer {
-  border-top: 1px solid var(--el-border-color-lighter);
   padding: 12px 12px 20px;
+  border-top: 1px solid var(--el-border-color-lighter);
 }
 
 .footer-row {
   display: flex;
+  gap: 8px;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
 }
 
 .session-select {
@@ -1101,8 +1145,8 @@ onBeforeUnmount(() => abort?.abort());
 
 .mode-hint {
   margin-top: 6px;
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 
 .mode-hint.mode-agent {
@@ -1110,20 +1154,20 @@ onBeforeUnmount(() => abort?.abort());
 }
 
 .mode-hint.mode-god {
-  color: var(--el-color-danger);
   font-weight: 600;
+  color: var(--el-color-danger);
 }
 
 .input-row {
   display: flex;
-  align-items: flex-end;
   gap: 8px;
+  align-items: flex-end;
   margin-top: 8px;
 }
 
 .send-btn {
-  height: 40px;
   width: 40px;
+  height: 40px;
 }
 
 .thinking-dots {
@@ -1134,8 +1178,8 @@ onBeforeUnmount(() => abort?.abort());
 .thinking-dots span {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
   background: var(--el-text-color-placeholder);
+  border-radius: 50%;
   animation: ai-blink 1.2s infinite ease-in-out;
 }
 
@@ -1161,8 +1205,8 @@ onBeforeUnmount(() => abort?.abort());
 /* ---------------- 对话历史弹窗 ---------------- */
 .history-filter {
   display: flex;
-  align-items: center;
   gap: 8px;
+  align-items: center;
   margin-bottom: 10px;
 }
 
@@ -1171,24 +1215,24 @@ onBeforeUnmount(() => abort?.abort());
 }
 
 .history-kind {
-  width: 96px;
   flex-shrink: 0;
+  width: 96px;
 }
 
 .history-list {
-  min-height: 160px;
-  max-height: 420px;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-height: 160px;
+  max-height: 420px;
+  overflow-y: auto;
 }
 
 .history-item {
   padding: 8px 10px;
+  cursor: pointer;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
-  cursor: pointer;
   transition: background 0.15s;
 }
 
@@ -1198,17 +1242,17 @@ onBeforeUnmount(() => abort?.abort());
 
 .history-item-head {
   display: flex;
-  align-items: center;
   gap: 8px;
+  align-items: center;
 }
 
 .history-agent {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
-  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-size: 12px;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -1220,10 +1264,10 @@ onBeforeUnmount(() => abort?.abort());
 
 .history-preview {
   margin-top: 5px;
-  font-size: 13px;
-  color: var(--el-text-color-regular);
   overflow: hidden;
   text-overflow: ellipsis;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
   white-space: nowrap;
 }
 
@@ -1235,9 +1279,9 @@ onBeforeUnmount(() => abort?.abort());
 
 .history-empty {
   padding: 40px 0;
-  text-align: center;
-  color: var(--el-text-color-secondary);
   font-size: 13px;
+  color: var(--el-text-color-secondary);
+  text-align: center;
 }
 
 .history-pagination {
@@ -1248,8 +1292,8 @@ onBeforeUnmount(() => abort?.abort());
 
 .history-detail-head {
   display: flex;
-  align-items: center;
   gap: 10px;
+  align-items: center;
   margin-bottom: 10px;
 }
 
@@ -1258,31 +1302,31 @@ onBeforeUnmount(() => abort?.abort());
 }
 
 .history-detail-title {
-  font-size: 13px;
-  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 600;
   white-space: nowrap;
 }
 
 .history-msgs {
-  min-height: 160px;
-  max-height: 420px;
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-height: 160px;
+  max-height: 420px;
+  overflow-y: auto;
 }
 
 .history-tool {
   align-self: center;
   max-width: 90%;
   padding: 4px 10px;
-  border-radius: 6px;
-  background: var(--el-fill-color-lighter);
-  color: var(--el-text-color-secondary);
   font-size: 12px;
-  white-space: pre-wrap;
+  color: var(--el-text-color-secondary);
   word-break: break-word;
+  white-space: pre-wrap;
+  background: var(--el-fill-color-lighter);
+  border-radius: 6px;
 }
 </style>

@@ -91,8 +91,8 @@ watch(
   right: 8px;
   z-index: 10;
   display: flex;
-  align-items: center;
   gap: 8px;
+  align-items: center;
   padding: 6px 10px;
   background: #1e1e1e;
   border: 1px solid #444;
@@ -103,10 +103,10 @@ watch(
   width: 180px;
 }
 .match-count {
+  min-width: 36px;
+  font-family: Consolas, monospace;
   font-size: 12px;
   color: #aaa;
-  min-width: 36px;
   text-align: center;
-  font-family: Consolas, monospace;
 }
 </style>

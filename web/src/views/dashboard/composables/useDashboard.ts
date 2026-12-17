@@ -13,7 +13,7 @@ import OnlineUserAPI from "@/api/system/online-user";
 import type { OnlineOverview } from "@/api/system/online-user";
 import { SseTopics } from "@/enums/sse";
 import { useSse } from "@/utils/sse";
-import { formatBinarySize } from "@/utils/format";
+import { formatBinarySize, formatDateTime as formatDateTimeBase } from "@/utils/format";
 
 const CHANGE_KIND_LABELS: Record<string, string> = {
   config: "配置",
@@ -97,10 +97,13 @@ export function parseTime(value?: string): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+/**
+ * formatDateTime（P2-3 收编）：委托给 @/utils/format 的统一实现。
+ * 本仪表盘的历史口径 = 解析为本地时间、不带秒，故固定传
+ * { local: true, withSeconds: false }；空值由统一实现返回 "-"（原为 "—"）。
+ */
 export function formatDateTime(value?: string) {
-  const date = parseTime(value);
-  if (!date) return "—";
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  return formatDateTimeBase(value, { local: true, withSeconds: false });
 }
 
 export function formatTimeShort(value?: string) {
@@ -300,9 +303,7 @@ export function useDashboard() {
           listeningPortCount: a.listeningPortCount ?? 0,
           queuePercent,
           queueText:
-            queuePercent > 0
-              ? `${queuePercent.toFixed(0)}%`
-              : formatBinarySize(a.queueBytes || 0),
+            queuePercent > 0 ? `${queuePercent.toFixed(0)}%` : formatBinarySize(a.queueBytes || 0),
           uptimeText: formatUptime(a.systemUptimeSeconds),
           uptimeLabel:
             formatUptime(a.systemUptimeSeconds) === "—"
@@ -312,7 +313,7 @@ export function useDashboard() {
         };
       })
       .sort((a, b) => {
-        const weight = (x: (typeof a)) => (x.offline ? 1 : 0);
+        const weight = (x: typeof a) => (x.offline ? 1 : 0);
         return weight(a) - weight(b) || a.hostname.localeCompare(b.hostname);
       })
       // 首页只展示前 4 台主机（在线优先、按主机名排序），完整列表走「全部主机」。
@@ -334,12 +335,8 @@ export function useDashboard() {
   // ---------- 告警 ----------
   const alertStats = computed(() => {
     const list = alerts.value;
-    const critical = list.filter(
-      (a) => a.level === "critical" || a.state === "critical"
-    ).length;
-    const warning = list.filter(
-      (a) => a.level === "warning" || a.state === "warning"
-    ).length;
+    const critical = list.filter((a) => a.level === "critical" || a.state === "critical").length;
+    const warning = list.filter((a) => a.level === "warning" || a.state === "warning").length;
     const unacked = list.filter((a) => !a.acknowledged).length;
     return { critical, warning, unacked, acked: list.length - unacked };
   });
@@ -350,11 +347,12 @@ export function useDashboard() {
 
   const sortedAlerts = computed(() =>
     [...alerts.value].sort((a, b) => {
-      const rank = (x: MonitorAlert) =>
-        x.level === "critical" || x.state === "critical" ? 0 : 1;
+      const rank = (x: MonitorAlert) => (x.level === "critical" || x.state === "critical" ? 0 : 1);
       const diff = rank(a) - rank(b);
       if (diff !== 0) return diff;
-      return (parseTime(b.firstFiredAt)?.getTime() ?? 0) - (parseTime(a.firstFiredAt)?.getTime() ?? 0);
+      return (
+        (parseTime(b.firstFiredAt)?.getTime() ?? 0) - (parseTime(a.firstFiredAt)?.getTime() ?? 0)
+      );
     })
   );
 
@@ -378,8 +376,7 @@ export function useDashboard() {
       METRIC_LABELS[alert.metricKey || ""] ||
       (rawName && rawName !== alert.metricKey ? rawName : "") ||
       "资源告警";
-    const target =
-      alert.targetId && alert.targetId.length <= 16 ? `（${alert.targetId}）` : "";
+    const target = alert.targetId && alert.targetId.length <= 16 ? `（${alert.targetId}）` : "";
     return `${name}超过阈值${target}`;
   }
 

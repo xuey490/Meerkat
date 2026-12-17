@@ -5,7 +5,8 @@
         <div class="card-header">
           <span>告警规则</span>
           <span class="header-hint">
-            生效优先级：单机覆盖 &gt; 角色规则 &gt; 全局默认。单机覆盖在「服务器列表 → 更多 → 告警设置」里配置。
+            生效优先级：单机覆盖 &gt; 角色规则 &gt; 全局默认。单机覆盖在「服务器列表 → 更多 →
+            告警设置」里配置。
           </span>
         </div>
       </template>
@@ -14,23 +15,36 @@
         <el-tab-pane label="全局默认" name="global">
           <AlertRuleEditor v-if="metrics.length > 0" v-model="globalDraft" :metrics="metrics" />
           <div class="actions">
-            <el-button type="primary" :loading="submitting" @click="saveGlobal">保存全局规则</el-button>
+            <el-button type="primary" :loading="submitting" @click="saveGlobal">
+              保存全局规则
+            </el-button>
           </div>
         </el-tab-pane>
 
         <el-tab-pane label="按角色" name="role">
           <div class="role-bar">
-            <el-select v-model="roleTarget" placeholder="选择角色" class="role-select" @change="loadRoleRules">
+            <el-select
+              v-model="roleTarget"
+              placeholder="选择角色"
+              class="role-select"
+              @change="loadRoleRules"
+            >
               <el-option v-for="item in roles" :key="item" :label="item" :value="item" />
             </el-select>
-            <el-button :disabled="!roleTarget || submitting" @click="clearRole">清空该角色规则（回落全局）</el-button>
-            <span class="header-hint">角色来自 Agent 上报的 role 标签（服务器列表的「角色」列）。</span>
+            <el-button :disabled="!roleTarget || submitting" @click="clearRole">
+              清空该角色规则（回落全局）
+            </el-button>
+            <span class="header-hint">
+              角色来自 Agent 上报的 role 标签（服务器列表的「角色」列）。
+            </span>
           </div>
           <el-empty v-if="!roleTarget" description="请选择要配置的角色" />
           <template v-else>
             <AlertRuleEditor v-if="metrics.length > 0" v-model="roleDraft" :metrics="metrics" />
             <div class="actions">
-              <el-button type="primary" :loading="submitting" @click="saveRole">保存角色规则</el-button>
+              <el-button type="primary" :loading="submitting" @click="saveRole">
+                保存角色规则
+              </el-button>
             </div>
           </template>
         </el-tab-pane>
@@ -43,7 +57,11 @@
 import { onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 
-import MonitorAPI, { type AlertMetricSpec, type AlertRule, type AlertRulePayload } from "@/api/monitor";
+import MonitorAPI, {
+  type AlertMetricSpec,
+  type AlertRule,
+  type AlertRulePayload,
+} from "@/api/monitor";
 import AlertRuleEditor from "@/views/monitor/components/AlertRuleEditor.vue";
 
 defineOptions({ name: "MonitorAlertRule" });
@@ -95,7 +113,9 @@ async function loadBase(): Promise<void> {
     ]);
     metrics.value = specs;
     globalDraft.value = buildDraft(globalRules);
-    roles.value = Array.from(new Set((agents.list ?? []).map((item) => item.role).filter((role) => role !== ""))).sort();
+    roles.value = Array.from(
+      new Set((agents.list ?? []).map((item) => item.role).filter((role) => role !== ""))
+    ).sort();
   } finally {
     loading.value = false;
   }
@@ -166,17 +186,17 @@ onMounted(loadBase);
 }
 .card-header {
   display: flex;
-  align-items: baseline;
   gap: 12px;
+  align-items: baseline;
 }
 .header-hint {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .role-bar {
   display: flex;
-  align-items: center;
   gap: 12px;
+  align-items: center;
   margin-bottom: 12px;
 }
 .role-select {

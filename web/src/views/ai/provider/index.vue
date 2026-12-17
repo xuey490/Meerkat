@@ -5,7 +5,12 @@
       <template #header>
         <div class="card-header">
           <span>服务商</span>
-          <el-button v-hasPerm="'ai:provider:create'" type="primary" size="small" @click="openDialog()">
+          <el-button
+            v-hasPerm="'ai:provider:create'"
+            type="primary"
+            size="small"
+            @click="openDialog()"
+          >
             添加服务商
           </el-button>
         </div>
@@ -59,7 +64,11 @@
                     style="width: 200px"
                     @keyup.enter="addManualModel(row as AiProvider)"
                   />
-                  <el-button v-hasPerm="'ai:provider:update'" size="small" @click="addManualModel(row as AiProvider)">
+                  <el-button
+                    v-hasPerm="'ai:provider:update'"
+                    size="small"
+                    @click="addManualModel(row as AiProvider)"
+                  >
                     添加
                   </el-button>
                 </template>
@@ -68,22 +77,48 @@
               <div v-if="row.hasKey && refreshingId === row.id" class="model-tip fetching-tip">
                 正在从服务商读取模型列表…
               </div>
-              <el-table v-if="filteredModels(row.id).length" :data="filteredModels(row.id)" size="small" stripe>
-                <el-table-column prop="name" label="模型 ID" min-width="240" show-overflow-tooltip />
-                <el-table-column prop="displayName" label="展示名" min-width="160" show-overflow-tooltip />
+              <el-table
+                v-if="filteredModels(row.id).length"
+                :data="filteredModels(row.id)"
+                size="small"
+                stripe
+              >
+                <el-table-column
+                  prop="name"
+                  label="模型 ID"
+                  min-width="240"
+                  show-overflow-tooltip
+                />
+                <el-table-column
+                  prop="displayName"
+                  label="展示名"
+                  min-width="160"
+                  show-overflow-tooltip
+                />
                 <el-table-column label="启用" width="80">
                   <template #default="{ row: model }">
                     <el-switch
                       :model-value="model.enabled"
                       :disabled="!hasPerm('ai:provider:update')"
-                      @change="(val: string | number | boolean) => toggleModel(row as AiProvider, model as AiModel, val === true)"
+                      @change="
+                        (val: string | number | boolean) =>
+                          toggleModel(row as AiProvider, model as AiModel, val === true)
+                      "
                     />
                   </template>
                 </el-table-column>
                 <el-table-column label="默认" width="110">
                   <template #default="{ row: model }">
-                    <el-tag v-if="isDefaultModel(row.id, model.name)" size="small" type="success">默认模型</el-tag>
-                    <el-button v-else size="small" link type="primary" @click="setDefault(row as AiProvider, model as AiModel)">
+                    <el-tag v-if="isDefaultModel(row.id, model.name)" size="small" type="success">
+                      默认模型
+                    </el-tag>
+                    <el-button
+                      v-else
+                      size="small"
+                      link
+                      type="primary"
+                      @click="setDefault(row as AiProvider, model as AiModel)"
+                    >
                       设为默认
                     </el-button>
                   </template>
@@ -113,7 +148,8 @@
                 没有匹配「{{ modelSearch.trim() }}」的模型。
               </div>
               <div v-else-if="row.hasKey" class="model-tip">
-                还没有模型：点「刷新模型」从服务商拉取目录（保存密钥后也会自动读取），或手动添加模型 ID。
+                还没有模型：点「刷新模型」从服务商拉取目录（保存密钥后也会自动读取），或手动添加模型
+                ID。
               </div>
               <div v-else class="model-tip">配置 API Key 后即可自动读取该服务商的模型。</div>
             </div>
@@ -149,7 +185,9 @@
             <el-switch
               :model-value="row.enabled"
               :disabled="!hasPerm('ai:provider:update')"
-              @change="(val: string | number | boolean) => toggleProvider(row as AiProvider, val === true)"
+              @change="
+                (val: string | number | boolean) => toggleProvider(row as AiProvider, val === true)
+              "
             />
           </template>
         </el-table-column>
@@ -165,10 +203,22 @@
             >
               测试
             </el-button>
-            <el-button v-hasPerm="'ai:provider:update'" type="primary" size="small" link @click="openDialog(row as AiProvider)">
+            <el-button
+              v-hasPerm="'ai:provider:update'"
+              type="primary"
+              size="small"
+              link
+              @click="openDialog(row as AiProvider)"
+            >
               编辑
             </el-button>
-            <el-button v-hasPerm="'ai:provider:delete'" type="danger" size="small" link @click="handleDelete(row as AiProvider)">
+            <el-button
+              v-hasPerm="'ai:provider:delete'"
+              type="danger"
+              size="small"
+              link
+              @click="handleDelete(row as AiProvider)"
+            >
               删除
             </el-button>
           </template>
@@ -181,7 +231,13 @@
       <template #header>
         <div class="card-header">
           <span>助手行为</span>
-          <el-button v-hasPerm="'ai:settings:update'" type="primary" size="small" :loading="savingSettings" @click="saveSettings">
+          <el-button
+            v-hasPerm="'ai:settings:update'"
+            type="primary"
+            size="small"
+            :loading="savingSettings"
+            @click="saveSettings"
+          >
             保存设置
           </el-button>
         </div>
@@ -196,13 +252,29 @@
               style="width: 220px"
               @change="onDefaultProviderChange"
             >
-              <el-option v-for="p in enabledProviders" :key="p.id" :label="p.name" :value="String(p.id)" />
+              <el-option
+                v-for="p in enabledProviders"
+                :key="p.id"
+                :label="p.name"
+                :value="String(p.id)"
+              />
             </el-select>
-            <el-select v-model="settingsForm.defaultModel" placeholder="选择模型" style="width: 260px">
-              <el-option v-for="m in defaultProviderModels" :key="m.name" :label="m.displayName || m.name" :value="m.name" />
+            <el-select
+              v-model="settingsForm.defaultModel"
+              placeholder="选择模型"
+              style="width: 260px"
+            >
+              <el-option
+                v-for="m in defaultProviderModels"
+                :key="m.name"
+                :label="m.displayName || m.name"
+                :value="m.name"
+              />
             </el-select>
           </div>
-          <div v-if="!enabledProviders.length" class="model-tip">还没有启用的服务商：先添加并启用一个服务商。</div>
+          <div v-if="!enabledProviders.length" class="model-tip">
+            还没有启用的服务商：先添加并启用一个服务商。
+          </div>
         </el-form-item>
         <el-form-item label="无需确认直接执行">
           <el-radio-group v-model="settingsForm.autoUpTo" @change="onAutoUpToChange">
@@ -221,7 +293,13 @@
           </div>
         </el-form-item>
         <el-form-item label="最大步数">
-          <el-input-number v-model="maxStepsNumber" :min="1" :max="100" controls-position="right" style="width: 120px" />
+          <el-input-number
+            v-model="maxStepsNumber"
+            :min="1"
+            :max="100"
+            controls-position="right"
+            style="width: 120px"
+          />
           <div class="form-tip">回答一个问题时代理最多可调用工具的次数（1-100）。</div>
         </el-form-item>
         <el-form-item label="终端上下文">
@@ -241,21 +319,41 @@
           <div class="form-tip">对话保存在平台数据库。</div>
         </el-form-item>
         <el-form-item label="清除历史">
-          <el-button v-hasPerm="'ai:settings:update'" type="danger" plain @click="clearHistory">清除历史</el-button>
+          <el-button v-hasPerm="'ai:settings:update'" type="danger" plain @click="clearHistory">
+            清除历史
+          </el-button>
           <div class="form-tip">删除所有已保存的助手对话。</div>
         </el-form-item>
       </el-form>
     </el-card>
 
     <!-- 添加/编辑服务商 -->
-    <el-dialog v-model="dialogVisible" :title="isEdit ? '编辑服务商' : '添加服务商'" width="640px" destroy-on-close>
+    <el-dialog
+      v-model="dialogVisible"
+      :title="isEdit ? '编辑服务商' : '添加服务商'"
+      width="640px"
+      destroy-on-close
+    >
       <div class="dialog-tip">密钥保存在平台数据库（AES-256-GCM 加密），不随前端下发。</div>
       <el-form ref="formRef" :model="form" :rules="rules" label-width="110px">
         <el-form-item label="服务商" prop="presetLabel">
-          <el-select v-model="form.presetLabel" placeholder="选择服务商" style="width: 100%" @change="onPresetChange">
-            <el-option v-for="preset in AI_PRESETS" :key="preset.label" :label="preset.label" :value="preset.label">
+          <el-select
+            v-model="form.presetLabel"
+            placeholder="选择服务商"
+            style="width: 100%"
+            @change="onPresetChange"
+          >
+            <el-option
+              v-for="preset in AI_PRESETS"
+              :key="preset.label"
+              :label="preset.label"
+              :value="preset.label"
+            >
               <div class="preset-option">
-                <span class="brand-badge brand-badge--sm" :style="{ backgroundColor: preset.color }">
+                <span
+                  class="brand-badge brand-badge--sm"
+                  :style="{ backgroundColor: preset.color }"
+                >
                   {{ preset.label.slice(0, 1).toUpperCase() }}
                 </span>
                 <span>{{ preset.label }}</span>
@@ -296,7 +394,10 @@
               <el-input v-model="form.modelsUrl" placeholder="留空按 Base URL 推导" />
             </el-form-item>
             <el-form-item label="出站代理">
-              <el-input v-model="form.proxyUrl" placeholder="http(s):// 或 socks5://，留空走环境默认" />
+              <el-input
+                v-model="form.proxyUrl"
+                placeholder="http(s):// 或 socks5://，留空走环境默认"
+              />
             </el-form-item>
           </el-collapse-item>
         </el-collapse>
@@ -340,7 +441,8 @@ function filteredModels(providerId: number): AiModel[] {
   const query = modelSearch.value.trim().toLowerCase();
   if (!query) return list;
   return list.filter(
-    (m) => m.name.toLowerCase().includes(query) || (m.displayName ?? "").toLowerCase().includes(query)
+    (m) =>
+      m.name.toLowerCase().includes(query) || (m.displayName ?? "").toLowerCase().includes(query)
   );
 }
 
@@ -384,7 +486,9 @@ const defaultProviderModels = computed(() => {
 });
 
 function isDefaultModel(providerId: number, modelName: string) {
-  return String(providerId) === settingsForm.defaultProvider && modelName === settingsForm.defaultModel;
+  return (
+    String(providerId) === settingsForm.defaultProvider && modelName === settingsForm.defaultModel
+  );
 }
 
 async function loadSettings() {
@@ -489,11 +593,15 @@ async function testProvider(row: AiProvider) {
 }
 
 async function handleDelete(row: AiProvider) {
-  await ElMessageBox.confirm(`删除服务商「${row.name}」将同时删除其模型目录，确定？`, "删除服务商", {
-    confirmButtonText: "删除",
-    cancelButtonText: "取消",
-    type: "warning",
-  });
+  await ElMessageBox.confirm(
+    `删除服务商「${row.name}」将同时删除其模型目录，确定？`,
+    "删除服务商",
+    {
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+      type: "warning",
+    }
+  );
   await AiAPI.deleteProvider(row.id);
   if (String(row.id) === settingsForm.defaultProvider) {
     settingsForm.defaultProvider = "";
@@ -684,10 +792,10 @@ onMounted(async () => {
 
 <style scoped>
 .ai-page {
-  padding: 20px;
   display: flex;
   flex-direction: column;
   gap: 16px;
+  padding: 20px;
 }
 
 .card-header {
@@ -699,27 +807,27 @@ onMounted(async () => {
 
 .empty-tip {
   padding: 24px 0;
-  text-align: center;
   color: var(--el-text-color-secondary);
+  text-align: center;
 }
 
 .provider-name {
   display: flex;
-  align-items: center;
   gap: 8px;
+  align-items: center;
 }
 
 .brand-badge {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   width: 24px;
   height: 24px;
-  border-radius: 6px;
-  color: #fff;
   font-size: 13px;
   font-weight: 700;
-  flex-shrink: 0;
+  color: #fff;
+  border-radius: 6px;
 }
 
 .brand-badge--sm {
@@ -730,8 +838,8 @@ onMounted(async () => {
 
 .preset-option {
   display: flex;
-  align-items: center;
   gap: 8px;
+  align-items: center;
 }
 
 .model-block {
@@ -740,17 +848,17 @@ onMounted(async () => {
 
 .model-toolbar {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
   flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
 }
 
 .model-meta {
   display: flex;
   flex-direction: column;
-  margin-right: auto;
   min-width: 0;
+  margin-right: auto;
 }
 
 .model-title {
@@ -758,8 +866,8 @@ onMounted(async () => {
 }
 
 .model-summary {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 
 .fetching-tip {
@@ -767,17 +875,17 @@ onMounted(async () => {
 }
 
 .model-tip {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 
 .dialog-tip {
-  margin-bottom: 12px;
   padding: 8px 12px;
-  border-radius: 6px;
-  background: var(--el-fill-color-light);
-  color: var(--el-text-color-secondary);
+  margin-bottom: 12px;
   font-size: 12px;
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color-light);
+  border-radius: 6px;
 }
 
 .advanced-collapse {
@@ -788,9 +896,9 @@ onMounted(async () => {
 .settings-form .form-tip {
   width: 100%;
   margin-top: 2px;
-  color: var(--el-text-color-secondary);
   font-size: 12px;
   line-height: 1.5;
+  color: var(--el-text-color-secondary);
 }
 
 .settings-form .form-tip--danger {
@@ -799,7 +907,7 @@ onMounted(async () => {
 
 .default-picker {
   display: flex;
-  gap: 8px;
   flex-wrap: wrap;
+  gap: 8px;
 }
 </style>

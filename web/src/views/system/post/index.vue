@@ -71,7 +71,10 @@
           <el-table-column label="排序" prop="sort" width="80" align="center" />
           <el-table-column label="状态" prop="status" width="90" align="center">
             <template #default="{ row }">
-              <el-tag :type="row.status === CommonStatus.ENABLED ? 'success' : 'danger'" size="small">
+              <el-tag
+                :type="row.status === CommonStatus.ENABLED ? 'success' : 'danger'"
+                size="small"
+              >
                 {{ row.status === CommonStatus.ENABLED ? "正常" : "停用" }}
               </el-tag>
             </template>

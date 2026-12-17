@@ -5,7 +5,9 @@
         <!-- 概要：判定 + 对象 + 时间 -->
         <div class="summary">
           <el-tag :type="verdictTag" effect="dark">{{ verdictLabel }}</el-tag>
-          <el-tag size="small" type="info">{{ detail.kindLabel || kindLabel(detail.event.kind) }}</el-tag>
+          <el-tag size="small" type="info">
+            {{ detail.kindLabel || kindLabel(detail.event.kind) }}
+          </el-tag>
           <span class="object-key">{{ detail.event.objectKey }}</span>
           <span class="dim">{{ formatDateTime(detail.event.observedAt) }}</span>
         </div>
@@ -13,9 +15,13 @@
         <el-descriptions :column="3" border size="small" class="desc">
           <el-descriptions-item label="操作者">
             {{ detail.event.actorUser || "未知" }}
-            <el-tag v-if="detail.event.confidence === 'inferred'" size="small" type="warning">推断</el-tag>
+            <el-tag v-if="detail.event.confidence === 'inferred'" size="small" type="warning">
+              推断
+            </el-tag>
           </el-descriptions-item>
-          <el-descriptions-item label="来源">{{ detail.event.actorHow || detail.event.source || "-" }}</el-descriptions-item>
+          <el-descriptions-item label="来源">
+            {{ detail.event.actorHow || detail.event.source || "-" }}
+          </el-descriptions-item>
           <el-descriptions-item label="变化">
             <span v-if="detail.event.added || detail.event.removed">
               <span class="add">+{{ detail.event.added }}</span>
@@ -23,9 +29,13 @@
             </span>
             <span v-else class="dim">-</span>
           </el-descriptions-item>
-          <el-descriptions-item label="对象类型">{{ detail.event.objectType || "-" }}</el-descriptions-item>
+          <el-descriptions-item label="对象类型">
+            {{ detail.event.objectType || "-" }}
+          </el-descriptions-item>
           <el-descriptions-item label="变更字段" :span="2">
-            <el-tag v-for="field in fields" :key="field" size="small" class="field-tag">{{ field }}</el-tag>
+            <el-tag v-for="field in fields" :key="field" size="small" class="field-tag">
+              {{ field }}
+            </el-tag>
             <span v-if="fields.length === 0" class="dim">-</span>
           </el-descriptions-item>
         </el-descriptions>
@@ -40,7 +50,9 @@
               <el-tag v-if="detail.chainStage" size="small" type="danger">
                 攻击链阶段：{{ stageLabel(detail.chainStage) }}
               </el-tag>
-              <el-tag v-if="detail.campaignId" size="small" type="danger" effect="plain">已并入攻击链</el-tag>
+              <el-tag v-if="detail.campaignId" size="small" type="danger" effect="plain">
+                已并入攻击链
+              </el-tag>
               <el-button
                 v-if="detail.incidentId"
                 link
@@ -82,7 +94,8 @@
             {{ campaignDesc }}
           </div>
           <div class="dim campaign-hint">
-            这次变更已被并入一条疑似攻击链（见 事件中心 → 攻击链）。链路是关联推断：它说明这次变更出现在入侵时间线上，不等于已确认是攻击行为。
+            这次变更已被并入一条疑似攻击链（见 事件中心 →
+            攻击链）。链路是关联推断：它说明这次变更出现在入侵时间线上，不等于已确认是攻击行为。
           </div>
         </el-card>
 
@@ -125,9 +138,16 @@
             <div class="block-header">
               <span>影响对比</span>
               <span v-if="windowResult" class="dim">
-                前 {{ Math.round(windowResult.beforeSec / 60) }}m / 后 {{ Math.round(windowResult.afterSec / 60) }}m
+                前 {{ Math.round(windowResult.beforeSec / 60) }}m / 后
+                {{ Math.round(windowResult.afterSec / 60) }}m
               </span>
-              <el-button link type="primary" size="small" :loading="windowLoading" @click="loadWindow">
+              <el-button
+                link
+                type="primary"
+                size="small"
+                :loading="windowLoading"
+                @click="loadWindow"
+              >
                 重新计算
               </el-button>
             </div>
@@ -142,7 +162,10 @@
           />
           <template v-else-if="windowResult">
             <div class="window-verdict">
-              <el-tag :type="windowResult.verdict === 'degraded' ? 'danger' : 'success'" effect="plain">
+              <el-tag
+                :type="windowResult.verdict === 'degraded' ? 'danger' : 'success'"
+                effect="plain"
+              >
                 {{ windowResult.verdict === "degraded" ? "指标劣化" : "未见劣化" }}
               </el-tag>
               <span v-if="windowResult.partial" class="dim">观测窗口仍在填充，结论可能变化</span>
@@ -161,7 +184,11 @@
               <el-table-column label="变化" width="100">
                 <template #default="{ row }">
                   <span :class="row.worsened ? 'del' : 'dim'">
-                    {{ row.before.n && row.after.n ? `${row.deltaPct > 0 ? "+" : ""}${row.deltaPct.toFixed(0)}%` : "-" }}
+                    {{
+                      row.before.n && row.after.n
+                        ? `${row.deltaPct > 0 ? "+" : ""}${row.deltaPct.toFixed(0)}%`
+                        : "-"
+                    }}
                   </span>
                 </template>
               </el-table-column>
@@ -212,7 +239,11 @@
             description="回滚前系统会先把当前内容另存一份快照，因此回滚本身也可以再回滚。仅支持配置与账号类变更。"
           />
           <div class="restore-row">
-            <el-input v-model="confirmText" placeholder="输入 RESTORE 以确认" class="restore-input" />
+            <el-input
+              v-model="confirmText"
+              placeholder="输入 RESTORE 以确认"
+              class="restore-input"
+            />
             <el-button
               v-hasPerm="'monitor:change:act'"
               type="danger"
@@ -228,7 +259,11 @@
           <template #header><span>回滚</span></template>
           <div class="dim">
             该变更没有可用快照，无法回滚。
-            {{ detail.event.kind === "config" || detail.event.kind === "account" ? "" : "（该类型不支持回滚）" }}
+            {{
+              detail.event.kind === "config" || detail.event.kind === "account"
+                ? ""
+                : "（该类型不支持回滚）"
+            }}
           </div>
         </el-card>
       </template>
@@ -237,11 +272,7 @@
     <template #footer>
       <div class="drawer-footer">
         <el-button @click="visible = false">取消</el-button>
-        <el-button
-          v-if="detail"
-          v-hasPerm="'monitor:change:config'"
-          @click="handleIgnore"
-        >
+        <el-button v-if="detail" v-hasPerm="'monitor:change:config'" @click="handleIgnore">
           忽略此类变更
         </el-button>
       </div>
@@ -256,6 +287,7 @@ import { ElMessage } from "element-plus";
 import ChangeAPI from "@/api/change";
 import { KIND_LABELS, VERDICT_LABELS } from "@/api/change";
 import type { ChangeDetail, WindowResult } from "@/api/change/types";
+import { formatDateTime } from "@/utils/format";
 
 defineOptions({ name: "ChangeDetailDrawer" });
 
@@ -433,11 +465,7 @@ function formatMetric(value: number, unit: string): string {
   return `${value.toFixed(digits)}${unit}`;
 }
 
-/** formatDateTime 统一时间展示。 */
-function formatDateTime(value?: string): string {
-  if (!value) return "-";
-  return value.replace("T", " ").replace(/\.\d+/, "").slice(0, 19);
-}
+// formatDateTime 已收编至 @/utils/format（P2-3），模板中直接使用导入的实现。
 </script>
 
 <style scoped>
@@ -448,9 +476,9 @@ function formatDateTime(value?: string): string {
 }
 .summary {
   display: flex;
-  align-items: center;
-  gap: 10px;
   flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
 }
 .object-key {
   font-family: var(--el-font-family-mono, monospace);
@@ -458,27 +486,27 @@ function formatDateTime(value?: string): string {
   word-break: break-all;
 }
 .dim {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .add {
-  color: #15803d;
   margin-right: 6px;
+  color: #15803d;
 }
 .del {
   color: #b91c1c;
 }
 .block-header {
   display: flex;
-  align-items: center;
   gap: 10px;
+  align-items: center;
 }
 .analysis-btn {
   margin-left: auto;
 }
 .reason-list {
-  margin: 0;
   padding-left: 20px;
+  margin: 0;
   line-height: 1.9;
 }
 .chain-row {
@@ -495,14 +523,14 @@ function formatDateTime(value?: string): string {
   margin-top: 6px;
 }
 .diff {
-  margin: 0;
   max-height: 420px;
-  overflow: auto;
-  background: var(--el-fill-color-lighter);
-  border-radius: 4px;
   padding: 8px 10px;
+  margin: 0;
+  overflow: auto;
   font-size: 12px;
   line-height: 1.6;
+  background: var(--el-fill-color-lighter);
+  border-radius: 4px;
 }
 .diff-add {
   color: #15803d;
@@ -515,21 +543,21 @@ function formatDateTime(value?: string): string {
 }
 .window-verdict {
   display: flex;
-  align-items: center;
   gap: 10px;
+  align-items: center;
   margin-bottom: 8px;
 }
 .related-row {
   display: flex;
-  align-items: center;
   gap: 10px;
+  align-items: center;
   padding: 4px 0;
   border-bottom: 1px dashed var(--el-border-color-lighter);
 }
 .related-key {
+  flex: 1;
   font-family: var(--el-font-family-mono, monospace);
   font-size: 12px;
-  flex: 1;
   word-break: break-all;
 }
 .restore-row {
@@ -552,13 +580,13 @@ function formatDateTime(value?: string): string {
 }
 .campaign-row {
   display: flex;
-  align-items: center;
-  gap: 8px;
   flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
 }
 .campaign-title {
-  font-weight: 600;
   font-size: 13px;
+  font-weight: 600;
 }
 .campaign-jump {
   margin-left: auto;
@@ -571,14 +599,14 @@ function formatDateTime(value?: string): string {
   line-height: 1.6;
 }
 .signal-box {
-  margin-top: 10px;
   padding-top: 8px;
+  margin-top: 10px;
   border-top: 1px dashed var(--el-border-color-lighter);
 }
 .signal-row {
   display: flex;
-  align-items: center;
   gap: 6px;
+  align-items: center;
   font-size: 13px;
 }
 .signal-item {
@@ -589,7 +617,7 @@ function formatDateTime(value?: string): string {
 }
 .drawer-footer {
   display: flex;
-  justify-content: flex-end;
   gap: 8px;
+  justify-content: flex-end;
 }
 </style>

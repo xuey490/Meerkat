@@ -3,6 +3,66 @@
  */
 
 /**
+ * formatDateTime 选项
+ */
+export interface FormatDateTimeOptions {
+  /**
+   * 输出是否携带秒（默认 true，与 9 处历史实现中的 8 处一致）。
+   * false 时输出 "YYYY-MM-DD HH:mm"（截断/取整到分钟）。
+   */
+  withSeconds?: boolean;
+  /**
+   * 是否解析为 Date 并按浏览器本地时区输出（默认 false）。
+   *
+   * - false（默认）：字符串原样转写（T→空格、去掉毫秒、截断），不做时区换算，
+   *   显示的是后端返回的墙钟时间——与 6 处历史实现（告警/审计列表类页面）一致。
+   * - true：解析为 Date 后按本地时区格式化——与审计详情、Agent 总览、仪表盘的
+   *   历史实现一致（这几处会对带时区的时间做本地化换算）。
+   */
+  local?: boolean;
+}
+
+/**
+ * 统一的时间格式化（收编前端 9 处各自重复实现的 formatDateTime）
+ *
+ * 输出 "YYYY-MM-DD HH:mm[:ss]"。
+ * - 空值统一返回 "-"（历史 9 处中 8 处的风格；仪表盘原为 "—"，已对齐）。
+ * - local 模式下解析失败时回退为原字符串转写并截断（与审计/总览面板历史回退一致）。
+ *
+ * @param value 后端返回的时间字符串（ISO 或 "YYYY-MM-DD HH:mm:ss"）
+ * @param options 见 FormatDateTimeOptions
+ *
+ * @example
+ * ```ts
+ * formatDateTime("2026-12-17T10:30:45.123");          // "2026-12-17 10:30:45"
+ * formatDateTime("2026-12-17T10:30:45Z");             // "2026-12-17 10:30:45"（原样转写）
+ * formatDateTime("2026-12-17T10:30:45Z", { local: true }); // 按浏览器时区换算
+ * formatDateTime("2026-12-17T10:30:45", { withSeconds: false }); // "2026-12-17 10:30"
+ * formatDateTime();                                   // "-"
+ * ```
+ */
+export function formatDateTime(value?: string, options?: FormatDateTimeOptions): string {
+  if (!value) return "-";
+  const withSeconds = options?.withSeconds !== false;
+
+  if (options?.local) {
+    // "2026-01-02 03:04:05" 形式补全为 ISO（部分环境 new Date 无法解析空格分隔）
+    const normalized = value.includes("T") ? value : value.replace(" ", "T");
+    const parsed = new Date(normalized);
+    if (Number.isNaN(parsed.getTime())) {
+      return value.replace("T", " ").slice(0, withSeconds ? 19 : 16);
+    }
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const date = `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}`;
+    const time = `${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`;
+    return withSeconds ? `${date} ${time}:${pad(parsed.getSeconds())}` : `${date} ${time}`;
+  }
+
+  const normalized = value.replace("T", " ").replace(/\.\d+/, "");
+  return normalized.slice(0, withSeconds ? 19 : 16);
+}
+
+/**
  * 格式化增长率
  * 保留两位小数，去掉末尾的 0，取绝对值
  *

@@ -1,15 +1,15 @@
 package spool
 
 import (
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"monitor-client/internal/ids"
 
 	_ "modernc.org/sqlite"
 )
@@ -411,10 +411,5 @@ func (s *Store) LastSequence() (uint64, error) {
 	return sequence, nil
 }
 
-func newID() string {
-	raw := make([]byte, 16)
-	if _, err := rand.Read(raw); err != nil {
-		return fmt.Sprintf("%d", time.Now().UnixNano())
-	}
-	return hex.EncodeToString(raw)
-}
+// newID 批次随机 ID（P2-3：三份重复的随机 ID 生成收编到 internal/ids）。
+func newID() string { return ids.New() }

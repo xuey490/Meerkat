@@ -90,9 +90,7 @@
               :disabled="!activeGroupID"
               @keyup.enter="handleQuery"
             />
-            <el-button size="small" :disabled="!activeGroupID" @click="handleQuery">
-              搜索
-            </el-button>
+            <el-button size="small" :disabled="!activeGroupID" @click="handleQuery">搜索</el-button>
             <el-button
               v-hasPerm="['sys:cache:clear']"
               type="danger"
@@ -384,8 +382,8 @@ onMounted(async () => {
 // 否则三块卡片会上下堆叠。用复合选择器提高优先级，避免与全局样式发生顺序竞争。
 .page-container.cache-page {
   flex-direction: row;
-  align-items: stretch;
   gap: var(--page-gap);
+  align-items: stretch;
   min-height: 560px;
   overflow: hidden;
 }
@@ -475,8 +473,8 @@ onMounted(async () => {
 }
 
 .cache-group-list {
-  margin: 0;
   padding: 0;
+  margin: 0;
   list-style: none;
 }
 
@@ -509,8 +507,8 @@ onMounted(async () => {
   &__name {
     flex: 1;
     overflow: hidden;
-    font-weight: 500;
     text-overflow: ellipsis;
+    font-weight: 500;
     white-space: nowrap;
   }
 
@@ -538,8 +536,8 @@ onMounted(async () => {
   font-family: Consolas, Monaco, "Courier New", monospace;
   font-size: 12px;
   line-height: 1.6;
-  white-space: pre-wrap;
   word-break: break-all;
+  white-space: pre-wrap;
   background: var(--el-fill-color-light);
   border-radius: 6px;
 

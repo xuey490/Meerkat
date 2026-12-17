@@ -20,7 +20,11 @@
           <template v-else>
             <div v-if="turn.reasoning" class="reasoning">{{ turn.reasoning }}</div>
             <div v-if="turn.text" class="answer" v-html="renderMarkdown(turn.text)" />
-            <div v-else-if="turn.streaming" class="thinking-dots"><span /><span /><span /></div>
+            <div v-else-if="turn.streaming" class="thinking-dots">
+              <span />
+              <span />
+              <span />
+            </div>
           </template>
         </div>
       </template>
@@ -89,7 +93,7 @@ import {
   listAnalysisReports,
   startAlertAnalysis,
   startAlertFollowUp,
-  streamChatRun
+  streamChatRun,
 } from "@/api/ai/chat-stream";
 import type { AiAnalysisReport, AiChatEvent } from "@/api/ai";
 import { renderMarkdown } from "@/views/ai/provider/markdown";
@@ -288,8 +292,8 @@ function goProviderSettings(): void {
 
 <style scoped>
 .analysis-body {
-  max-height: 60vh;
   min-height: 120px;
+  max-height: 60vh;
   overflow-y: auto;
 }
 .turn {
@@ -300,13 +304,13 @@ function goProviderSettings(): void {
 }
 .turn-meta {
   margin-bottom: 4px;
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .analysis-empty {
   padding: 32px 0;
-  color: var(--el-text-color-secondary);
   font-size: 13px;
+  color: var(--el-text-color-secondary);
   text-align: center;
 }
 .analysis-error {
@@ -320,22 +324,22 @@ function goProviderSettings(): void {
 /* 追问的用户消息：浅色块 + 右对齐观感 */
 .user-question {
   padding: 6px 10px;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+  word-break: break-word;
+  white-space: pre-wrap;
   background: var(--el-fill-color-light);
   border-radius: 6px;
-  color: var(--el-text-color-regular);
-  font-size: 13px;
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 
 /* reasoning：浅色引用块，流式时只是过程展示 */
 .reasoning {
-  margin-bottom: 8px;
   padding: 6px 10px;
-  border-left: 3px solid var(--el-border-color);
-  color: var(--el-text-color-secondary);
+  margin-bottom: 8px;
   font-size: 12px;
+  color: var(--el-text-color-secondary);
   white-space: pre-wrap;
+  border-left: 3px solid var(--el-border-color);
 }
 
 /* answer：markdown 输出（renderMarkdown 产出的 md-* class，样式与 AI 助手面板一致） */
@@ -373,8 +377,8 @@ function goProviderSettings(): void {
   font-size: 13px;
 }
 .answer :deep(.md-list) {
-  margin: 0 0 8px;
   padding-left: 20px;
+  margin: 0 0 8px;
 }
 .answer :deep(.md-list .md-list) {
   margin: 2px 0;
@@ -383,81 +387,81 @@ function goProviderSettings(): void {
   margin: 2px 0;
 }
 .answer :deep(.md-table) {
-  margin: 0 0 8px;
-  border-collapse: collapse;
-  font-size: 12px;
-  max-width: 100%;
   display: block;
+  max-width: 100%;
+  margin: 0 0 8px;
   overflow-x: auto;
+  font-size: 12px;
+  border-collapse: collapse;
 }
 .answer :deep(.md-table th),
 .answer :deep(.md-table td) {
-  border: 1px solid var(--el-border-color-lighter);
   padding: 4px 8px;
   text-align: left;
+  border: 1px solid var(--el-border-color-lighter);
 }
 .answer :deep(.md-table th) {
-  background: var(--el-fill-color-light);
   font-weight: 600;
   white-space: nowrap;
+  background: var(--el-fill-color-light);
 }
 .answer :deep(.md-quote) {
-  margin: 0 0 8px;
   padding: 6px 10px;
-  border-left: 3px solid var(--el-color-primary-light-5);
-  background: var(--el-fill-color-light);
-  border-radius: 0 6px 6px 0;
+  margin: 0 0 8px;
   color: var(--el-text-color-regular);
+  background: var(--el-fill-color-light);
+  border-left: 3px solid var(--el-color-primary-light-5);
+  border-radius: 0 6px 6px 0;
 }
 .answer :deep(.md-quote .md-p) {
   margin: 0;
 }
 .answer :deep(.md-hr) {
+  margin: 10px 0;
   border: none;
   border-top: 1px solid var(--el-border-color-lighter);
-  margin: 10px 0;
 }
 .answer :deep(.md-code) {
   position: relative;
-  margin: 0 0 8px;
   padding: 10px 12px;
-  background: var(--el-fill-color-light);
-  border-radius: 6px;
-  font-size: 12px;
-  font-family: Consolas, "Courier New", monospace;
+  margin: 0 0 8px;
   overflow-x: auto;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 12px;
   line-height: 1.5;
   white-space: pre;
+  background: var(--el-fill-color-light);
+  border-radius: 6px;
 }
 .answer :deep(.md-lang) {
   display: block;
   margin-bottom: 4px;
-  color: var(--el-text-color-secondary);
   font-size: 11px;
+  color: var(--el-text-color-secondary);
 }
 .answer :deep(code.md-inline) {
   padding: 1px 5px;
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 12px;
+  color: var(--el-color-primary);
   background: var(--el-fill-color-light);
   border-radius: 4px;
-  font-size: 12px;
-  font-family: Consolas, "Courier New", monospace;
-  color: var(--el-color-primary);
 }
 .answer :deep(a) {
   color: var(--el-color-primary);
 }
 .answer :deep(pre.md-code code) {
-  background: none;
   padding: 0;
   color: inherit;
+  background: none;
 }
 
 /* 追问输入行 */
 .followup-row {
   display: flex;
   gap: 8px;
-  margin-top: 12px;
   align-items: flex-end;
+  margin-top: 12px;
 }
 .followup-row .el-button {
   flex: none;
@@ -471,8 +475,8 @@ function goProviderSettings(): void {
 .thinking-dots span {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
   background: var(--el-text-color-placeholder);
+  border-radius: 50%;
   animation: ai-blink 1.2s infinite ease-in-out;
 }
 .thinking-dots span:nth-child(2) {

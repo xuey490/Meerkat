@@ -10,16 +10,21 @@
       </div>
       <div class="rdp-toolbar__right">
         <span class="rdp-status" :class="`rdp-status--${stateKind}`">
-          <i class="rdp-status__dot" />{{ stateText }}
+          <i class="rdp-status__dot" />
+          {{ stateText }}
         </span>
         <span v-if="connectedAt" class="rdp-duration">{{ durationText }}</span>
-        <el-button size="small" plain :icon="RefreshRight" :disabled="connecting" @click="reconnect">
+        <el-button
+          size="small"
+          plain
+          :icon="RefreshRight"
+          :disabled="connecting"
+          @click="reconnect"
+        >
           重新连接
         </el-button>
         <el-dropdown trigger="click" @command="onQualityCommand">
-          <el-button size="small" plain :icon="SetUp" :disabled="connecting">
-            画质
-          </el-button>
+          <el-button size="small" plain :icon="SetUp" :disabled="connecting">画质</el-button>
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item disabled>色深</el-dropdown-item>
@@ -42,11 +47,23 @@
           </template>
         </el-dropdown>
         <el-button size="small" plain :icon="FullScreen" @click="toggleFullscreen">全屏</el-button>
-        <el-button v-if="protocol === 'vnc'" size="small" plain type="primary" @click="aiVisible = true">
+        <el-button
+          v-if="protocol === 'vnc'"
+          size="small"
+          plain
+          type="primary"
+          @click="aiVisible = true"
+        >
           <el-icon class="ai-btn-icon"><ChatDotRound /></el-icon>
           AI 助手
         </el-button>
-        <el-button size="small" plain type="danger" :icon="SwitchButton" @click="disconnectAndClose">
+        <el-button
+          size="small"
+          plain
+          type="danger"
+          :icon="SwitchButton"
+          @click="disconnectAndClose"
+        >
           断开连接
         </el-button>
       </div>
@@ -175,7 +192,9 @@ const durationText = computed(() => {
 });
 
 const startedText = computed(() =>
-  connectedAt.value ? new Date(connectedAt.value).toLocaleTimeString("zh-CN", { hour12: false }) : "-"
+  connectedAt.value
+    ? new Date(connectedAt.value).toLocaleTimeString("zh-CN", { hour12: false })
+    : "-"
 );
 
 /** 画质选项（交互与默认值对齐 Motty）：色深 32/16/8，编码偏好 auto/ZRLE/Hextile/Raw。 */
@@ -329,12 +348,15 @@ async function connect(): Promise<void> {
     };
 
     const mouse = new Guacamole.Mouse(display.getElement());
-    mouse.onmousedown = mouse.onmouseup = mouse.onmousemove = (state: unknown) => {
-      // Client.isConnected 把 WAITING 也算已连接，此时 WebSocket 仍可能是 CONNECTING。
-      if (!connected.value) return;
-      // 第二个参数 true：坐标是本地缩放后的，由库换回远端像素。
-      client?.sendMouseState(state, true);
-    };
+    mouse.onmousedown =
+      mouse.onmouseup =
+      mouse.onmousemove =
+        (state: unknown) => {
+          // Client.isConnected 把 WAITING 也算已连接，此时 WebSocket 仍可能是 CONNECTING。
+          if (!connected.value) return;
+          // 第二个参数 true：坐标是本地缩放后的，由库换回远端像素。
+          client?.sendMouseState(state, true);
+        };
 
     // 地址、账号、密码由服务端在和 guacd 握手时注入，这里只带票据和初始分辨率。
     const { width, height } = viewportSize();
@@ -479,9 +501,9 @@ onBeforeUnmount(() => {
 }
 .rdp-toolbar {
   display: flex;
+  gap: 12px;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
   padding: 8px 16px;
   background: var(--el-bg-color);
   border-bottom: 1px solid var(--el-border-color-lighter);
@@ -489,8 +511,8 @@ onBeforeUnmount(() => {
 .rdp-toolbar__left,
 .rdp-toolbar__right {
   display: flex;
-  align-items: center;
   gap: 10px;
+  align-items: center;
 }
 .rdp-host {
   font-weight: 600;
@@ -498,16 +520,16 @@ onBeforeUnmount(() => {
 }
 .rdp-status {
   display: inline-flex;
-  align-items: center;
   gap: 6px;
+  align-items: center;
   font-size: 13px;
   color: var(--el-text-color-secondary);
 }
 .rdp-status__dot {
   width: 8px;
   height: 8px;
-  border-radius: 50%;
   background: var(--el-color-info);
+  border-radius: 50%;
 }
 .rdp-status--connecting .rdp-status__dot {
   background: var(--el-color-warning);
@@ -525,28 +547,28 @@ onBeforeUnmount(() => {
 }
 .rdp-body {
   position: relative;
+  display: flex;
   flex: 1;
   min-height: 0;
-  background: #000;
-  display: flex;
   overflow: hidden;
+  background: #000;
 }
 /* AI 面板打开时桌面显示区缩窄（面板自身 flex-shrink:0）。 */
 .rdp-display {
+  position: relative;
   flex: 1;
   min-width: 0;
   height: 100%;
   overflow: hidden;
-  position: relative;
 }
 .rdp-body--fullscreen {
   height: 100vh;
 }
 .rdp-display {
+  position: relative;
   width: 100%;
   height: 100%;
   overflow: hidden;
-  position: relative;
 }
 .rdp-display :deep(canvas) {
   outline: none;
@@ -557,11 +579,11 @@ onBeforeUnmount(() => {
   inset: 0;
   display: flex;
   flex-direction: column;
+  gap: 10px;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  background: rgb(0 0 0 / 65%);
   color: #fff;
+  background: rgb(0 0 0 / 65%);
 }
 .rdp-mask__icon {
   font-size: 28px;
@@ -569,8 +591,8 @@ onBeforeUnmount(() => {
 }
 .rdp-mask__text,
 .rdp-error__title {
-  font-size: 14px;
   margin: 0;
+  font-size: 14px;
 }
 .rdp-error__icon {
   font-size: 32px;
@@ -581,19 +603,19 @@ onBeforeUnmount(() => {
   margin: 0;
   font-size: 13px;
   line-height: 1.6;
-  text-align: center;
   color: rgb(255 255 255 / 78%);
+  text-align: center;
 }
 .rdp-info {
   position: absolute;
-  left: 12px;
   bottom: 12px;
+  left: 12px;
   padding: 4px 10px;
   font-size: 12px;
   color: rgb(255 255 255 / 82%);
+  pointer-events: none;
   background: rgb(0 0 0 / 45%);
   border-radius: 4px;
-  pointer-events: none;
 }
 .rdp-info__sep {
   margin: 0 6px;

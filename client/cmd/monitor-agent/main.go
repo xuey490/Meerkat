@@ -16,12 +16,24 @@ import (
 
 	"monitor-client/internal/config"
 	"monitor-client/internal/hostctl"
+	"monitor-client/internal/logx"
 	"monitor-client/internal/receiver"
 	"monitor-client/internal/spool"
 	"monitor-client/internal/systeminfo"
 	"monitor-client/internal/telegraf"
 	"monitor-client/internal/transport"
 )
+
+// version 是构建注入版本号的进程内别名，真实注入点是可导入包的
+// config.BuildVersion（ldflags -X monitor-client/internal/config.BuildVersion=<版本>，
+// 详见其注释：package main 的常量初始化包级变量会被编译器折叠，-X 会静默失效）。
+// 源码构建（未注入）时为空串，agent_version 默认逻辑回退到 "dev"；优先级见
+// config.ResolveAgentVersion（yaml 显式配置 > 注入值 > "dev"）。
+var version = config.BuildVersion
+
+// logWriter 是日志输出层接管点（P2-5）：std log 与 colorLog 双写控制台与
+// 轮转文件（logs/agent.log，100MB/7 份/压缩），各包 log.Printf 调用点零改动。
+var logWriter *logx.Writer
 
 func main() {
 	configPath := flag.String("config", "configs/agent.yaml", "path to agent YAML configuration")
@@ -30,7 +42,17 @@ func main() {
 	if err := detachIfRequested(*unattended); err != nil {
 		log.Fatal(err)
 	}
-	cfg, err := config.Load(*configPath)
+	// P2-5：接管日志输出。之后任何包的 log.Printf 都同步落控制台与轮转文件；
+	// 尽早设置，让配置加载失败这类早期错误也能进文件。
+	logWriter = logx.Setup("logs")
+	log.SetOutput(logWriter)
+	defer func() {
+		_ = logWriter.Close()
+	}()
+	log.Printf("monitor-agent %s starting (pid=%d config=%s)", versionLabel(version), os.Getpid(), *configPath)
+	defer log.Printf("monitor-agent %s stopped (pid=%d)", versionLabel(version), os.Getpid())
+
+	cfg, err := config.Load(*configPath, version)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -100,9 +122,9 @@ func main() {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"status":         map[bool]string{true: "ok", false: "degraded"}[statsErr == nil],
 				"agent_id":       cfg.AgentID,
-				"uptime_seconds": time.Since(startedAt).Seconds(),
+				"uptime_seconds": time.Since(transport.StartedAt).Seconds(),
 				"goroutines":     runtime.NumGoroutine(),
-				"memory_bytes":   runtimeMem(),
+				"memory_bytes":   transport.RuntimeMemory(),
 				"telegraf":       health,
 				"system":         system,
 				"queue":          stats,
@@ -148,10 +170,18 @@ func main() {
 	_ = healthServer.Shutdown(shutdownCtx)
 }
 
-var startedAt = time.Now().UTC()
-
+// colorLog 控制台彩色日志（保持原视觉）；经 logx.Color 同步写去色行到
+// 轮转文件（P2-5 输出层接管，调用点零改动）。
 func colorLog(color, message string) {
-	fmt.Printf("%s[%s] %s\x1b[0m\n", color, time.Now().Format("2006-01-02 15:04:05"), message)
+	logWriter.Color(color, message)
+}
+
+// versionLabel 供启动/退出日志使用：未注入版本时显示 dev。
+func versionLabel(v string) string {
+	if v == "" {
+		return "dev"
+	}
+	return v
 }
 
 func printAgentReady(cfg config.Config) {
@@ -162,8 +192,8 @@ func printAgentReady(cfg config.Config) {
 	}
 	fmt.Print("\x1b]0;Monitor Agent\x07")
 	colorLog("\x1b[93m", "agent端启动成功")
-	colorLog("\x1b[93m", fmt.Sprintf("agent_id=%s  hostname=%s  ip=%s  os=%s/%s  metrics=%s  health=%s",
-		cfg.AgentID, hostname, reportIP, runtime.GOOS, runtime.GOARCH, cfg.ListenAddress, cfg.HealthAddress))
+	colorLog("\x1b[93m", fmt.Sprintf("agent_id=%s  hostname=%s  ip=%s  os=%s/%s  version=%s  metrics=%s  health=%s",
+		cfg.AgentID, hostname, reportIP, runtime.GOOS, runtime.GOARCH, versionLabel(version), cfg.ListenAddress, cfg.HealthAddress))
 }
 
 func printSystemSummary(snapshot systeminfo.Snapshot) {
@@ -190,10 +220,4 @@ func formatBytes(value uint64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %ciB", float64(value)/float64(div), "KMGTPE"[exp])
-}
-
-func runtimeMem() uint64 {
-	var stats runtime.MemStats
-	runtime.ReadMemStats(&stats)
-	return stats.Alloc
 }

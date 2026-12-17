@@ -2,7 +2,13 @@
   <div class="signals-tab">
     <el-form inline class="filter-form">
       <el-form-item>
-        <el-select v-model="kind" placeholder="全部类型" clearable style="width: 170px" @change="fetchData">
+        <el-select
+          v-model="kind"
+          placeholder="全部类型"
+          clearable
+          style="width: 170px"
+          @change="fetchData"
+        >
           <el-option
             v-for="k in kindOptions"
             :key="k.value"
@@ -24,7 +30,13 @@
         </el-select>
       </el-form-item>
       <el-form-item>
-        <el-select v-model="severity" placeholder="全部等级" clearable style="width: 130px" @change="fetchData">
+        <el-select
+          v-model="severity"
+          placeholder="全部等级"
+          clearable
+          style="width: 130px"
+          @change="fetchData"
+        >
           <el-option v-for="s in severityOptions" :key="s" :value="s" :label="s" />
         </el-select>
       </el-form-item>
@@ -52,7 +64,13 @@
       </el-form-item>
     </el-form>
 
-    <el-table ref="tableRef" v-loading="loading" :data="list" stripe @selection-change="handleSelectionChange">
+    <el-table
+      ref="tableRef"
+      v-loading="loading"
+      :data="list"
+      stripe
+      @selection-change="handleSelectionChange"
+    >
       <el-table-column type="selection" width="42" fixed="left" align="center" />
       <template #empty>
         <div class="empty-hint">
@@ -292,29 +310,29 @@ onMounted(() => {
 }
 .kind-option {
   display: inline-flex;
-  align-items: center;
   gap: 4px;
+  align-items: center;
 }
 .kind-warn {
-  color: var(--el-color-warning);
   font-size: 13px;
+  color: var(--el-color-warning);
 }
 .empty-hint {
   padding: 24px 0;
-  text-align: center;
   color: var(--el-text-color-secondary);
+  text-align: center;
 }
 .empty-sub {
+  max-width: 480px;
   margin-top: 4px;
+  margin-right: auto;
+  margin-left: auto;
   font-size: 12px;
   color: var(--el-text-color-placeholder);
-  max-width: 480px;
-  margin-left: auto;
-  margin-right: auto;
 }
 .time-sub {
-  color: var(--el-text-color-secondary);
   font-size: 11px;
+  color: var(--el-text-color-secondary);
 }
 .mono {
   font-family: "JetBrains Mono", Consolas, monospace;
@@ -322,13 +340,13 @@ onMounted(() => {
 }
 .table-foot {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  justify-content: space-between;
   margin-top: 10px;
 }
 .mute {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .page-pagination {
   justify-content: flex-end;

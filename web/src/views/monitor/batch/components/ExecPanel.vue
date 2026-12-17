@@ -34,7 +34,9 @@
         <div class="script-wrap">
           <div class="script-toolbar">
             <el-button size="small" text type="primary" @click="fillSample">填入示例</el-button>
-            <span class="dim">脚本会先写入目标机临时文件再执行，结束后自动删除；支持多行、中文与引号。</span>
+            <span class="dim">
+              脚本会先写入目标机临时文件再执行，结束后自动删除；支持多行、中文与引号。
+            </span>
           </div>
           <el-input
             v-model="script"
@@ -49,10 +51,22 @@
 
       <el-form-item label="执行参数">
         <span class="param-label">单机超时</span>
-        <el-input-number v-model="timeoutSeconds" :min="1" :max="600" :step="10" controls-position="right" />
+        <el-input-number
+          v-model="timeoutSeconds"
+          :min="1"
+          :max="600"
+          :step="10"
+          controls-position="right"
+        />
         <span class="param-unit">秒</span>
         <span class="param-label">并发机器数</span>
-        <el-input-number v-model="concurrency" :min="1" :max="16" :step="1" controls-position="right" />
+        <el-input-number
+          v-model="concurrency"
+          :min="1"
+          :max="16"
+          :step="1"
+          controls-position="right"
+        />
         <span class="form-hint">同时执行的目标机器数量（1~16）。</span>
       </el-form-item>
 
@@ -117,7 +131,9 @@
         </el-table-column>
         <el-table-column label="操作" width="96" fixed="right">
           <template #default="{ row }">
-            <el-button type="primary" size="small" link @click="openOutput(row as BatchExecItem)">查看输出</el-button>
+            <el-button type="primary" size="small" link @click="openOutput(row as BatchExecItem)">
+              查看输出
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -254,21 +270,21 @@ defineExpose({ pickerRef });
 .form-hint {
   margin-left: 10px;
   font-size: 12px;
-  color: var(--el-text-color-secondary);
   line-height: 1.5;
+  color: var(--el-text-color-secondary);
 }
 .script-wrap {
   width: 100%;
 }
 .script-toolbar {
   display: flex;
-  align-items: center;
   gap: 8px;
+  align-items: center;
   margin-bottom: 4px;
 }
 .dim {
-  color: var(--el-text-color-secondary);
   font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .script-input :deep(textarea) {
   font-family: var(--el-font-family-mono, Consolas, Monaco, monospace);
@@ -289,20 +305,20 @@ defineExpose({ pickerRef });
   color: var(--el-text-color-secondary);
 }
 .result-block {
-  margin-top: 16px;
   padding-top: 12px;
+  margin-top: 16px;
   border-top: 1px dashed var(--el-border-color-lighter);
 }
 .result-table {
   margin-top: 10px;
 }
 .exit-ok {
-  color: var(--el-color-success);
   font-weight: 600;
+  color: var(--el-color-success);
 }
 .exit-bad {
-  color: var(--el-color-danger);
   font-weight: 600;
+  color: var(--el-color-danger);
 }
 .output-preview {
   font-family: var(--el-font-family-mono, Consolas, Monaco, monospace);

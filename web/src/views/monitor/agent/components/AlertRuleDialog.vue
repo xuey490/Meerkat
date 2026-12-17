@@ -11,7 +11,9 @@
     <div v-loading="loading" class="dialog-body">
       <el-descriptions :column="2" size="small" border class="meta">
         <el-descriptions-item label="主机">{{ agentId }}</el-descriptions-item>
-        <el-descriptions-item label="角色">{{ role || "未设置（不参与角色级规则）" }}</el-descriptions-item>
+        <el-descriptions-item label="角色">
+          {{ role || "未设置（不参与角色级规则）" }}
+        </el-descriptions-item>
       </el-descriptions>
 
       <el-alert v-if="!hasOverride" type="info" :closable="false" show-icon class="meta">
@@ -25,13 +27,22 @@
         </template>
       </el-alert>
 
-      <AlertRuleEditor v-if="metrics.length > 0" v-model="draft" :metrics="metrics" :sources="sources" />
+      <AlertRuleEditor
+        v-if="metrics.length > 0"
+        v-model="draft"
+        :metrics="metrics"
+        :sources="sources"
+      />
     </div>
 
     <template #footer>
-      <el-button :disabled="loading || submitting" @click="handleReset">恢复继承（清空单机配置）</el-button>
+      <el-button :disabled="loading || submitting" @click="handleReset">
+        恢复继承（清空单机配置）
+      </el-button>
       <el-button @click="emit('update:modelValue', false)">取消</el-button>
-      <el-button type="primary" :loading="submitting" :disabled="loading" @click="handleSubmit">保存</el-button>
+      <el-button type="primary" :loading="submitting" :disabled="loading" @click="handleSubmit">
+        保存
+      </el-button>
     </template>
   </el-dialog>
 </template>
@@ -40,7 +51,12 @@
 import { computed, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 
-import MonitorAPI, { type AgentAlertRules, type AlertMetricSpec, type AlertRule, type AlertRulePayload } from "@/api/monitor";
+import MonitorAPI, {
+  type AgentAlertRules,
+  type AlertMetricSpec,
+  type AlertRule,
+  type AlertRulePayload,
+} from "@/api/monitor";
 import AlertRuleEditor from "@/views/monitor/components/AlertRuleEditor.vue";
 
 defineOptions({ name: "AgentAlertRuleDialog" });
@@ -98,7 +114,9 @@ async function loadRules(): Promise<void> {
     const view: AgentAlertRules = await MonitorAPI.getAgentAlertRules(props.agentId);
     role.value = view.role;
     metrics.value = view.items.map((item) => item.metric);
-    draft.value = view.items.map((item) => toPayload(item.metric.key, item.override ?? item.effective));
+    draft.value = view.items.map((item) =>
+      toPayload(item.metric.key, item.override ?? item.effective)
+    );
     sources.value = Object.fromEntries(
       view.items.map((item) => [item.metric.key, item.override ? "agent" : item.source])
     );
@@ -130,9 +148,13 @@ async function handleSubmit(): Promise<void> {
 
 /** handleReset 清空单机覆盖，恢复继承。 */
 async function handleReset(): Promise<void> {
-  await ElMessageBox.confirm("将清空该主机的单机告警配置，恢复继承角色与全局规则，是否继续？", "恢复继承", {
-    type: "warning",
-  });
+  await ElMessageBox.confirm(
+    "将清空该主机的单机告警配置，恢复继承角色与全局规则，是否继续？",
+    "恢复继承",
+    {
+      type: "warning",
+    }
+  );
   submitting.value = true;
   try {
     await MonitorAPI.saveAgentAlertRules(props.agentId, []);
@@ -148,8 +170,8 @@ async function handleReset(): Promise<void> {
 <style scoped>
 .dialog-body {
   max-height: 68vh;
-  overflow-y: auto;
   padding-right: 4px;
+  overflow-y: auto;
 }
 .meta {
   margin-bottom: 12px;

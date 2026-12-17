@@ -53,14 +53,18 @@
       <section class="hs-sec">
         <div class="hs-line">
           <span class="hs-k">物理内存</span>
-          <span class="hs-v">{{ usedOverTotal(snapshot?.memory.usedBytes, snapshot?.memory.totalBytes) }}</span>
+          <span class="hs-v">
+            {{ usedOverTotal(snapshot?.memory.usedBytes, snapshot?.memory.totalBytes) }}
+          </span>
         </div>
         <div class="hs-bar" :class="barLevel(snapshot?.memory.usedPercent)">
           <i :style="{ width: barWidth(snapshot?.memory.usedPercent) }" />
         </div>
         <div class="hs-line">
           <span class="hs-k">交换内存</span>
-          <span class="hs-v">{{ usedOverTotal(snapshot?.swap.usedBytes, snapshot?.swap.totalBytes) }}</span>
+          <span class="hs-v">
+            {{ usedOverTotal(snapshot?.swap.usedBytes, snapshot?.swap.totalBytes) }}
+          </span>
         </div>
         <div class="hs-bar" :class="barLevel(snapshot?.swap.usedPercent)">
           <i :style="{ width: barWidth(snapshot?.swap.usedPercent) }" />
@@ -80,7 +84,8 @@
           </div>
         </div>
         <button class="hs-more" @click="showNetworks = !showNetworks">
-          <span class="hs-caret">{{ showNetworks ? "▾" : "▸" }}</span>全部网卡 ({{ networks.length }})
+          <span class="hs-caret">{{ showNetworks ? "▾" : "▸" }}</span>
+          全部网卡 ({{ networks.length }})
         </button>
         <ul v-show="showNetworks" class="hs-list">
           <li v-for="nic in networks" :key="nic.name">
@@ -101,7 +106,8 @@
           <i :style="{ width: barWidth(diskPercent) }" />
         </div>
         <button class="hs-more" @click="showDisks = !showDisks">
-          <span class="hs-caret">{{ showDisks ? "▾" : "▸" }}</span>全部磁盘 ({{ disks.length }})
+          <span class="hs-caret">{{ showDisks ? "▾" : "▸" }}</span>
+          全部磁盘 ({{ disks.length }})
         </button>
         <ul v-show="showDisks" class="hs-list">
           <li v-for="disk in disks" :key="disk.path">
@@ -141,7 +147,9 @@
             <span class="hs-v">{{ clock ? formatOffset(clock.offsetSeconds) : "-" }}</span>
           </div>
           <div v-if="clock" class="hs-note">
-            偏移为估算值（本次采样往返 {{ clock.roundTripMs }}ms，误差约 ±{{ Math.ceil(clock.roundTripMs / 2) }}ms）
+            偏移为估算值（本次采样往返 {{ clock.roundTripMs }}ms，误差约 ±{{
+              Math.ceil(clock.roundTripMs / 2)
+            }}ms）
           </div>
         </template>
       </section>
@@ -164,7 +172,12 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue"
 import { Monitor, Refresh } from "@element-plus/icons-vue";
 
 import MonitorAPI from "@/api/monitor";
-import type { MonitorDiskSnapshot, MonitorHostClock, MonitorNetworkSnapshot, MonitorSnapshot } from "@/api/monitor";
+import type {
+  MonitorDiskSnapshot,
+  MonitorHostClock,
+  MonitorNetworkSnapshot,
+  MonitorSnapshot,
+} from "@/api/monitor";
 
 defineOptions({ name: "MonitorHostStatsPanel" });
 
@@ -201,10 +214,31 @@ const maxConsecutiveFailures = 3;
  * 还会让容量凭空翻倍。展开的「全部磁盘」里仍然完整展示。
  */
 const pseudoFileSystems = new Set([
-  "tmpfs", "devtmpfs", "devfs", "ramfs", "squashfs", "overlay", "overlayfs",
-  "proc", "sysfs", "cgroup", "cgroup2", "debugfs", "tracefs", "securityfs",
-  "mqueue", "hugetlbfs", "fusectl", "configfs", "binfmt_misc", "nsfs",
-  "pstore", "bpf", "efivarfs", "autofs", "none",
+  "tmpfs",
+  "devtmpfs",
+  "devfs",
+  "ramfs",
+  "squashfs",
+  "overlay",
+  "overlayfs",
+  "proc",
+  "sysfs",
+  "cgroup",
+  "cgroup2",
+  "debugfs",
+  "tracefs",
+  "securityfs",
+  "mqueue",
+  "hugetlbfs",
+  "fusectl",
+  "configfs",
+  "binfmt_misc",
+  "nsfs",
+  "pstore",
+  "bpf",
+  "efivarfs",
+  "autofs",
+  "none",
 ]);
 
 const collapsed = ref(false);
@@ -233,10 +267,14 @@ let consecutiveFailures = 0;
 /* ------------------------------------------------------------------ 派生数据 */
 
 /** cpuPercent CPU 总利用率；该主机未采集 CPU 指标时为 undefined。 */
-const cpuPercent = computed(() => (snapshot.value?.cpu.source ? snapshot.value.cpu.total : undefined));
+const cpuPercent = computed(() =>
+  snapshot.value?.cpu.source ? snapshot.value.cpu.total : undefined
+);
 
 /** cpuText CPU 展示文本。 */
-const cpuText = computed(() => (cpuPercent.value === undefined ? "-" : `${cpuPercent.value.toFixed(1)}%`));
+const cpuText = computed(() =>
+  cpuPercent.value === undefined ? "-" : `${cpuPercent.value.toFixed(1)}%`
+);
 
 /** cpuCores 逻辑核数（优先取快照，回落到 agents 表）。 */
 const cpuCores = computed(() => snapshot.value?.load.cpuCores || 0);
@@ -286,9 +324,15 @@ const realDisks = computed(() => {
   });
 });
 
-const diskTotal = computed(() => realDisks.value.reduce((sum, disk) => sum + (disk.totalBytes || 0), 0));
-const diskUsed = computed(() => realDisks.value.reduce((sum, disk) => sum + (disk.usedBytes || 0), 0));
-const diskPercent = computed(() => (diskTotal.value > 0 ? (diskUsed.value / diskTotal.value) * 100 : undefined));
+const diskTotal = computed(() =>
+  realDisks.value.reduce((sum, disk) => sum + (disk.totalBytes || 0), 0)
+);
+const diskUsed = computed(() =>
+  realDisks.value.reduce((sum, disk) => sum + (disk.usedBytes || 0), 0)
+);
+const diskPercent = computed(() =>
+  diskTotal.value > 0 ? (diskUsed.value / diskTotal.value) * 100 : undefined
+);
 
 /** remoteClockText 目标机上的钟面时间（HH:mm:ss），随本地计时器走字。 */
 const remoteClockText = computed(() => {
@@ -524,14 +568,14 @@ function onVisibilityChange(): void {
 .host-stats {
   position: relative;
   display: flex;
-  flex-direction: column;
   flex-shrink: 0;
+  flex-direction: column;
   width: 250px;
+  overflow: hidden;
+  font-size: 12px;
+  color: #ccc;
   background: #141414;
   border-right: 1px solid #333;
-  color: #ccc;
-  font-size: 12px;
-  overflow: hidden;
 }
 .host-stats.is-collapsed {
   width: 26px;
@@ -544,12 +588,12 @@ function onVisibilityChange(): void {
   width: 18px;
   height: 18px;
   padding: 0;
+  font-size: 14px;
   line-height: 1;
-  background: none;
-  border: none;
   color: #8a8a8a;
   cursor: pointer;
-  font-size: 14px;
+  background: none;
+  border: none;
 }
 .hs-toggle:hover {
   color: #4da3ff;
@@ -557,9 +601,9 @@ function onVisibilityChange(): void {
 .hs-body {
   flex: 1;
   min-height: 0;
+  padding: 6px 10px 0;
   overflow-x: hidden;
   overflow-y: auto;
-  padding: 6px 10px 0;
 }
 .hs-sec {
   padding: 8px 0;
@@ -570,8 +614,8 @@ function onVisibilityChange(): void {
 }
 .hs-line {
   display: flex;
-  justify-content: space-between;
   gap: 8px;
+  justify-content: space-between;
   line-height: 20px;
 }
 .hs-line--sub {
@@ -583,8 +627,8 @@ function onVisibilityChange(): void {
 }
 .hs-v {
   overflow: hidden;
-  color: #e0e0e0;
   text-overflow: ellipsis;
+  color: #e0e0e0;
   white-space: nowrap;
 }
 .hs-muted {
@@ -601,9 +645,9 @@ function onVisibilityChange(): void {
   letter-spacing: 0.5px;
 }
 .hs-metric {
-  color: #4da3ff;
   font-size: 14px;
   font-weight: 600;
+  color: #4da3ff;
 }
 /* 时钟的手动刷新入口：面板里唯一走 SSH 的一节，给它一个按需重采的按钮。
    align-self 用 center 抵消 .hs-head 的 baseline（图标按基线对齐会偏下）。 */
@@ -612,11 +656,11 @@ function onVisibilityChange(): void {
   align-items: center;
   align-self: center;
   padding: 0;
+  font-size: 13px;
   color: #8a8a8a;
+  cursor: pointer;
   background: none;
   border: none;
-  cursor: pointer;
-  font-size: 13px;
 }
 .hs-refresh:hover:not(:disabled) {
   color: #4da3ff;
@@ -659,8 +703,8 @@ function onVisibilityChange(): void {
 }
 .hs-rates {
   display: flex;
-  justify-content: space-between;
   gap: 8px;
+  justify-content: space-between;
 }
 .hs-rate {
   display: flex;
@@ -674,12 +718,12 @@ function onVisibilityChange(): void {
   display: block;
   width: 100%;
   padding: 4px 0 0;
+  font-size: 12px;
+  color: #8a8a8a;
+  text-align: left;
+  cursor: pointer;
   background: none;
   border: none;
-  color: #8a8a8a;
-  cursor: pointer;
-  font-size: 12px;
-  text-align: left;
 }
 .hs-more:hover {
   color: #4da3ff;
@@ -690,21 +734,21 @@ function onVisibilityChange(): void {
 }
 .hs-list {
   max-height: 168px;
-  margin: 4px 0 0;
   padding: 0;
+  margin: 4px 0 0;
   overflow-y: auto;
   list-style: none;
 }
 .hs-list li {
   display: flex;
-  justify-content: space-between;
   gap: 8px;
+  justify-content: space-between;
   line-height: 18px;
 }
 .hs-name {
   overflow: hidden;
-  color: #bdbdbd;
   text-overflow: ellipsis;
+  color: #bdbdbd;
   white-space: nowrap;
 }
 .hs-num {
@@ -712,9 +756,9 @@ function onVisibilityChange(): void {
   color: #8a8a8a;
 }
 .hs-note {
-  color: #6f6f6f;
   font-size: 11px;
   line-height: 16px;
+  color: #6f6f6f;
 }
 .hs-note--warn {
   margin-top: 6px;
@@ -727,20 +771,20 @@ function onVisibilityChange(): void {
 }
 .hs-open {
   display: flex;
+  gap: 6px;
   align-items: center;
   justify-content: center;
-  gap: 6px;
   width: 100%;
   padding: 6px 0;
+  font-size: 12px;
+  color: #ccc;
+  cursor: pointer;
   background: #1f1f1f;
   border: 1px solid #333;
   border-radius: 4px;
-  color: #ccc;
-  cursor: pointer;
-  font-size: 12px;
 }
 .hs-open:hover {
-  border-color: #4da3ff;
   color: #4da3ff;
+  border-color: #4da3ff;
 }
 </style>

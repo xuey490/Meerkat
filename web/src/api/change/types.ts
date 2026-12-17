@@ -1,8 +1,8 @@
 /** 变更类型（与后端 change.KindXxx 一致） */
-export type ChangeKind = 'config' | 'package' | 'service' | 'account' | 'firewall' | 'cron';
+export type ChangeKind = "config" | "package" | "service" | "account" | "firewall" | "cron";
 
 /** 复核判定 */
-export type ChangeVerdict = 'normal' | 'unclear' | 'suspicious';
+export type ChangeVerdict = "normal" | "unclear" | "suspicious";
 
 /** 一条变更事实 */
 export interface ChangeEvent {

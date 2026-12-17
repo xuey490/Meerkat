@@ -122,7 +122,10 @@
           </el-table-column>
         </el-table>
       </template>
-      <el-empty v-else description="未检测到 Docker 数据，请检查该主机是否已部署 Docker 并启用 Telegraf docker 插件。" />
+      <el-empty
+        v-else
+        description="未检测到 Docker 数据，请检查该主机是否已部署 Docker 并启用 Telegraf docker 插件。"
+      />
     </el-card>
   </div>
 </template>
@@ -130,7 +133,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import type { EChartsCoreOption } from "echarts/core";
-import MonitorAPI, { type DockerContainerStat, type DockerSnapshot, type MetricPoint } from "@/api/monitor";
+import MonitorAPI, {
+  type DockerContainerStat,
+  type DockerSnapshot,
+  type MetricPoint,
+} from "@/api/monitor";
 import ECharts from "@/components/ECharts/index.vue";
 import { formatBinarySize, formatByteRate as formatByteRateUtil } from "@/utils/format";
 import { getCssVar } from "@/utils/theme";
@@ -205,7 +212,10 @@ function formatBinary(value: number): string {
 function colorWithAlpha(color: string, alpha: number): string {
   const value = color.trim();
   if (value.startsWith("#")) {
-    const hex = value.length === 4 ? `#${value[1]}${value[1]}${value[2]}${value[2]}${value[3]}${value[3]}` : value;
+    const hex =
+      value.length === 4
+        ? `#${value[1]}${value[1]}${value[2]}${value[2]}${value[3]}${value[3]}`
+        : value;
     const rgb = Number.parseInt(hex.slice(1), 16);
     return `rgba(${(rgb >> 16) & 255}, ${(rgb >> 8) & 255}, ${rgb & 255}, ${alpha})`;
   }
@@ -303,7 +313,9 @@ function lineOption(config: {
       borderWidth: 0,
       padding: [8, 12],
       valueFormatter: (value: unknown) =>
-        typeof value === "number" && config.valueFormatter ? config.valueFormatter(value) : String(value),
+        typeof value === "number" && config.valueFormatter
+          ? config.valueFormatter(value)
+          : String(value),
       extraCssText: "box-shadow: var(--el-box-shadow-light); border-radius: 6px;",
     },
     legend: {
@@ -371,7 +383,11 @@ function lineOption(config: {
 
 /* ---------- 图表构建 ---------- */
 
-const DOCKER_MEASUREMENTS = ["docker_container_cpu", "docker_container_mem", "docker_container_net"];
+const DOCKER_MEASUREMENTS = [
+  "docker_container_cpu",
+  "docker_container_mem",
+  "docker_container_net",
+];
 
 const cpuChartHasData = computed(() => {
   const points = chartMetrics.value["docker_container_cpu"] ?? [];
@@ -447,7 +463,8 @@ const netChartOption = computed<EChartsCoreOption>(() => {
   const tags = topTags(rxGrouped);
   const times = mergeTimes(...tags.map((t) => rxGrouped[t]), ...tags.map((t) => txGrouped[t]));
 
-  const series: Array<{ name: string; data: (number | null)[]; color: string; area?: boolean }> = [];
+  const series: Array<{ name: string; data: (number | null)[]; color: string; area?: boolean }> =
+    [];
   tags.forEach((tag, index) => {
     const color = paletteColor(index);
     series.push({
@@ -533,15 +550,15 @@ onMounted(() => {
 }
 
 .summary-card {
-  text-align: center;
   padding: 8px 4px;
+  text-align: center;
 }
 
 .summary-card__value {
   font-size: 24px;
   font-weight: 700;
-  color: var(--el-color-primary);
   line-height: 1.2;
+  color: var(--el-color-primary);
 }
 
 .summary-card__label {
@@ -562,10 +579,10 @@ onMounted(() => {
 
 .section-header {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .section-header__title {
@@ -583,10 +600,10 @@ onMounted(() => {
 }
 
 .chart-block__title {
+  margin-bottom: 8px;
   font-size: 13px;
   font-weight: 600;
   color: var(--el-text-color-primary);
-  margin-bottom: 8px;
 }
 
 .net-io {

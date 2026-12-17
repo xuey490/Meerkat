@@ -2,7 +2,12 @@
  * 事件中心的展示辅助：状态/等级/场景的中文标签与标签颜色映射。
  * 与后端 internal/eventcenter 的取值保持一致。
  */
-import type { EventIncident, EventSeverity, IncidentStatus, TriggerMode } from "@/api/eventcenter/types";
+import type {
+  EventIncident,
+  EventSeverity,
+  IncidentStatus,
+  TriggerMode,
+} from "@/api/eventcenter/types";
 
 /** severityTagType 等级 → el-tag 类型。 */
 export function severityTagType(severity: string): "danger" | "warning" | "info" | "success" {
@@ -38,7 +43,9 @@ export function statusText(status: string): string {
 }
 
 /** statusTagType 事件状态 → el-tag 类型。 */
-export function statusTagType(status: string): "danger" | "warning" | "info" | "success" | "primary" {
+export function statusTagType(
+  status: string
+): "danger" | "warning" | "info" | "success" | "primary" {
   switch (status) {
     case "open":
     case "awaiting_approval":

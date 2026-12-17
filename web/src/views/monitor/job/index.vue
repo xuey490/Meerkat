@@ -4,7 +4,12 @@
       <template #header>
         <div class="card-header">
           <span>计划任务管理</span>
-          <el-button v-hasPerm="'monitor:job:create'" type="primary" size="small" @click="openDialog()">
+          <el-button
+            v-hasPerm="'monitor:job:create'"
+            type="primary"
+            size="small"
+            @click="openDialog()"
+          >
             新增任务
           </el-button>
         </div>
@@ -12,7 +17,12 @@
 
       <el-form :model="searchForm" inline class="search-form">
         <el-form-item label="任务名称">
-          <el-input v-model="searchForm.keyword" placeholder="请输入任务名称" clearable style="width: 220px" />
+          <el-input
+            v-model="searchForm.keyword"
+            placeholder="请输入任务名称"
+            clearable
+            style="width: 220px"
+          />
         </el-form-item>
         <el-form-item>
           <el-button type="primary" @click="fetchData">查询</el-button>
@@ -23,7 +33,12 @@
       <el-table v-loading="loading" :data="list" stripe>
         <el-table-column prop="id" label="ID" width="70" />
         <el-table-column prop="name" label="任务名称" min-width="160" show-overflow-tooltip />
-        <el-table-column prop="invokeTarget" label="调用目标" min-width="160" show-overflow-tooltip />
+        <el-table-column
+          prop="invokeTarget"
+          label="调用目标"
+          min-width="160"
+          show-overflow-tooltip
+        />
         <el-table-column prop="cronExpression" label="Cron 表达式" width="140" />
         <el-table-column label="状态" width="90">
           <template #default="{ row }">
@@ -38,16 +53,24 @@
         </el-table-column>
         <el-table-column label="最近状态" width="95">
           <template #default="{ row }">
-            <el-tag v-if="(row as Job).lastStatus === 'success'" type="success" size="small">成功</el-tag>
-            <el-tag v-else-if="(row as Job).lastStatus === 'failed'" type="danger" size="small">失败</el-tag>
+            <el-tag v-if="(row as Job).lastStatus === 'success'" type="success" size="small">
+              成功
+            </el-tag>
+            <el-tag v-else-if="(row as Job).lastStatus === 'failed'" type="danger" size="small">
+              失败
+            </el-tag>
             <span v-else>—</span>
           </template>
         </el-table-column>
         <el-table-column label="报告" width="120">
           <template #default="{ row }">
             <template v-if="(row as Job).lastReport">
-              <el-button type="primary" size="small" link @click="openReport(row as Job)">打开</el-button>
-              <el-button type="primary" size="small" link @click="downloadReport(row as Job)">下载</el-button>
+              <el-button type="primary" size="small" link @click="openReport(row as Job)">
+                打开
+              </el-button>
+              <el-button type="primary" size="small" link @click="downloadReport(row as Job)">
+                下载
+              </el-button>
             </template>
             <span v-else>—</span>
           </template>
@@ -98,7 +121,12 @@
       />
     </el-card>
 
-    <el-dialog v-model="dialogVisible" :title="isEdit ? '编辑任务' : '新增任务'" width="800px" destroy-on-close>
+    <el-dialog
+      v-model="dialogVisible"
+      :title="isEdit ? '编辑任务' : '新增任务'"
+      width="800px"
+      destroy-on-close
+    >
       <el-form ref="formRef" :model="form" :rules="rules" label-width="120px">
         <el-form-item label="任务名称" prop="name">
           <el-input v-model="form.name" placeholder="请输入任务名称" />
@@ -126,7 +154,8 @@
           <el-form-item label="调用目标">
             <el-alert type="info" :closable="false" show-icon>
               <template #title>
-                调用目标固定为 aiAgentTask：按提示词驱动 AI 巡检纳管服务器，运行结束自动归档 HTML 报告（任务列表可打开/下载）。
+                调用目标固定为 aiAgentTask：按提示词驱动 AI 巡检纳管服务器，运行结束自动归档 HTML
+                报告（任务列表可打开/下载）。
               </template>
             </el-alert>
           </el-form-item>
@@ -145,8 +174,16 @@
                   :value="preset.label"
                 />
               </el-select>
-              <pre class="prompt-preset-text">{{ previewText || "选择预设后在此预览，点右侧按钮填入。" }}</pre>
-              <el-button size="small" type="primary" plain :disabled="!previewText" @click="fillPromptPreset">
+              <pre class="prompt-preset-text">{{
+                previewText || "选择预设后在此预览，点右侧按钮填入。"
+              }}</pre>
+              <el-button
+                size="small"
+                type="primary"
+                plain
+                :disabled="!previewText"
+                @click="fillPromptPreset"
+              >
                 填入下方提示词
               </el-button>
             </div>
@@ -160,11 +197,21 @@
             />
           </el-form-item>
           <el-form-item label="最大步数">
-            <el-input-number v-model="form.agentMaxSteps" :min="1" :max="50" controls-position="right" />
+            <el-input-number
+              v-model="form.agentMaxSteps"
+              :min="1"
+              :max="50"
+              controls-position="right"
+            />
             <div class="form-tip">单次巡检代理最多可调用工具的次数。</div>
           </el-form-item>
           <el-form-item label="超时（秒）">
-            <el-input-number v-model="form.agentTimeoutSeconds" :min="60" :max="3600" controls-position="right" />
+            <el-input-number
+              v-model="form.agentTimeoutSeconds"
+              :min="60"
+              :max="3600"
+              controls-position="right"
+            />
             <div class="form-tip">单次巡检的超时时间，超时后该次运行按失败处理。</div>
           </el-form-item>
         </template>
@@ -174,14 +221,20 @@
           <el-alert type="info" :closable="false" show-icon>
             <template #title>
               保留天数在「系统管理 → 系统配置」中维护：告警事件
-              <code>alert_retention_events_days</code>（默认 90 天）、已结束告警
-              <code>alert_retention_alerts_days</code>（默认 180 天）；填 0 表示该项不清理。
+              <code>alert_retention_events_days</code>
+              （默认 90 天）、已结束告警
+              <code>alert_retention_alerts_days</code>
+              （默认 180 天）；填 0 表示该项不清理。
             </template>
           </el-alert>
         </el-form-item>
         <el-form-item label="定时规则" prop="cronExpression">
           <el-space>
-            <el-select v-model="form.taskStyle" :style="{ width: '100px' }" @change="onTaskStyleChange">
+            <el-select
+              v-model="form.taskStyle"
+              :style="{ width: '100px' }"
+              @change="onTaskStyleChange"
+            >
               <el-option :value="1" label="每天" />
               <el-option :value="2" label="每小时" />
               <el-option :value="3" label="N小时" />
@@ -213,11 +266,7 @@
               />
               <span>日</span>
             </template>
-            <el-select
-              v-if="form.taskStyle === 6"
-              v-model="form.week"
-              :style="{ width: '100px' }"
-            >
+            <el-select v-if="form.taskStyle === 6" v-model="form.week" :style="{ width: '100px' }">
               <el-option :value="1" label="周一" />
               <el-option :value="2" label="周二" />
               <el-option :value="3" label="周三" />
@@ -343,7 +392,7 @@ const PROMPT_PRESETS = [
 用 query_alerts 查看当前活动告警；
 用 agents_security 检查各主机安全基线得分与未通过项。
 对异常主机给出具体证据（指标值/告警/基线项），按严重程度排序。
-最后按四段结构输出：问题环节、证据（事实）、推断（置信度）、下一步与证据缺口（附可复制的整改命令）。`
+最后按四段结构输出：问题环节、证据（事实）、推断（置信度）、下一步与证据缺口（附可复制的整改命令）。`,
   },
   {
     label: "安全专项巡检",
@@ -352,7 +401,7 @@ const PROMPT_PRESETS = [
 用 agents_security 检查各纳管主机的基线得分与未通过项；
 结合 query_alerts 里的活动告警，指出安全与告警的关联风险。
 对评分较低或有未通过项的主机，逐条给出整改命令。
-最后按四段结构输出：问题环节、证据（事实）、推断（置信度）、下一步与证据缺口。`
+最后按四段结构输出：问题环节、证据（事实）、推断（置信度）、下一步与证据缺口。`,
   },
   {
     label: "磁盘容量巡检",
@@ -360,7 +409,7 @@ const PROMPT_PRESETS = [
 先用 list_agents 列出主机，再用 query_metrics（measurement=disk）逐台查看
 最近 24 小时磁盘使用率趋势；对使用率最高或增长最快的主机，
 用 query_alerts 确认是否已有磁盘告警，给出清理建议与可复制的命令。
-最后按四段结构输出：问题环节、证据（事实）、推断（置信度）、下一步与证据缺口。`
+最后按四段结构输出：问题环节、证据（事实）、推断（置信度）、下一步与证据缺口。`,
   },
   {
     label: "服务健康巡检",
@@ -368,7 +417,7 @@ const PROMPT_PRESETS = [
 用 list_agents 列出在线主机，再用 query_services 逐台查看服务/端口探测状态；
 对 fail 状态的服务，结合 query_metrics（measurement=cpu/mem）与 query_alerts
 判断是资源耗尽还是服务本身故障，给出排查步骤与恢复命令。
-最后按四段结构输出：问题环节、证据（事实）、推断（置信度）、下一步与证据缺口。`
+最后按四段结构输出：问题环节、证据（事实）、推断（置信度）、下一步与证据缺口。`,
   },
   {
     label: "告警异常复盘",
@@ -377,8 +426,8 @@ const PROMPT_PRESETS = [
 对每条告警，用 query_metrics 拉取相关主机最近 2~6 小时的指标趋势，
 判断告警是突增还是缓慢恶化、是否已接近自动恢复。
 输出一份复盘结论：哪些告警需要立即人工介入、哪些可以等待自动恢复、
-各自的依据与建议操作。最后按四段结构输出：问题环节、证据（事实）、推断（置信度）、下一步与证据缺口。`
-  }
+各自的依据与建议操作。最后按四段结构输出：问题环节、证据（事实）、推断（置信度）、下一步与证据缺口。`,
+  },
 ];
 
 /** selectedPreset 当前选中的预设名；previewText 对应的提示词预览。 */
@@ -477,21 +526,39 @@ function onTaskStyleChange() {
   // 切换规则类型时重置默认值
   switch (form.taskStyle) {
     case 1:
-      form.hour = 2; form.minute = 0; break;
+      form.hour = 2;
+      form.minute = 0;
+      break;
     case 2:
-      form.hour = 0; form.minute = 0; break;
+      form.hour = 0;
+      form.minute = 0;
+      break;
     case 3:
-      form.hour = 1; form.minute = 0; break;
+      form.hour = 1;
+      form.minute = 0;
+      break;
     case 4:
-      form.minute = 5; break;
+      form.minute = 5;
+      break;
     case 5:
-      form.second = 30; break;
+      form.second = 30;
+      break;
     case 6:
-      form.week = 1; form.hour = 2; form.minute = 0; break;
+      form.week = 1;
+      form.hour = 2;
+      form.minute = 0;
+      break;
     case 7:
-      form.day = 1; form.hour = 2; form.minute = 0; break;
+      form.day = 1;
+      form.hour = 2;
+      form.minute = 0;
+      break;
     case 8:
-      form.month = 1; form.day = 1; form.hour = 2; form.minute = 0; break;
+      form.month = 1;
+      form.day = 1;
+      form.hour = 2;
+      form.minute = 0;
+      break;
   }
 }
 
@@ -559,32 +626,85 @@ function parseCronExpression(expr: string) {
   const [sec, min, hour, day, month, week] = parts;
 
   // 尝试识别规则类型
-  if (sec === "0" && min === "0" && hour === "0/*" && day === "*" && month === "*" && week === "?") {
+  if (
+    sec === "0" &&
+    min === "0" &&
+    hour === "0/*" &&
+    day === "*" &&
+    month === "*" &&
+    week === "?"
+  ) {
     form.taskStyle = 3;
     form.hour = extractNumber(hour) || 1;
-  } else if (sec === "0" && min.startsWith("0/") && hour === "*" && day === "*" && month === "*" && week === "?") {
+  } else if (
+    sec === "0" &&
+    min.startsWith("0/") &&
+    hour === "*" &&
+    day === "*" &&
+    month === "*" &&
+    week === "?"
+  ) {
     form.taskStyle = 4;
     form.minute = extractNumber(min) || 5;
-  } else if (sec.startsWith("0/") && min === "*" && hour === "*" && day === "*" && month === "*" && week === "?") {
+  } else if (
+    sec.startsWith("0/") &&
+    min === "*" &&
+    hour === "*" &&
+    day === "*" &&
+    month === "*" &&
+    week === "?"
+  ) {
     form.taskStyle = 5;
     form.second = extractNumber(sec) || 30;
-  } else if (sec === "0" && min === "0" && hour === "0" && day === "?" && month === "*" && week !== "?" && week !== "*") {
+  } else if (
+    sec === "0" &&
+    min === "0" &&
+    hour === "0" &&
+    day === "?" &&
+    month === "*" &&
+    week !== "?" &&
+    week !== "*"
+  ) {
     form.taskStyle = 6;
     form.week = Number.parseInt(week) || 1;
     form.hour = 0;
     form.minute = 0;
-  } else if (sec === "0" && min === "0" && hour === "0" && day !== "?" && day !== "*" && month === "*" && week === "?") {
+  } else if (
+    sec === "0" &&
+    min === "0" &&
+    hour === "0" &&
+    day !== "?" &&
+    day !== "*" &&
+    month === "*" &&
+    week === "?"
+  ) {
     form.taskStyle = 7;
     form.day = Number.parseInt(day) || 1;
     form.hour = 0;
     form.minute = 0;
-  } else if (sec === "0" && min === "0" && hour === "0" && day !== "?" && day !== "*" && month !== "*" && month !== "?" && week === "?") {
+  } else if (
+    sec === "0" &&
+    min === "0" &&
+    hour === "0" &&
+    day !== "?" &&
+    day !== "*" &&
+    month !== "*" &&
+    month !== "?" &&
+    week === "?"
+  ) {
     form.taskStyle = 8;
     form.month = Number.parseInt(month) || 1;
     form.day = Number.parseInt(day) || 1;
     form.hour = 0;
     form.minute = 0;
-  } else if (sec === "0" && min === "0" && hour === "0" && day === "*" && month === "*" && week === "?") {
+  } else if (
+    sec === "0" &&
+    min === "0" &&
+    hour === "0" &&
+    day === "*" &&
+    month === "*" &&
+    week === "?"
+  ) {
     form.taskStyle = 2;
     form.hour = 0;
     form.minute = 0;
@@ -702,30 +822,30 @@ onMounted(fetchData);
   width: 100%;
 }
 .prompt-preset-text {
-  margin: 0 0 8px;
   padding: 10px 12px;
-  background: var(--el-fill-color-light);
-  border-radius: 4px;
+  margin: 0 0 8px;
   font-size: 12px;
   line-height: 1.7;
-  white-space: pre-wrap;
-  word-break: break-all;
   color: var(--el-text-color-regular);
+  word-break: break-all;
+  white-space: pre-wrap;
+  background: var(--el-fill-color-light);
+  border-radius: 4px;
 }
 .monitor-page {
   padding: 20px;
 }
 .card-header {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  justify-content: space-between;
 }
 .search-form {
   margin-bottom: 16px;
 }
 .pagination {
-  margin-top: 16px;
   justify-content: flex-end;
+  margin-top: 16px;
 }
 .form-tip {
   width: 100%;

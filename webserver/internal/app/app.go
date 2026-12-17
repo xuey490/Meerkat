@@ -99,6 +99,10 @@ type App struct {
 
 // New 构建 App：打开两套数据库、执行权限库迁移与种子、装配服务与路由。
 //
+// 拆分说明（评审 P2-2）：原 330 行函数按启动阶段拆为语义化子构建函数，
+// 本函数只保留顺序编排；各阶段的失败语义（刷盘后返回 / Close 后返回）
+// 与拆分前逐行一致，不改变任何初始化顺序。
+//
 // 参数 Parameters:
 //   - cfg (Config): 已规范化的配置。
 //
@@ -111,48 +115,16 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	// 备份目录随启动创建：计划任务的备份产物落在这里，缺目录会导致备份失败。
-	if err := os.MkdirAll(cfg.BackupDir, 0o755); err != nil {
-		_ = zapLog.Sync()
-		return nil, err
-	}
-	// 附件目录随启动创建，避免首次上传时因目录缺失失败。
-	if err := os.MkdirAll(cfg.Upload.Dir, 0o755); err != nil {
-		_ = zapLog.Sync()
-		return nil, err
-	}
-	// 会话录像目录随启动创建；转绝对路径，避免进程工作目录变化导致录像丢失。
-	recordingDir, err := filepath.Abs(cfg.Remote.RecordingDir)
+	// 备份 / 附件 / 会话录像目录随启动创建；录像目录转绝对路径，
+	// 避免进程工作目录变化导致录像丢失。
+	recordingDir, err := prepareRuntimeDirs(cfg, zapLog)
 	if err != nil {
-		_ = zapLog.Sync()
-		return nil, err
-	}
-	if err := os.MkdirAll(recordingDir, 0o755); err != nil {
-		_ = zapLog.Sync()
 		return nil, err
 	}
 	// 权限库与监控库同属一个 PostgreSQL 实例（同一 database，靠表名前缀区分），
 	// 但仍保留两个独立的 gorm.DB：连接池可各自调优，将来要物理分离只需改配置。
-	webDB, err := gorm.Open(postgres.Open(postgresDSN(cfg.Postgres)), &gorm.Config{Logger: gormLogger()})
+	webDB, monitorDB, err := openDatabases(cfg, zapLog)
 	if err != nil {
-		_ = zapLog.Sync()
-		return nil, err
-	}
-	webSQLDB, err := webDB.DB()
-	if err != nil {
-		_ = zapLog.Sync()
-		return nil, err
-	}
-	// 并发不再被锁死：原 SQLite 实现把连接数限制为 1，所有请求串行排队，
-	// 并发一高就撞 busy_timeout 报 database is locked。PostgreSQL 支持真正的并发连接，
-	// 这里按配置放开连接池（默认 20 个连接 / 5 个空闲 / 1800s 存活）。
-	webSQLDB.SetMaxOpenConns(cfg.Postgres.MaxOpenConns)
-	webSQLDB.SetMaxIdleConns(cfg.Postgres.MaxIdleConns)
-	webSQLDB.SetConnMaxLifetime(time.Duration(cfg.Postgres.ConnMaxLifetimeSeconds) * time.Second)
-
-	monitorDB, err := gorm.Open(postgres.Open(postgresDSN(cfg.Postgres)), &gorm.Config{Logger: gormLogger()})
-	if err != nil {
-		_ = zapLog.Sync()
 		return nil, err
 	}
 
@@ -165,6 +137,138 @@ func New(cfg Config) (*App, error) {
 		events:    eventhub.New(),
 		monitor:   monitor.New(monitorDB, influxdb2.NewClient(cfg.Influx.URL, cfg.Influx.Token), cfg.Influx.Organization, cfg.Influx.Bucket),
 	}
+	// 远程运维、批量管理与计划任务服务（SSH 主机密钥 TOFU 策略在此装配）。
+	// 本阶段失败不回收资源：与拆分前一致，尚无已启动的后台协程需要停止。
+	sshHostPins, err := app.setupRemoteAndJobs(recordingDir, zapLog)
+	if err != nil {
+		return nil, err
+	}
+	// 数据库迁移与远程桌面遗留会话修正（幂等；失败则启动失败，由本函数 Close）。
+	if err := app.runStartupMigrations(zapLog); err != nil {
+		app.Close()
+		return nil, err
+	}
+	// 主机安全中心、AI 服务与终端 AI 助手依赖注入。
+	if err := app.setupSecurityAndAI(); err != nil {
+		app.Close()
+		return nil, err
+	}
+	if err := app.jobSvc.Start(); err != nil {
+		app.Close()
+		return nil, err
+	}
+	// 资源告警评估与告警通知渠道（评估协程常驻）。
+	alertService, err := app.setupResourceAlerts()
+	if err != nil {
+		app.Close()
+		return nil, err
+	}
+	// 事件中心（感知管线与后台循环随 RunEventCenter 启动）。
+	if err := app.setupEventCenter(sshHostPins); err != nil {
+		app.Close()
+		return nil, err
+	}
+	// 变更感知事实层，及其与事件中心 / AI 工具的接线。
+	if err := app.setupChangeTracking(); err != nil {
+		app.Close()
+		return nil, err
+	}
+	// 告警 AI 分析：把告警详情（归因快照 + 状态流转）映射成 AI 服务的分析上下文。
+	// 放在 alertService 建好之后，因为 WireChat 时告警服务还不存在，没法并进 ChatDeps。
+	app.wireAlertAnalysis(alertService)
+	// 放在 migrate 之后：此后的 New 无错误返回路径，避免清理协程泄漏。
+	// 验证码、业务缓存、IP 归属地查询器与 HTTP 路由装配。
+	app.setupRuntimeStores()
+	return app, nil
+}
+
+// prepareRuntimeDirs 创建备份、附件与会话录像目录，返回录像目录的绝对路径。
+//
+// 失败时先刷盘日志再返回（与拆分前一致：此时 zap 缓冲可能尚有未落盘内容）。
+//
+// 参数 Parameters:
+//   - cfg (Config): 已规范化的配置。
+//   - zapLog (*zap.Logger): 已装配的日志器。
+//
+// 返回 Returns:
+//   - recordingDir (string): 会话录像目录绝对路径。
+//   - err (error): 任一目录创建失败时返回非 nil。
+func prepareRuntimeDirs(cfg Config, zapLog *zap.Logger) (string, error) {
+	// 备份目录随启动创建：计划任务的备份产物落在这里，缺目录会导致备份失败。
+	if err := os.MkdirAll(cfg.BackupDir, 0o755); err != nil {
+		_ = zapLog.Sync()
+		return "", err
+	}
+	// 附件目录随启动创建，避免首次上传时因目录缺失失败。
+	if err := os.MkdirAll(cfg.Upload.Dir, 0o755); err != nil {
+		_ = zapLog.Sync()
+		return "", err
+	}
+	// 会话录像目录随启动创建；转绝对路径，避免进程工作目录变化导致录像丢失。
+	recordingDir, err := filepath.Abs(cfg.Remote.RecordingDir)
+	if err != nil {
+		_ = zapLog.Sync()
+		return "", err
+	}
+	if err := os.MkdirAll(recordingDir, 0o755); err != nil {
+		_ = zapLog.Sync()
+		return "", err
+	}
+	return recordingDir, nil
+}
+
+// openDatabases 打开权限库与监控库两个 gorm 会话，并按配置设置权限库连接池。
+//
+// 参数 Parameters:
+//   - cfg (Config): 已规范化的配置。
+//   - zapLog (*zap.Logger): 已装配的日志器。
+//
+// 返回 Returns:
+//   - webDB (*gorm.DB): 权限库会话（sa_system_*，已配置连接池）。
+//   - monitorDB (*gorm.DB): 监控库会话（agents/alerts/...）。
+//   - err (error): 打开失败时返回非 nil。
+func openDatabases(cfg Config, zapLog *zap.Logger) (*gorm.DB, *gorm.DB, error) {
+	webDB, err := gorm.Open(postgres.Open(postgresDSN(cfg.Postgres)), &gorm.Config{Logger: gormLogger()})
+	if err != nil {
+		_ = zapLog.Sync()
+		return nil, nil, err
+	}
+	webSQLDB, err := webDB.DB()
+	if err != nil {
+		_ = zapLog.Sync()
+		return nil, nil, err
+	}
+	// 并发不再被锁死：原 SQLite 实现把连接数限制为 1，所有请求串行排队，
+	// 并发一高就撞 busy_timeout 报 database is locked。PostgreSQL 支持真正的并发连接，
+	// 这里按配置放开连接池（默认 20 个连接 / 5 个空闲 / 1800s 存活）。
+	webSQLDB.SetMaxOpenConns(cfg.Postgres.MaxOpenConns)
+	webSQLDB.SetMaxIdleConns(cfg.Postgres.MaxIdleConns)
+	webSQLDB.SetConnMaxLifetime(time.Duration(cfg.Postgres.ConnMaxLifetimeSeconds) * time.Second)
+
+	monitorDB, err := gorm.Open(postgres.Open(postgresDSN(cfg.Postgres)), &gorm.Config{Logger: gormLogger()})
+	if err != nil {
+		_ = zapLog.Sync()
+		return nil, nil, err
+	}
+	return webDB, monitorDB, nil
+}
+
+// setupRemoteAndJobs 装配远程运维（SSH 终端 / RDP / VNC）、批量管理与计划任务服务。
+//
+// 返回 SSH 主机密钥 TOFU 的指纹记录器：事件中心处置执行器复用同一份
+// （五处 SSH 连接点共用同一份指纹记录与策略）。
+//
+// 与拆分前一致：本阶段的失败路径只刷盘返回，不调用 Close。
+//
+// 参数 Parameters:
+//   - recordingDir (string): 会话录像目录绝对路径。
+//   - zapLog (*zap.Logger): 已装配的日志器。
+//
+// 返回 Returns:
+//   - sshHostPins (*remote.SSHHostPins): 主机指纹记录器；insecure 策略下为 nil。
+//   - err (error): 装配失败时返回非 nil。
+func (a *App) setupRemoteAndJobs(recordingDir string, zapLog *zap.Logger) (*remote.SSHHostPins, error) {
+	cfg := a.cfg
 	// 远程运维服务：SSH 终端与会话审计 + RDP/VNC 远程桌面。
 	// VNC 支持两种承载：native（内置 RFB 直连目标机，无需 guacd，默认）与 guacd；
 	// RDP 始终经 guacd。远程桌面未启用时 guac.Client 为 nil，相关入口对前端隐藏。
@@ -202,44 +306,53 @@ func New(cfg Config) (*App, error) {
 			cfg.Guac.RecordingDirInGuacd,
 		)
 	}
-	app.remote = remote.New(monitorDB, cfg.Remote.SecretKey, recordingDir, guacOptions)
+	a.remote = remote.New(a.monitorDB, cfg.Remote.SecretKey, recordingDir, guacOptions)
 	// SSH 主机密钥策略注入：pins 为 nil 即 insecure（不校验）。
-	app.remote.SetSSHHostPins(sshHostPins)
+	a.remote.SetSSHHostPins(sshHostPins)
 	// Agent 主机控制通道（SSH 未配置时的降级路径）：经 Collector 管理 API 桥接到 Agent 本机。
-	app.remote.SetAgentControl(remote.NewAgentControlClient(
+	a.remote.SetAgentControl(remote.NewAgentControlClient(
 		cfg.Collector.AdminURL, cfg.Collector.InsecureTLS, cfg.Collector.TimeoutSeconds, cfg.Collector.AdminToken))
 	// 批量管理服务：复用 remote 的 SSH / Agent 控制通道路由。
-	app.batch = batch.New(monitorDB, app.remote)
-	app.jobSvc = job.New(monitorDB, webDB, cfg.Influx.URL, cfg.Influx.Token, cfg.Influx.Organization, cfg.Influx.Bucket,
+	a.batch = batch.New(a.monitorDB, a.remote)
+	a.jobSvc = job.New(a.monitorDB, a.webDB, cfg.Influx.URL, cfg.Influx.Token, cfg.Influx.Organization, cfg.Influx.Bucket,
 		cfg.BackupDir, job.PostgresConfig{
 			Host: cfg.Postgres.Host, Port: cfg.Postgres.Port, User: cfg.Postgres.User,
 			Password: cfg.Postgres.Password, Database: cfg.Postgres.Database, SSLMode: cfg.Postgres.SSLMode,
 		})
-	if err := app.migrate(); err != nil {
-		app.Close()
-		return nil, err
+	return sshHostPins, nil
+}
+
+// runStartupMigrations 执行权限库与监控库各模块的幂等迁移，修正遗留的远程桌面会话，
+// 并注册录像保留清理任务。任一迁移失败即返回错误（调用方负责 Close 后启动失败）。
+//
+// 参数 Parameters:
+//   - zapLog (*zap.Logger): 已装配的日志器。
+//
+// 返回 Returns:
+//   - err (error): 任一迁移失败时返回非 nil。
+func (a *App) runStartupMigrations(zapLog *zap.Logger) error {
+	if err := a.migrate(); err != nil {
+		return err
 	}
 	// 监控库上的远程运维表迁移（幂等；监控库已连接，失败则启动失败）。
-	if err := app.remote.Migrate(); err != nil {
-		app.Close()
-		return nil, err
+	if err := a.remote.Migrate(); err != nil {
+		return err
 	}
 	// 批量管理表迁移（幂等；同时把上次异常退出遗留的 running 任务标记为失败）。
-	if err := app.batch.Migrate(); err != nil {
-		app.Close()
-		return nil, err
+	if err := a.batch.Migrate(); err != nil {
+		return err
 	}
 	// 远程桌面对账：进程被强杀时 defer 不会执行，会把会话永久留在 active，
 	// 让审计列表看起来永远有会话在进行中。启动时修正一次。
-	if affected, err := app.remote.ReconcileOrphanSessions(); err != nil {
+	if affected, err := a.remote.ReconcileOrphanSessions(); err != nil {
 		zapLog.Warn("修正遗留的远程桌面会话失败", zap.Error(err))
 	} else if affected > 0 {
 		zapLog.Info("已修正遗留的远程桌面会话", zap.Int64("count", affected))
 	}
 	// 远程桌面录像的保留清理：需要访问 remote 服务，因此在装配阶段以闭包注册。
 	// 对应 sa_job 里 invoke_target = cleanGuacRecordings 的记录（可在「计划任务」页配置周期）。
-	app.jobSvc.RegisterTask("cleanGuacRecordings", func(_ context.Context, _ *job.Service) (string, error) {
-		removed, err := app.remote.CleanupRecordings(cfg.Guac.RetentionDays)
+	a.jobSvc.RegisterTask("cleanGuacRecordings", func(_ context.Context, _ *job.Service) (string, error) {
+		removed, err := a.remote.CleanupRecordings(a.cfg.Guac.RetentionDays)
 		if err != nil {
 			return "", err
 		}
@@ -248,138 +361,167 @@ func New(cfg Config) (*App, error) {
 		}
 		return fmt.Sprintf("已清理过期远程桌面录像 %d 个", removed), nil
 	})
-	if err := app.jobSvc.Migrate(); err != nil {
-		app.Close()
-		return nil, err
+	if err := a.jobSvc.Migrate(); err != nil {
+		return err
 	}
+	return nil
+}
+
+// setupSecurityAndAI 装配 AI 服务与主机安全中心，并注入终端 AI 助手的平台依赖。
+//
+// 参数 Parameters:
+//   - err (error): 任一模块迁移失败时返回非 nil。
+func (a *App) setupSecurityAndAI() error {
+	cfg := a.cfg
 	// AI 服务：大模型服务商配置与助手设置（表建在权限库；密钥加密与 remote 同源）。
-	app.aiSvc = ai.New(webDB, cfg.Remote.SecretKey)
-	if err := app.aiSvc.Migrate(); err != nil {
-		app.Close()
-		return nil, err
+	a.aiSvc = ai.New(a.webDB, cfg.Remote.SecretKey)
+	if err := a.aiSvc.Migrate(); err != nil {
+		return err
 	}
 	// 主机安全中心：表建在监控库，后台巡检循环随 RunSecurityLoop 启动。
-	app.securitySvc = securitysvc.New(monitorDB, securitysvc.Options{
+	a.securitySvc = securitysvc.New(a.monitorDB, securitysvc.Options{
 		PanelPort: panelPortFromAddr(cfg.HTTPAddress),
 		DataDir:   cfg.ReportsDir,
 	})
-	if err := app.securitySvc.Migrate(); err != nil {
-		app.Close()
-		return nil, err
+	if err := a.securitySvc.Migrate(); err != nil {
+		return err
 	}
 	// 远程扫描触发客户端（未配置 collector.admin_url 时为 nil，端点明确提示）。
-	app.scanTrigger = newScanTrigger(cfg.Collector.AdminURL, cfg.Collector.InsecureTLS, cfg.Collector.TimeoutSeconds)
+	a.scanTrigger = newScanTrigger(cfg.Collector.AdminURL, cfg.Collector.InsecureTLS, cfg.Collector.TimeoutSeconds)
 	// AI 报告归档目录。
-	app.aiSvc.SetReportsDir(cfg.ReportsDir)
+	a.aiSvc.SetReportsDir(cfg.ReportsDir)
 	// AI 巡检任务运行器：job 服务经闭包调用 AI 无人值守巡检（批次 1c）。
-	registerAgentRunner(app.jobSvc, app.aiSvc)
+	registerAgentRunner(a.jobSvc, a.aiSvc)
 	// 终端 AI 助手：注入平台依赖（SSH 终端注册表 + 监控查询 + VNC 截图/操作）。
 	// DataDirs 是平台自身落盘目录的集合，L3 护栏据此启用面板自保护。
-	app.aiSvc.WireChat(ai.ChatDeps{
-		Remote:   app.remote,
-		Monitor:  app.monitor,
+	a.aiSvc.WireChat(ai.ChatDeps{
+		Remote:   a.remote,
+		Monitor:  a.monitor,
 		DataDirs: platformDataDirs(cfg),
 		SecurityStatus: func() (string, error) {
-			return app.securitySvc.SecurityStatusMarkdown(context.Background())
+			return a.securitySvc.SecurityStatusMarkdown(context.Background())
 		},
 		AgentsSecurity: func() (string, error) {
-			return app.securitySvc.AgentsSecuritySummary(context.Background())
+			return a.securitySvc.AgentsSecuritySummary(context.Background())
 		},
 		DesktopScreenshot: func(sessionID uint) ([]byte, int, int, error) {
-			ai, ok := app.remote.VNCSessionByID(sessionID)
+			session, ok := a.remote.VNCSessionByID(sessionID)
 			if !ok {
 				return nil, 0, 0, fmt.Errorf("VNC 会话不可用或已断开")
 			}
-			return ai.ScreenshotPNG()
+			return session.ScreenshotPNG()
 		},
 		DesktopAct: func(sessionID uint, action, text, key string, x, y int) error {
-			handle, ok := app.remote.VNCSessionByID(sessionID)
+			handle, ok := a.remote.VNCSessionByID(sessionID)
 			if !ok {
 				return fmt.Errorf("VNC 会话不可用或已断开")
 			}
 			return ai.RunDesktopAct(handle, action, text, key, x, y)
 		},
 	})
-	if err := app.jobSvc.Start(); err != nil {
-		app.Close()
+	return nil
+}
+
+// setupResourceAlerts 装配资源告警评估与告警通知渠道（评估协程常驻）。
+//
+// 参数 Parameters:
+//
+// 返回 Returns:
+//   - alertService (*resourcealert.Service): 资源告警评估服务（告警 AI 分析接线用）。
+//   - err (error): 任一迁移失败时返回非 nil。
+func (a *App) setupResourceAlerts() (*resourcealert.Service, error) {
+	cfg := a.cfg
+	// 资源告警：规则表与告警表建在监控库上（与 collector 同库），评估协程常驻。
+	alertStore := resourcealert.NewStore(a.monitorDB)
+	alertService, err := resourcealert.New(alertStore, a.influx,
+		cfg.Influx.Organization, cfg.Influx.Bucket, a.events, cfg.Alert.ToOptions(), slog.Default())
+	if err != nil {
 		return nil, err
 	}
-	// 资源告警：规则表与告警表建在监控库上（与 collector 同库），评估协程常驻。
-	alertStore := resourcealert.NewStore(monitorDB)
-	alertService, alertErr := resourcealert.New(alertStore, app.influx,
-		cfg.Influx.Organization, cfg.Influx.Bucket, app.events, cfg.Alert.ToOptions(), slog.Default())
-	if alertErr != nil {
-		app.Close()
-		return nil, alertErr
-	}
-	app.resourceAlert = alertService
-	if err := app.resourceAlert.Migrate(); err != nil {
-		app.Close()
+	a.resourceAlert = alertService
+	if err := a.resourceAlert.Migrate(); err != nil {
 		return nil, err
 	}
 	// 告警通知：渠道表与发送日志建在监控库（与告警同库，便于一次查询拿到「告警 + 发了没」）。
 	// 凭据加密密钥复用 remote.secret_key（未配置时回退 jwt.secret），与 SSH 凭据同一套。
-	notifyStore := notify.NewStore(monitorDB)
+	notifyStore := notify.NewStore(a.monitorDB)
 	if err := notifyStore.Migrate(); err != nil {
-		app.Close()
 		return nil, err
 	}
-	app.alertNotify = notify.New(notifyStore, notify.Options{SecretKey: cfg.Remote.SecretKey}, slog.Default())
-	app.resourceAlert.SetNotifier(app.alertNotify)
-	app.resourceAlert.Start()
+	a.alertNotify = notify.New(notifyStore, notify.Options{SecretKey: cfg.Remote.SecretKey}, slog.Default())
+	a.resourceAlert.SetNotifier(a.alertNotify)
+	a.resourceAlert.Start()
+	return alertService, nil
+}
+
+// setupEventCenter 装配事件中心，并把 SSH 主机指纹记录复用给处置执行器。
+//
+// 参数 Parameters:
+//   - sshHostPins (*remote.SSHHostPins): 主机指纹记录器；insecure 策略下为 nil（不注入）。
+//
+// 返回 Returns:
+//   - err (error): 迁移失败时返回非 nil。
+func (a *App) setupEventCenter(sshHostPins *remote.SSHHostPins) error {
 	// 事件中心：ec_* 表建在监控库，审批镜像读权限库，处置动作经 remote 的 SSH 凭据。
 	// 感知管线（总线/聚合/策略引擎）与后台循环随 RunEventCenter 启动。
-	app.eventCenter = eventcenter.New(monitorDB, webDB, eventcenter.Options{
+	a.eventCenter = eventcenter.New(a.monitorDB, a.webDB, eventcenter.Options{
 		Enabled:   true,
 		Learning:  false,
-		Creds:     app.remote,
-		AgentExec: app.remote,
+		Creds:     a.remote,
+		AgentExec: a.remote,
 	})
 	// 事件中心处置动作的 SSH 连接复用同一份主机指纹记录（TOFU，评审 P1-4）；
 	// insecure 策略下 sshHostPins 为 nil，不注入即保留旧行为（不校验）。
-	if app.eventCenter.Exec != nil && sshHostPins != nil {
-		app.eventCenter.Exec.SetHostKeyCallback(sshHostPins.HostKeyCallback())
+	if a.eventCenter.Exec != nil && sshHostPins != nil {
+		a.eventCenter.Exec.SetHostKeyCallback(sshHostPins.HostKeyCallback())
 	}
-	if err := eventcenter.Migrate(monitorDB); err != nil {
-		app.Close()
-		return nil, err
+	if err := eventcenter.Migrate(a.monitorDB); err != nil {
+		return err
 	}
-	app.eventCenter.SyncEngineSettings()
+	a.eventCenter.SyncEngineSettings()
+	return nil
+}
+
+// setupChangeTracking 装配变更感知事实层（7+1 张 change_* 表），
+// 并接线事件中心的信号分发、攻击链关联与变更类只读 AI 工具。
+//
+// 返回 Returns:
+//   - err (error): 构建或迁移失败时返回非 nil。
+func (a *App) setupChangeTracking() error {
+	cfg := a.cfg
 	// 变更感知：事实层建在监控库（与告警、事件中心同库，便于一次查询拿到
 	// 「变更 → 复核 → 关联事件」）。7+1 张 change_* 表由 Migrate 幂等创建。
 	var restoreRemote func(change.RestoreSpec, change.ChangeEvent, change.ChangeSnapshot) (change.RestoreResult, error)
 	if restorer := newChangeRestorePusher(cfg.Collector.AdminURL, cfg.Collector.InsecureTLS, cfg.Collector.TimeoutSeconds); restorer != nil {
 		restoreRemote = restorer.Restore
 	}
-	changeSvc, changeErr := change.New(monitorDB, change.Options{
+	changeSvc, err := change.New(a.monitorDB, change.Options{
 		DataDir:             changeDataRoot(cfg),
 		DiffQuotaBytes:      change.DefaultDiffQuotaBytes,
-		Incidents:           &changeIncidentCounter{db: monitorDB},
-		IncidentFinder:      &changeIncidentFinder{db: monitorDB},
-		Metrics:             &changeMetricSource{monitor: app.monitor, db: monitorDB},
+		Incidents:           &changeIncidentCounter{db: a.monitorDB},
+		IncidentFinder:      &changeIncidentFinder{db: a.monitorDB},
+		Metrics:             &changeMetricSource{monitor: a.monitor, db: a.monitorDB},
 		MaintenanceInterval: 6 * time.Hour,
 		RestoreRemote:       restoreRemote,
 		Logger:              slog.Default(),
 	})
-	if changeErr != nil {
-		app.Close()
-		return nil, changeErr
+	if err != nil {
+		return err
 	}
 	if err := changeSvc.Migrate(); err != nil {
-		app.Close()
-		return nil, err
+		return err
 	}
-	app.changeSvc = changeSvc
-	if pusher := newChangeSettingsPusher(cfg.Collector.AdminURL, cfg.Collector.InsecureTLS, cfg.Collector.TimeoutSeconds, monitorDB); pusher != nil {
-		app.pushChangeSettings = pusher.Push
+	a.changeSvc = changeSvc
+	if pusher := newChangeSettingsPusher(cfg.Collector.AdminURL, cfg.Collector.InsecureTLS, cfg.Collector.TimeoutSeconds, a.monitorDB); pusher != nil {
+		a.pushChangeSettings = pusher.Push
 	}
 	// 订阅事件中心的感知队列：变更信号在读干时分发一份给事实层。
 	// 不让 change 自己读队列，是因为 drainQueue 读完即删，双消费者会互相抢数据。
-	app.eventCenter.SetChangeSink(newChangeSink(changeSvc))
+	a.eventCenter.SetChangeSink(newChangeSink(changeSvc))
 	// 攻击链关联：可疑变更（复核 suspicious + 持久化路径）在链上已有 execution/c2
 	// 时可作为 persistence 阶段并入（对齐 OpsMini 的「已并入攻击链」）。
-	if app.eventCenter.Camp != nil {
-		app.eventCenter.Camp.ChangeStage = func(inc eventcenter.Incident) (string, bool) {
+	if a.eventCenter.Camp != nil {
+		a.eventCenter.Camp.ChangeStage = func(inc eventcenter.Incident) (string, bool) {
 			if inc.Family != eventcenter.FamilyChange || strings.TrimSpace(inc.Subject) == "" {
 				return "", false
 			}
@@ -395,13 +537,13 @@ func New(cfg Config) (*App, error) {
 		}
 	}
 	// 事件分析证据注入相关变更（仅元数据 Brief，不含配置正文）。
-	if app.eventCenter.Engine != nil {
-		app.eventCenter.Engine.RelatedChanges = func(inc eventcenter.Incident) []string {
+	if a.eventCenter.Engine != nil {
+		a.eventCenter.Engine.RelatedChanges = func(inc eventcenter.Incident) []string {
 			return changeSvc.RelatedForIncidentBrief(inc.ID)
 		}
 	}
 	// 变更类只读 AI 工具（change_history / change_diff）。
-	app.aiSvc.WireChange(
+	a.aiSvc.WireChange(
 		func(agentID, kind, object string, since time.Time, limit int) ([]change.ChangeEvent, error) {
 			events, _, err := changeSvc.Store().List(change.Filter{
 				AgentID: agentID, Kind: kind, Keyword: object, Since: since, Page: 1, PageSize: limit,
@@ -413,11 +555,18 @@ func New(cfg Config) (*App, error) {
 		},
 	)
 	changeSvc.Start()
+	return nil
+}
+
+// wireAlertAnalysis 把告警详情（归因快照 + 状态流转）映射成 AI 服务的分析上下文，
+// 并在资源告警首次触发时自动发起分析（按 dedup_key 限流，复用同一条分析管线）。
+//
+// 参数 Parameters:
+//   - alertService (*resourcealert.Service): 资源告警评估服务。
+func (a *App) wireAlertAnalysis(alertService *resourcealert.Service) {
 	// 告警 AI 分析：把告警详情（归因快照 + 状态流转）映射成 AI 服务的分析上下文。
 	// 放在 alertService 建好之后，因为 WireChat 时告警服务还不存在，没法并进 ChatDeps。
-	// 告警 AI 分析：把告警详情（归因快照 + 状态流转）映射成 AI 服务的分析上下文。
-	// 放在 alertService 建好之后，因为 WireChat 时告警服务还不存在，没法并进 ChatDeps。
-	app.aiSvc.WireAlertAnalysis(func(alertID uint) (ai.AlertAnalysisContext, error) {
+	a.aiSvc.WireAlertAnalysis(func(alertID uint) (ai.AlertAnalysisContext, error) {
 		detail, err := alertService.Store().AlertDetail(alertID)
 		if err != nil {
 			return ai.AlertAnalysisContext{}, err
@@ -448,24 +597,28 @@ func New(cfg Config) (*App, error) {
 	})
 	// 告警自动 AI 分析：资源告警首次触发（fired）时自动发起分析，
 	// 按 dedup_key 限流（未闭合前不重复分析）；复用同一条分析管线。
-	wireAlertAutoAnalysis(app.resourceAlert, app.aiSvc)
-	// 放在 migrate 之后：此后的 New 无错误返回路径，避免清理协程泄漏。
+	wireAlertAutoAnalysis(a.resourceAlert, a.aiSvc)
+}
+
+// setupRuntimeStores 装配验证码 / WS 票据存储、业务缓存、IP 归属地查询器与 HTTP 路由。
+// 调用前提：全部迁移已完成——此后无错误返回路径，避免清理协程泄漏。
+func (a *App) setupRuntimeStores() {
+	cfg := a.cfg
 	// 验证码与 WS 票据（评审 P1-9）：Redis 启用且可达时两个存储都走 Redis
 	// （多实例部署共享「一次性」语义）；否则退化为进程内实现，接口不变。
-	app.sessionRedis = app.newSessionRedisClient()
-	if app.sessionRedis != nil {
-		app.captcha = captcha.NewRedisStore(app.sessionRedis, cfg.Cache.Prefix,
+	a.sessionRedis = a.newSessionRedisClient()
+	if a.sessionRedis != nil {
+		a.captcha = captcha.NewRedisStore(a.sessionRedis, cfg.Cache.Prefix,
 			cfg.Captcha.Length, time.Duration(cfg.Captcha.TTLSeconds)*time.Second)
-		app.remote.SetTicketStore(remote.NewRedisTicketStore(app.sessionRedis, cfg.Cache.Prefix))
-		zapLog.Info("验证码与连接票据已启用 Redis 存储（多实例共享）", zap.String("prefix", cfg.Cache.Prefix))
+		a.remote.SetTicketStore(remote.NewRedisTicketStore(a.sessionRedis, cfg.Cache.Prefix))
+		a.log.Info("验证码与连接票据已启用 Redis 存储（多实例共享）", zap.String("prefix", cfg.Cache.Prefix))
 	} else {
-		app.captcha = captcha.NewMemoryStore(cfg.Captcha.Length,
+		a.captcha = captcha.NewMemoryStore(cfg.Captcha.Length,
 			time.Duration(cfg.Captcha.TTLSeconds)*time.Second, cfg.Captcha.MaxItems)
 	}
-	app.businessCache = app.newBusinessCache()
-	app.locations = app.newIPLocator()
-	app.router = app.newRouter()
-	return app, nil
+	a.businessCache = a.newBusinessCache()
+	a.locations = a.newIPLocator()
+	a.router = a.newRouter()
 }
 
 // newSessionRedisClient 创建验证码与 WS 票据共用的 Redis 客户端。

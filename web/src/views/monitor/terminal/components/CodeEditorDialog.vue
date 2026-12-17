@@ -91,13 +91,13 @@ async function handleSave() {
 <style scoped>
 .editor-container {
   height: 520px;
+  overflow: hidden;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 4px;
-  overflow: hidden;
 }
 .dialog-footer {
   display: flex;
-  justify-content: flex-end;
   gap: 8px;
+  justify-content: flex-end;
 }
 </style>

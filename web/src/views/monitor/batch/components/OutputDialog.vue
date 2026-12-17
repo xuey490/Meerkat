@@ -47,17 +47,17 @@ async function handleCopy() {
   color: var(--el-text-color-secondary);
 }
 .output-pre {
-  margin: 0;
-  padding: 12px;
   max-height: 60vh;
+  padding: 12px;
+  margin: 0;
   overflow: auto;
-  border-radius: 6px;
-  background: var(--el-fill-color-light);
-  color: var(--el-text-color-primary);
   font-family: var(--el-font-family-mono, Consolas, Monaco, monospace);
   font-size: 12px;
   line-height: 1.6;
-  white-space: pre-wrap;
+  color: var(--el-text-color-primary);
   word-break: break-word;
+  white-space: pre-wrap;
+  background: var(--el-fill-color-light);
+  border-radius: 6px;
 }
 </style>

@@ -86,13 +86,13 @@ function Invoke-BuildCommand {
 }
 
 function Build-GoBinary {
-    param([string]$ModuleDir, [string]$Package, [string]$OutFile)
+    param([string]$ModuleDir, [string]$Package, [string]$OutFile, [string]$Ldflags = "-s -w")
     Write-Step "编译 $Package"
     $saved = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED }
     $env:GOOS = "windows"; $env:GOARCH = "amd64"; $env:CGO_ENABLED = "0"
     Push-Location $ModuleDir
     try {
-        $code = Invoke-BuildCommand "go.exe" @("build", "-trimpath", "-ldflags", "-s -w", "-o", $OutFile, $Package)
+        $code = Invoke-BuildCommand "go.exe" @("build", "-trimpath", "-ldflags", $Ldflags, "-o", $OutFile, $Package)
     }
     finally {
         Pop-Location
@@ -318,13 +318,13 @@ function Resolve-ExistingExe {
 
 # Build-GoBinaryLinux / Resolve-ExistingExeLinux —— Linux amd64 交叉编译（-OS Linux / All 时使用）。
 function Build-GoBinaryLinux {
-    param([string]$ModuleDir, [string]$Package, [string]$OutFile)
+    param([string]$ModuleDir, [string]$Package, [string]$OutFile, [string]$Ldflags = "-s -w")
     Write-Step "编译 $Package（linux/amd64）"
     $saved = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED }
     $env:GOOS = "linux"; $env:GOARCH = "amd64"; $env:CGO_ENABLED = "0"
     Push-Location $ModuleDir
     try {
-        $code = Invoke-BuildCommand "go.exe" @("build", "-trimpath", "-ldflags", "-s -w", "-o", $OutFile, $Package)
+        $code = Invoke-BuildCommand "go.exe" @("build", "-trimpath", "-ldflags", $Ldflags, "-o", $OutFile, $Package)
     }
     finally {
         Pop-Location
@@ -479,18 +479,24 @@ try {
     else {
         if (-not (Get-Command "go.exe" -ErrorAction SilentlyContinue)) { Fail "找不到 go 命令：请先安装 Go 并加入 PATH，或加 -SkipGoBuild 使用已编译好的 exe。" }
         if ($needWindows) {
-            Build-GoBinary (Join-Path $repoRoot "client") "./cmd/monitor-agent" "$binDir\monitor-agent.exe"
+            # P2-6：Agent 构建行注入版本号（ldflags → internal/config.BuildVersion →
+            # agent_version 默认值 → Register 上报）；其余构建行保持默认 -s -w 不变。
+            # 注入点不放 cmd/monitor-agent（package main 的常量初始化包级变量会被
+            # 编译器折叠，-X 静默失效），见 internal/config BuildVersion 注释。
+            Build-GoBinary (Join-Path $repoRoot "client") "./cmd/monitor-agent" "$binDir\monitor-agent.exe" "-s -w -X monitor-client/internal/config.BuildVersion=$Version"
             if ($needServer) {
                 Build-GoBinary (Join-Path $repoRoot "server") "./cmd/collector" "$binDir\collector.exe"
-                Build-GoBinary (Join-Path $repoRoot "webserver") "./cmd/webserver" "$binDir\webserver.exe"
+                # P2-6：webserver 构建行注入版本号（-X main.version，默认 dev）。
+                Build-GoBinary (Join-Path $repoRoot "webserver") "./cmd/webserver" "$binDir\webserver.exe" "-s -w -X main.version=$Version"
                 Build-GoBinary (Join-Path $repoRoot "client") "./cmd/certgen" "$binDir\certgen.exe"
             }
         }
         if ($needLinux) {
-            Build-GoBinaryLinux (Join-Path $repoRoot "client") "./cmd/monitor-agent" "$linuxBinDir\monitor-agent"
+            Build-GoBinaryLinux (Join-Path $repoRoot "client") "./cmd/monitor-agent" "$linuxBinDir\monitor-agent" "-s -w -X monitor-client/internal/config.BuildVersion=$Version"
             if ($needServer) {
                 Build-GoBinaryLinux (Join-Path $repoRoot "server") "./cmd/collector" "$linuxBinDir\collector"
-                Build-GoBinaryLinux (Join-Path $repoRoot "webserver") "./cmd/webserver" "$linuxBinDir\webserver"
+                # P2-6：webserver 构建行注入版本号（-X main.version，默认 dev）。
+                Build-GoBinaryLinux (Join-Path $repoRoot "webserver") "./cmd/webserver" "$linuxBinDir\webserver" "-s -w -X main.version=$Version"
                 Build-GoBinaryLinux (Join-Path $repoRoot "client") "./cmd/certgen" "$linuxBinDir\certgen"
             }
         }

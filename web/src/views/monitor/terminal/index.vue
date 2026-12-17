@@ -58,7 +58,11 @@
       <!-- 左侧主机状态：静态信息与快照来自后端已有接口（Telegraf 上报），
            仅时区/时钟走 SSH 实时采集。宽度固定、不参与 flex 伸缩。 -->
       <HostStatsPanel :agent-id="agentId" />
-      <div ref="containerRef" class="terminal-container" :style="{ background: currentTheme.background }">
+      <div
+        ref="containerRef"
+        class="terminal-container"
+        :style="{ background: currentTheme.background }"
+      >
         <TerminalSearchBox
           :visible="searchVisible"
           :search-addon="searchAddon"
@@ -78,7 +82,13 @@
           <div class="sftp-actions">
             <el-button size="small" :icon="Upload" @click="triggerUpload">上传</el-button>
             <input ref="uploadInput" type="file" style="display: none" @change="onFileSelected" />
-            <el-button size="small" link :icon="Close" title="关闭 SFTP 面板" @click="sftpVisible = false" />
+            <el-button
+              size="small"
+              link
+              :icon="Close"
+              title="关闭 SFTP 面板"
+              @click="sftpVisible = false"
+            />
           </div>
         </div>
 
@@ -92,14 +102,24 @@
             <div class="upload-task-info">
               <el-icon class="upload-task-icon"><Document /></el-icon>
               <span class="upload-task-name" :title="uploadTask.name">{{ uploadTask.name }}</span>
-              <span class="upload-task-status" :class="uploadTask.status">{{ uploadTaskStatusText }}</span>
+              <span class="upload-task-status" :class="uploadTask.status">
+                {{ uploadTaskStatusText }}
+              </span>
             </div>
             <el-progress
               :percentage="uploadTask.percent"
-              :status="uploadTask.status === 'error' ? 'exception' : uploadTask.status === 'success' ? 'success' : undefined"
+              :status="
+                uploadTask.status === 'error'
+                  ? 'exception'
+                  : uploadTask.status === 'success'
+                    ? 'success'
+                    : undefined
+              "
               :stroke-width="6"
             />
-            <div class="upload-task-size">{{ formatBytes(uploadTask.loaded) }} / {{ formatBytes(uploadTask.total) }}</div>
+            <div class="upload-task-size">
+              {{ formatBytes(uploadTask.loaded) }} / {{ formatBytes(uploadTask.total) }}
+            </div>
           </div>
         </div>
 
@@ -119,7 +139,7 @@
             </template>
           </el-table-column>
           <el-table-column prop="size" label="大小" width="90">
-            <template #default="{ row }">{{ row.isDir ? '-' : formatBytes(row.size) }}</template>
+            <template #default="{ row }">{{ row.isDir ? "-" : formatBytes(row.size) }}</template>
           </el-table-column>
           <el-table-column prop="modTime" label="修改时间" width="140" />
           <el-table-column label="操作" width="140" fixed="right">
@@ -164,7 +184,12 @@
 
       <!-- 终端 AI 助手：与 SFTP 面板同层级的内嵌侧栏（v-show,无遮罩），
            打开时终端自动缩窄，关闭后恢复。 -->
-      <AiPanelDrawer v-model:visible="aiVisible" kind="ssh" :current-session-id="aiSessionId" :agent-id="agentId" />
+      <AiPanelDrawer
+        v-model:visible="aiVisible"
+        kind="ssh"
+        :current-session-id="aiSessionId"
+        :agent-id="agentId"
+      />
     </div>
 
     <!-- ProcessDrawer 必须留在根 div 内：页面出现第二个根节点（Fragment）后，
@@ -318,12 +343,60 @@ interface TerminalThemePreset {
   selectionBackground: string;
 }
 const TERMINAL_THEMES: TerminalThemePreset[] = [
-  { key: "dark", label: "经典黑（默认）", background: "#0c0c0c", foreground: "#cccccc", cursor: "#ffffff", cursorAccent: "#0c0c0c", selectionBackground: "#264f78" },
-  { key: "vscode", label: "深空灰", background: "#1e1e1e", foreground: "#d4d4d4", cursor: "#aeafad", cursorAccent: "#1e1e1e", selectionBackground: "#264f78" },
-  { key: "light", label: "极简白", background: "#ffffff", foreground: "#24292e", cursor: "#333333", cursorAccent: "#ffffff", selectionBackground: "#add6ff" },
-  { key: "solarized-dark", label: "Solarized 深色", background: "#002b36", foreground: "#839496", cursor: "#93a1a1", cursorAccent: "#002b36", selectionBackground: "#073642" },
-  { key: "solarized-light", label: "Solarized 浅色", background: "#fdf6e3", foreground: "#657b83", cursor: "#657b83", cursorAccent: "#fdf6e3", selectionBackground: "#eee8d5" },
-  { key: "hacker", label: "黑客绿", background: "#0a0f0a", foreground: "#33ff66", cursor: "#33ff66", cursorAccent: "#0a0f0a", selectionBackground: "#1e4d1e" },
+  {
+    key: "dark",
+    label: "经典黑（默认）",
+    background: "#0c0c0c",
+    foreground: "#cccccc",
+    cursor: "#ffffff",
+    cursorAccent: "#0c0c0c",
+    selectionBackground: "#264f78",
+  },
+  {
+    key: "vscode",
+    label: "深空灰",
+    background: "#1e1e1e",
+    foreground: "#d4d4d4",
+    cursor: "#aeafad",
+    cursorAccent: "#1e1e1e",
+    selectionBackground: "#264f78",
+  },
+  {
+    key: "light",
+    label: "极简白",
+    background: "#ffffff",
+    foreground: "#24292e",
+    cursor: "#333333",
+    cursorAccent: "#ffffff",
+    selectionBackground: "#add6ff",
+  },
+  {
+    key: "solarized-dark",
+    label: "Solarized 深色",
+    background: "#002b36",
+    foreground: "#839496",
+    cursor: "#93a1a1",
+    cursorAccent: "#002b36",
+    selectionBackground: "#073642",
+  },
+  {
+    key: "solarized-light",
+    label: "Solarized 浅色",
+    background: "#fdf6e3",
+    foreground: "#657b83",
+    cursor: "#657b83",
+    cursorAccent: "#fdf6e3",
+    selectionBackground: "#eee8d5",
+  },
+  {
+    key: "hacker",
+    label: "黑客绿",
+    background: "#0a0f0a",
+    foreground: "#33ff66",
+    cursor: "#33ff66",
+    cursorAccent: "#0a0f0a",
+    selectionBackground: "#1e4d1e",
+  },
 ];
 const TERMINAL_THEME_STORAGE_KEY = "monitor-terminal-theme";
 
@@ -384,9 +457,7 @@ const uploadTaskStatusText = computed(() => {
 });
 
 const pathSegments = computed(() => {
-  return sftpPath.value
-    .split("/")
-    .filter((s) => s !== "");
+  return sftpPath.value.split("/").filter((s) => s !== "");
 });
 
 function pathUpTo(idx: number): string {
@@ -500,7 +571,8 @@ async function connect(reuseTicket: boolean): Promise<void> {
       sendResize();
     };
     ws.onmessage = (event) => {
-      const data = typeof event.data === "string" ? event.data : new TextDecoder().decode(event.data);
+      const data =
+        typeof event.data === "string" ? event.data : new TextDecoder().decode(event.data);
       // 服务端首帧是会话标识 JSON（AI 助手面板用），不写入终端画面。
       if (!aiSessionId.value && data.startsWith("{")) {
         try {
@@ -686,11 +758,11 @@ async function renameFile(row: SftpFileInfo) {
 
 async function deleteFile(row: SftpFileInfo) {
   try {
-    await ElMessageBox.confirm(
-      `确定删除 "${row.name}" 吗？此操作不可恢复。`,
-      "删除确认",
-      { confirmButtonText: "删除", cancelButtonText: "取消", type: "warning" }
-    );
+    await ElMessageBox.confirm(`确定删除 "${row.name}" 吗？此操作不可恢复。`, "删除确认", {
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+      type: "warning",
+    });
   } catch {
     return;
   }
@@ -708,17 +780,62 @@ async function deleteFile(row: SftpFileInfo) {
 /** 判断文件名是否为可编辑的文本文件 */
 function isEditableFile(name: string): boolean {
   const textExts = [
-    ".txt", ".md", ".json", ".xml", ".yaml", ".yml", ".toml",
-    ".conf", ".config", ".ini", ".cfg", ".env",
-    ".sh", ".bash", ".zsh", ".fish", ".ps1",
-    ".js", ".ts", ".jsx", ".tsx", ".vue",
-    ".py", ".go", ".rs", ".java", ".c", ".cpp", ".h", ".hpp",
-    ".rb", ".php", ".pl", ".lua", ".r", ".scala", ".kt",
-    ".css", ".scss", ".less", ".sass",
-    ".html", ".htm", ".svg",
-    ".sql", ".dockerfile", "dockerfile", ".gitignore", ".gitattributes",
-    ".properties", ".gradle", ".pom", ".sbt",
-    ".log", ".csv", ".tsv",
+    ".txt",
+    ".md",
+    ".json",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".toml",
+    ".conf",
+    ".config",
+    ".ini",
+    ".cfg",
+    ".env",
+    ".sh",
+    ".bash",
+    ".zsh",
+    ".fish",
+    ".ps1",
+    ".js",
+    ".ts",
+    ".jsx",
+    ".tsx",
+    ".vue",
+    ".py",
+    ".go",
+    ".rs",
+    ".java",
+    ".c",
+    ".cpp",
+    ".h",
+    ".hpp",
+    ".rb",
+    ".php",
+    ".pl",
+    ".lua",
+    ".r",
+    ".scala",
+    ".kt",
+    ".css",
+    ".scss",
+    ".less",
+    ".sass",
+    ".html",
+    ".htm",
+    ".svg",
+    ".sql",
+    ".dockerfile",
+    "dockerfile",
+    ".gitignore",
+    ".gitattributes",
+    ".properties",
+    ".gradle",
+    ".pom",
+    ".sbt",
+    ".log",
+    ".csv",
+    ".tsv",
   ];
   const lower = name.toLowerCase();
   return textExts.some((ext) => lower.endsWith(ext) || lower === ext.replace(".", ""));
@@ -839,15 +956,15 @@ onBeforeUnmount(() => {
   background: #000;
 }
 .terminal-header {
-  background: #1e1e1e;
   padding: 8px 16px;
+  background: #1e1e1e;
 }
 /* 系统操作 / 主题 是 el-dropdown 包着的按钮，不再是相邻的 .el-button 兄弟节点，
    Element Plus 的默认按钮间距失效；用 flex gap 统一补齐，并对齐居中。 */
 .terminal-header :deep(.el-page-header__extra) {
   display: inline-flex;
-  align-items: center;
   gap: 12px;
+  align-items: center;
 }
 .terminal-body {
   display: flex;
@@ -855,26 +972,26 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 .terminal-container {
+  position: relative;
   flex: 1;
   padding: 8px 4px 4px;
   overflow: hidden;
-  position: relative;
 }
 .sftp-panel {
-  width: 420px;
+  display: flex;
   flex-shrink: 0;
+  flex-direction: column;
+  width: 420px;
   background: #141414;
   border-left: 1px solid #333;
-  display: flex;
-  flex-direction: column;
 }
 .sftp-toolbar {
   display: flex;
+  gap: 8px;
   align-items: center;
   justify-content: space-between;
   padding: 8px 12px;
   border-bottom: 1px solid #333;
-  gap: 8px;
 }
 .sftp-breadcrumb {
   flex: 1;
@@ -899,8 +1016,8 @@ onBeforeUnmount(() => {
   vertical-align: middle;
 }
 .upload-task-panel {
-  margin: 8px 12px;
   padding: 12px;
+  margin: 8px 12px;
   background: #1e1e1e;
   border: 1px solid #333;
   border-radius: 4px;
@@ -923,26 +1040,26 @@ onBeforeUnmount(() => {
 }
 .upload-task-info {
   display: flex;
-  align-items: center;
   gap: 8px;
+  align-items: center;
   overflow: hidden;
 }
 .upload-task-icon {
-  color: #909399;
   flex-shrink: 0;
+  color: #909399;
 }
 .upload-task-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: 13px;
   color: #e0e0e0;
+  white-space: nowrap;
 }
 .upload-task-status {
-  font-size: 12px;
   flex-shrink: 0;
+  font-size: 12px;
 }
 .upload-task-status.uploading {
   color: #e6a23c;

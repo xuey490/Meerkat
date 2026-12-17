@@ -116,7 +116,11 @@ const AiAPI = {
   },
   /** 部分更新助手设置。 */
   updateSettings(patch: Partial<AiSettings>) {
-    return request<unknown, AiSettings>({ url: `${BASE_URL}/settings`, method: "put", data: patch });
+    return request<unknown, AiSettings>({
+      url: `${BASE_URL}/settings`,
+      method: "put",
+      data: patch,
+    });
   },
   /** 清除对话历史（sessionKey 省略时全清）。 */
   clearHistory(sessionKey?: string) {
@@ -128,7 +132,10 @@ const AiAPI = {
   },
   /** 对话历史会话列表（分页；agentId / kind 过滤，留空看全部）。 */
   chatSessions(params: { agentId?: string; kind?: string; pageNum?: number; pageSize?: number }) {
-    return request<unknown, { list: AiChatSessionSummary[]; total: number; page: number; pageSize: number }>({
+    return request<
+      unknown,
+      { list: AiChatSessionSummary[]; total: number; page: number; pageSize: number }
+    >({
       url: `${BASE_URL}/chat/sessions`,
       method: "get",
       params,
@@ -136,7 +143,10 @@ const AiAPI = {
   },
   /** 某个历史会话的消息明细（分页，按时间正序）。 */
   chatMessages(params: { sessionKey: string; pageNum?: number; pageSize?: number }) {
-    return request<unknown, { list: AiChatHistoryMessage[]; total: number; page: number; pageSize: number }>({
+    return request<
+      unknown,
+      { list: AiChatHistoryMessage[]; total: number; page: number; pageSize: number }
+    >({
       url: `${BASE_URL}/chat/messages`,
       method: "get",
       params,
@@ -195,7 +205,11 @@ const AiAPI = {
     });
   },
   /** 更新对外端点配置；regenerateToken 为 true 时吊销并重发令牌。 */
-  updateMcpServerConfig(data: { enabled: boolean; allowHighRisk: boolean; regenerateToken: boolean }) {
+  updateMcpServerConfig(data: {
+    enabled: boolean;
+    allowHighRisk: boolean;
+    regenerateToken: boolean;
+  }) {
     return request<unknown, McpServerConfig>({
       url: `${BASE_URL}/mcp-server`,
       method: "put",

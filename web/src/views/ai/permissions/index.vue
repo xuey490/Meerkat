@@ -61,7 +61,8 @@
       </el-table>
 
       <div class="mt-3 text-xs leading-5 text-[var(--el-text-color-secondary)]">
-        说明：交互式 AI 助手中，未显式覆盖的非只读工具还会按「AI 中心 → 助手行为 → 无需确认直接执行」的风险上限与具体命令分级判定：
+        说明：交互式 AI 助手中，未显式覆盖的非只读工具还会按「AI 中心 → 助手行为 →
+        无需确认直接执行」的风险上限与具体命令分级判定：
         不超过上限的命令自动执行，超过上限的弹出审批卡片；极高危（Critical）命令始终拦截。
         人工覆盖为 confirm 的工具与未放行的外部 MCP 工具仍需确认（开启上帝模式时除外）。
       </div>
@@ -138,7 +139,11 @@ const RISK_TAG: Record<ToolRisk, TagType> = {
   low_write: "warning",
   high_write: "danger",
 };
-const RISK_LABEL: Record<ToolRisk, string> = { readonly: "只读", low_write: "低危写", high_write: "高危写" };
+const RISK_LABEL: Record<ToolRisk, string> = {
+  readonly: "只读",
+  low_write: "低危写",
+  high_write: "高危写",
+};
 const riskTagType = (row: ToolPolicyEntry): TagType => RISK_TAG[row.risk] ?? "info";
 const riskLabel = (row: ToolPolicyEntry): string => RISK_LABEL[row.risk] ?? row.risk;
 
@@ -159,7 +164,8 @@ function effectiveAction(row: ToolPolicyEntry): ToolPolicyEntry["action"] {
 }
 
 const actionTagType = (row: ToolPolicyEntry): TagType => ACTION_TAG[effectiveAction(row)] ?? "info";
-const actionLabel = (row: ToolPolicyEntry): string => ACTION_LABEL[effectiveAction(row)] ?? row.action;
+const actionLabel = (row: ToolPolicyEntry): string =>
+  ACTION_LABEL[effectiveAction(row)] ?? row.action;
 
 /** SOURCE_LABEL 是生效决策来源的展示文案。 */
 const SOURCE_LABEL: Record<ToolPolicyEntry["source"], string> = {

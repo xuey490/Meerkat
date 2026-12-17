@@ -29,7 +29,9 @@
       <el-table v-loading="loading" :data="agents" stripe>
         <el-table-column label="主机名" min-width="170">
           <template #default="{ row }">
-            <el-link type="primary" @click="openDetail(row.id)">{{ row.hostname || row.id }}</el-link>
+            <el-link type="primary" @click="openDetail(row.id)">
+              {{ row.hostname || row.id }}
+            </el-link>
           </template>
         </el-table-column>
         <el-table-column prop="currentIp" label="IP" width="150" />
@@ -44,7 +46,9 @@
           <template #default="{ row }">{{ row.osVersion || row.os }}</template>
         </el-table-column>
         <el-table-column label="内存" width="160">
-          <template #default="{ row }">{{ memory(row.memoryUsedBytes) }} / {{ memory(row.memoryTotalBytes) }}</template>
+          <template #default="{ row }">
+            {{ memory(row.memoryUsedBytes) }} / {{ memory(row.memoryTotalBytes) }}
+          </template>
         </el-table-column>
         <el-table-column prop="processCount" label="进程" width="80" />
         <el-table-column prop="listeningPortCount" label="端口" width="80" />
@@ -74,11 +78,18 @@ import { useRouter } from "vue-router";
 import MonitorAPI, { type MonitorAgent, type MonitorOverview } from "@/api/monitor";
 import { SseTopics } from "@/enums/sse";
 import { useSse } from "@/utils/sse";
+import { formatDateTime } from "@/utils/format";
 
 defineOptions({ name: "MonitorOverview" });
 
 const overview = ref<MonitorOverview>({
-  total: 0, online: 0, suspect: 0, offline: 0, activeAlerts: 0, telegrafStale: 0, telegrafDown: 0,
+  total: 0,
+  online: 0,
+  suspect: 0,
+  offline: 0,
+  activeAlerts: 0,
+  telegrafStale: 0,
+  telegrafDown: 0,
 });
 const agents = ref<MonitorAgent[]>([]);
 const loading = ref(false);
@@ -96,7 +107,12 @@ const cards = computed(() => [
   { key: "suspect", label: "疑似异常", value: overview.value.suspect, type: "warning" },
   { key: "offline", label: "离线", value: overview.value.offline, type: "danger" },
   { key: "alerts", label: "活跃告警", value: overview.value.activeAlerts, type: "danger" },
-  { key: "telegraf", label: "Telegraf 异常", value: overview.value.telegrafDown + overview.value.telegrafStale, type: "warning" },
+  {
+    key: "telegraf",
+    label: "Telegraf 异常",
+    value: overview.value.telegrafDown + overview.value.telegrafStale,
+    type: "warning",
+  },
 ]);
 
 function stateType(state: string) {
@@ -109,17 +125,16 @@ function openDetail(id: string) {
   if (!id || id === "undefined" || id === "null") return;
   router.push(`/monitor/agents/${encodeURIComponent(id)}`);
 }
-function formatDateTime(value?: string): string {
-  if (!value) return "-";
-  const normalized = value.replace("T", " ").replace(/\.\d+(?=[+-]\d{2}:?\d{2}|Z)?/, "");
-  return normalized.slice(0, 19);
-}
+// formatDateTime 已收编至 @/utils/format（P2-3），模板中直接使用导入的实现。
 function memory(value: number) {
   if (!value) return "0 B";
   const units = ["B", "KiB", "MiB", "GiB"];
   let index = 0;
   let current = value;
-  while (current >= 1024 && index < units.length - 1) { current /= 1024; index++; }
+  while (current >= 1024 && index < units.length - 1) {
+    current /= 1024;
+    index++;
+  }
   return `${current.toFixed(1)} ${units[index]}`;
 }
 async function load() {
@@ -148,16 +163,51 @@ onUnmounted(() => unsubscribe?.());
 </script>
 
 <style scoped>
-.monitor-page { padding: 16px; }
-.page-header, .table-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
-.page-header h2 { margin: 0 0 6px; color: var(--el-text-color-primary); }
-.page-header p { margin: 0; color: var(--el-text-color-secondary); }
-.summary-card { margin-bottom: 16px; }
-.summary-card__label { color: var(--el-text-color-secondary); }
-.summary-card__value { margin-top: 12px; font-size: 30px; font-weight: 700; color: var(--el-color-primary); }
-.summary-card__value.is-success { color: var(--el-color-success); }
-.summary-card__value.is-warning { color: var(--el-color-warning); }
-.summary-card__value.is-danger { color: var(--el-color-danger); }
-.table-card { margin-top: 4px; }
-.pager { display: flex; justify-content: flex-end; margin-top: 14px; }
+.monitor-page {
+  padding: 16px;
+}
+.page-header,
+.table-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.page-header h2 {
+  margin: 0 0 6px;
+  color: var(--el-text-color-primary);
+}
+.page-header p {
+  margin: 0;
+  color: var(--el-text-color-secondary);
+}
+.summary-card {
+  margin-bottom: 16px;
+}
+.summary-card__label {
+  color: var(--el-text-color-secondary);
+}
+.summary-card__value {
+  margin-top: 12px;
+  font-size: 30px;
+  font-weight: 700;
+  color: var(--el-color-primary);
+}
+.summary-card__value.is-success {
+  color: var(--el-color-success);
+}
+.summary-card__value.is-warning {
+  color: var(--el-color-warning);
+}
+.summary-card__value.is-danger {
+  color: var(--el-color-danger);
+}
+.table-card {
+  margin-top: 4px;
+}
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
 </style>

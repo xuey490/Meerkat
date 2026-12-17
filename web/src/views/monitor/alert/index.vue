@@ -4,7 +4,9 @@
       <template #header>
         <div class="card-header">
           <span>告警中心</span>
-          <span class="header-hint">资源类告警由「告警规则」页与服务器列表的「告警设置」配置阈值与判定期。</span>
+          <span class="header-hint">
+            资源类告警由「告警规则」页与服务器列表的「告警设置」配置阈值与判定期。
+          </span>
           <div class="header-stats">
             <el-tag size="small" type="danger" effect="plain">严重 {{ stats.critical }}</el-tag>
             <el-tag size="small" type="warning" effect="plain">警告 {{ stats.warning }}</el-tag>
@@ -41,7 +43,12 @@
         </el-button>
       </div>
 
-      <el-table v-loading="loading" :data="page.list" stripe @selection-change="handleSelectionChange">
+      <el-table
+        v-loading="loading"
+        :data="page.list"
+        stripe
+        @selection-change="handleSelectionChange"
+      >
         <el-table-column type="selection" width="42" fixed="left" align="center" />
         <el-table-column prop="agentId" label="Agent" min-width="140" />
         <el-table-column label="规则名称" min-width="170">
@@ -53,7 +60,8 @@
           <template #default="{ row }">
             <span v-if="row.message">{{ row.message }}</span>
             <span v-else class="dim">
-              {{ metricLabel(row.metricKey) }} 当前 {{ formatValue(row.currentValue, row.metricKey) }}
+              {{ metricLabel(row.metricKey) }} 当前
+              {{ formatValue(row.currentValue, row.metricKey) }}
             </span>
           </template>
         </el-table-column>
@@ -62,7 +70,9 @@
         </el-table-column>
         <el-table-column label="级别" width="100">
           <template #default="{ row }">
-            <el-tag :type="levelTagType(row.level || row.state)">{{ levelLabel(row.level || row.state) }}</el-tag>
+            <el-tag :type="levelTagType(row.level || row.state)">
+              {{ levelLabel(row.level || row.state) }}
+            </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="当前值" width="110">
@@ -70,10 +80,18 @@
         </el-table-column>
         <el-table-column label="推送" width="110">
           <template #default="{ row }">
-            <el-tooltip v-if="row.notifiedAt" placement="top" :content="`最近推送：${formatDateTime(row.notifiedAt)}`">
+            <el-tooltip
+              v-if="row.notifiedAt"
+              placement="top"
+              :content="`最近推送：${formatDateTime(row.notifiedAt)}`"
+            >
               <el-tag size="small" type="success" effect="plain">已通知</el-tag>
             </el-tooltip>
-            <el-tooltip v-else placement="top" content="尚未推送出去，仅面板可见（检查通知渠道配置）">
+            <el-tooltip
+              v-else
+              placement="top"
+              content="尚未推送出去，仅面板可见（检查通知渠道配置）"
+            >
               <el-tag size="small" type="info" effect="plain">仅面板</el-tag>
             </el-tooltip>
           </template>
@@ -93,7 +111,11 @@
         </el-table-column>
         <el-table-column label="重申" width="120">
           <template #default="{ row }">
-            <el-tooltip v-if="row.repeatCount" placement="top" :content="`最近重申：${formatDateTime(row.lastRepeatedAt)}`">
+            <el-tooltip
+              v-if="row.repeatCount"
+              placement="top"
+              :content="`最近重申：${formatDateTime(row.lastRepeatedAt)}`"
+            >
               <el-tag size="small" type="info">{{ row.repeatCount }} 次</el-tag>
             </el-tooltip>
             <span v-else class="dim">-</span>
@@ -101,8 +123,12 @@
         </el-table-column>
         <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" @click="openDetail(row as MonitorAlert)">详情</el-button>
-            <el-button link type="primary" size="small" @click="openAiAnalysis(row.id)">AI 分析</el-button>
+            <el-button link type="primary" size="small" @click="openDetail(row as MonitorAlert)">
+              详情
+            </el-button>
+            <el-button link type="primary" size="small" @click="openAiAnalysis(row.id)">
+              AI 分析
+            </el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -127,8 +153,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import MonitorAPI, { type AlertMetricSpec, type MonitorAlert, type PageResult } from "@/api/monitor";
+import MonitorAPI, {
+  type AlertMetricSpec,
+  type MonitorAlert,
+  type PageResult,
+} from "@/api/monitor";
 import { useTableSelection } from "@/composables";
+import { formatDateTime } from "@/utils/format";
 import AlertDetailDrawer from "./components/AlertDetailDrawer.vue";
 import AlertAiAnalysisDialog from "./components/AlertAiAnalysisDialog.vue";
 
@@ -292,12 +323,7 @@ async function reload(): Promise<void> {
   }
 }
 
-/** formatDateTime 统一时间展示格式。 */
-function formatDateTime(value?: string): string {
-  if (!value) return "-";
-  const normalized = value.replace("T", " ").replace(/\.\d+(?=[+-]\d{2}:?\d{2}|Z)?/, "");
-  return normalized.slice(0, 19);
-}
+// formatDateTime 已收编至 @/utils/format（P2-3），模板中直接使用导入的实现。
 
 /** loadMetrics 加载指标口径（失败不阻断列表：只是名称与单位退化为标识）。 */
 async function loadMetrics(): Promise<void> {
@@ -355,9 +381,9 @@ onMounted(async () => {
   margin-right: 6px;
 }
 .header-stats {
-  margin-left: auto;
   display: flex;
   gap: 8px;
+  margin-left: auto;
 }
 .dim {
   color: var(--el-text-color-secondary);

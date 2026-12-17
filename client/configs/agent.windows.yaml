@@ -23,8 +23,6 @@ heartbeat_interval: 5s
 reconnect_max: 30s
 max_spool_bytes: 1073741824
 max_spool_age: 24h
-max_backlog_batches: 10
-max_backlog_parallel: 1
 backlog_rate_bytes_per_second: 1048576
 retry_base: 1s
 retry_max: 5m

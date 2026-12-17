@@ -26,12 +26,29 @@
     <!-- 筛选 -->
     <el-form inline class="filter-form">
       <el-form-item>
-        <el-select v-model="family" placeholder="全部分类" clearable style="width: 160px" @change="fetchData">
-          <el-option v-for="f in families" :key="f.key" :value="f.key" :label="`${familyText(f.key)} (${f.total})`" />
+        <el-select
+          v-model="family"
+          placeholder="全部分类"
+          clearable
+          style="width: 160px"
+          @change="fetchData"
+        >
+          <el-option
+            v-for="f in families"
+            :key="f.key"
+            :value="f.key"
+            :label="`${familyText(f.key)} (${f.total})`"
+          />
         </el-select>
       </el-form-item>
       <el-form-item>
-        <el-select v-model="severity" placeholder="全部等级" clearable style="width: 130px" @change="fetchData">
+        <el-select
+          v-model="severity"
+          placeholder="全部等级"
+          clearable
+          style="width: 130px"
+          @change="fetchData"
+        >
           <el-option v-for="s in severityOptions" :key="s" :value="s" :label="s" />
         </el-select>
       </el-form-item>
@@ -59,7 +76,13 @@
       </el-form-item>
     </el-form>
 
-    <el-table ref="tableRef" v-loading="loading" :data="list" stripe @selection-change="handleSelectionChange">
+    <el-table
+      ref="tableRef"
+      v-loading="loading"
+      :data="list"
+      stripe
+      @selection-change="handleSelectionChange"
+    >
       <el-table-column type="selection" width="42" fixed="left" align="center" />
       <el-table-column label="时间" width="150">
         <template #default="{ row }">
@@ -94,7 +117,9 @@
       </el-table-column>
       <el-table-column label="状态" width="110">
         <template #default="{ row }">
-          <el-tag size="small" :type="statusTagType(row.status)">{{ statusText(row.status) }}</el-tag>
+          <el-tag size="small" :type="statusTagType(row.status)">
+            {{ statusText(row.status) }}
+          </el-tag>
         </template>
       </el-table-column>
       <el-table-column label="模式" width="80">
@@ -102,7 +127,9 @@
       </el-table-column>
       <el-table-column label="操作" width="140" fixed="right">
         <template #default="{ row }">
-          <el-button size="small" link type="primary" @click="openDetail(row as EventIncident)">详情</el-button>
+          <el-button size="small" link type="primary" @click="openDetail(row as EventIncident)">
+            详情
+          </el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -134,7 +161,12 @@ import { computed, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox, type TableInstance } from "element-plus";
 
 import EventCenterAPI from "@/api/eventcenter";
-import type { EventFacetCount, EventIncident, QuarantineItem, BlockedIP } from "@/api/eventcenter/types";
+import type {
+  EventFacetCount,
+  EventIncident,
+  QuarantineItem,
+  BlockedIP,
+} from "@/api/eventcenter/types";
 import { useTableSelection } from "@/composables";
 import IncidentDetailDialog from "./IncidentDetailDialog.vue";
 import {
@@ -349,26 +381,26 @@ onMounted(() => {
 <style scoped>
 .chip-row {
   display: flex;
-  gap: 8px;
   flex-wrap: wrap;
+  gap: 8px;
   margin-bottom: 10px;
 }
 .status-chip {
   display: inline-flex;
-  align-items: center;
   gap: 6px;
+  align-items: center;
   padding: 4px 12px;
-  border: 1px solid var(--el-border-color);
-  border-radius: 14px;
   font-size: 12px;
   color: var(--el-text-color-regular);
   cursor: pointer;
   user-select: none;
+  border: 1px solid var(--el-border-color);
+  border-radius: 14px;
 }
 .status-chip.active {
-  border-color: var(--el-color-primary);
   color: var(--el-color-primary);
   background: var(--el-color-primary-light-9);
+  border-color: var(--el-color-primary);
 }
 .chip-dot {
   width: 7px;
@@ -391,27 +423,27 @@ onMounted(() => {
   min-width: 220px;
 }
 .time-cell .time-sub {
-  color: var(--el-text-color-secondary);
   font-size: 11px;
+  color: var(--el-text-color-secondary);
 }
 .inc-title {
-  font-weight: 600;
-  font-size: 13px;
   display: flex;
-  align-items: center;
-  gap: 6px;
   flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 600;
 }
 .inc-subject {
-  color: var(--el-text-color-secondary);
-  font-size: 11.5px;
   margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--el-text-color-secondary);
 }
 .mono {
   font-family: "JetBrains Mono", Consolas, monospace;
 }
 .page-pagination {
-  margin-top: 12px;
   justify-content: flex-end;
+  margin-top: 12px;
 }
 </style>
