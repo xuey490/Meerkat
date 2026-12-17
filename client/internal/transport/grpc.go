@@ -96,7 +96,16 @@ func runSession(ctx context.Context, cfg config.Config, store *spool.Store, heal
 	in := inbound{scans: scanRequests, changeSettings: changeSettings, restores: restoreRequests}
 	// 感知采集（v1.6）：独立协程做快照 diff 与登录日志解析，信号落本地队列；
 	// 本协程只负责把队列头部批次经主循环发出（成功后提交队列）。
-	// Worker 在会话外创建，供心跳上报采集源存活状态与回滚指令复用。
+	//
+	// P1-13（已知限制，有意为之，保持现状）：perception.NewWorker 在 runSession
+	// 内创建，即每次重连都会重建一个 Worker。不改为全局单例的理由：
+	//   1. 重建后的首轮 collectOnce 会重新对照快照：快照文件持久化在
+	//      StateDir，正常重连只是续用磁盘快照继续 diff；只有快照缺失/损坏时
+	//      才重建基线。离线期间的「基线重跑」可视为离线后的正确刷新语义。
+	//   2. 数据不丢：信号落磁盘队列（queue.jsonl），与 Worker 生命周期
+	//      解耦，新会话的 drain 协程从队列头继续发送，中心按 DedupKey 去重。
+	//   3. 会话内 worker goroutine 随 sessionCtx 退出，不存在旧会话协程
+	//      泄漏；改单例需要处理跨会话的 ctx 切换与并发热更新，风险大于收益。
 	var perceptWorker *perception.Worker
 	if cfg.Perception.Enabled {
 		opts := perception.DefaultOptions(cfg.StateDirectory)
@@ -503,6 +512,23 @@ func encodeEventMetrics(metrics map[string]float64) string {
 	return string(encoded)
 }
 
+// sendAndReceive 是锁步（lockstep）收发原语：Send 一帧后立刻 Recv 一帧。
+//
+// P1-12（已知限制，不做架构重构，仅文档化行为边界）：
+// gRPC 双向流不允许多个 goroutine 并发 Send，因此本 agent 把 stream.Send
+// 收敛到会话主循环单协程（scanWorker / perceptionWorker / restoreWorker 都
+// 只往 channel 投递，由主循环统一发出），且每次 Send 后同步 Recv 一帧。
+// 由此产生的行为边界：
+//   - 上行：主循环发一帧就阻塞等一帧响应，上行吞吐由中心响应速度决定；
+//     心跳/指标批不会流水线式并发外发。
+//   - 下行：中心指令（扫描、改采集设置、回滚）只在主循环 Recv 时分发到
+//     各 worker 协程。中心下发指令后，最坏要等 agent 的下一个主动动作
+//     （心跳 tick / 补传批次 / 250ms 兜底轮询）触发 Recv 才被执行 —— 即
+//     指令最坏延迟约一个心跳周期，而不是立刻送达。
+//
+// 不改成「独立 Recv 协程 + Send 信箱」的并发模型：涉及主循环全部时序、
+// 错误处理与队列提交语义的重写，回归风险高；当前边界对心跳级延迟不敏感，
+// 指令下发的及时性已由 250ms 兜底轮询 + 心跳周期兜底。
 func sendAndReceive(stream grpc.BidiStreamingClient[collectorv1.AgentMessage, collectorv1.ServerMessage], in inbound, request *collectorv1.AgentMessage) error {
 	if err := stream.Send(request); err != nil {
 		return err

@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -371,7 +372,22 @@ func firstNonEmptyLine(text string) string {
 
 // Queue 是落盘的信号队列：追加写 queue.jsonl，Peek 取头部批次，
 // Commit(count) 在上报成功后移除已发送部分。
+//
+// 并发安全（P1-1）：调用方至少有 8 类 goroutine —— worker.go 各采集源循环
+// （auth/net/proc/log/file/snapshot/pkglog/实时通道）并发调用 Append，
+// 传输层的 perceptionWorker（transport/grpc.go）调用 Peek，会话主循环在
+// 上报成功后调用 Commit（整文件重写 + rename）。没有锁时：
+//   - 多个 Append 的 bufio.Writer 缓冲跨界时 O_APPEND 写会交错，JSONL 损坏；
+//   - Commit 的 rename 会截掉并发 Append 刚写入的信号（信号丢失）。
+//
+// 因此 Append / Peek / Commit 全部在 q.mu 内执行；Commit 与 Append 互斥是
+// 关键不变量 —— rename 覆盖文件期间不允许任何并发追加在旧句柄上进行。
+//
+// 注意：Go 的锁不可重入。三个公开方法内部不要再互相调用，也不要调用其它
+// 会加 q.mu 的辅助方法；如需拆分内部实现，请提供「无锁 + Locked 后缀」的
+// 私有版本，由持锁的公开方法调用。
 type Queue struct {
+	mu   sync.Mutex
 	path string
 }
 
@@ -385,6 +401,8 @@ func (q *Queue) Append(signals []Signal) error {
 	if len(signals) == 0 {
 		return nil
 	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(q.path), 0o700); err != nil {
 		return err
 	}
@@ -408,6 +426,8 @@ func (q *Queue) Append(signals []Signal) error {
 
 // Peek 返回队列头部最多 limit 条信号。
 func (q *Queue) Peek(limit int) ([]Signal, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	f, err := os.Open(q.path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -435,7 +455,14 @@ func (q *Queue) Peek(limit int) ([]Signal, error) {
 }
 
 // Commit 移除队列头部 count 条信号（发送成功后调用）。
+//
+// 与 Append 互斥是本方法的核心约束：下半段的「写 .tmp → rename 覆盖原文件」
+// 若与并发 Append 交错，rename 会把刚追加的整段信号一并抹掉（信号丢失）。
+// 持锁期间完成 读原文件 → 截头 → rename 全过程，保证 rename 生效时文件
+// 内容 = 「提交后剩余行 + 期间已追加的行」。
 func (q *Queue) Commit(count int) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	f, err := os.Open(q.path)
 	if err != nil {
 		if os.IsNotExist(err) {

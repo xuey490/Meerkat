@@ -73,32 +73,44 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
+		// P1-10：空闲连接复用上限。Telegraf 每 10s 推一次指标，60s 空闲
+		// 足够覆盖正常 keep-alive 复用间隔，不会掐断活跃连接。
+		IdleTimeout: 60 * time.Second,
 	}
-	healthServer := &http.Server{Addr: cfg.HealthAddress, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		stats, statsErr := store.StatsDetailed()
-		health := telegrafMonitor.Snapshot()
-		system := systemMonitor.Snapshot()
-		if r.URL.Path != "/healthz" && r.URL.Path != "/readyz" {
-			http.NotFound(w, r)
-			return
-		}
-		status := http.StatusOK
-		if r.URL.Path == "/readyz" && statsErr != nil {
-			status = http.StatusServiceUnavailable
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"status":         map[bool]string{true: "ok", false: "degraded"}[statsErr == nil],
-			"agent_id":       cfg.AgentID,
-			"uptime_seconds": time.Since(startedAt).Seconds(),
-			"goroutines":     runtime.NumGoroutine(),
-			"memory_bytes":   runtimeMem(),
-			"telegraf":       health,
-			"system":         system,
-			"queue":          stats,
-		})
-	})}
+	// P1-10：health server 同样必须有读超时——之前无任何超时，任何一个
+	// 不发完整请求头的连接都会永久占住一个 goroutine（慢速连接攻击/
+	// 探活工具的半开连接都能耗尽资源）。只设 ReadHeaderTimeout + IdleTimeout，
+	// 不设 Read/WriteTimeout：健康接口响应很小，没必要对慢客户端激进掐断。
+	healthServer := &http.Server{
+		Addr: cfg.HealthAddress,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			stats, statsErr := store.StatsDetailed()
+			health := telegrafMonitor.Snapshot()
+			system := systemMonitor.Snapshot()
+			if r.URL.Path != "/healthz" && r.URL.Path != "/readyz" {
+				http.NotFound(w, r)
+				return
+			}
+			status := http.StatusOK
+			if r.URL.Path == "/readyz" && statsErr != nil {
+				status = http.StatusServiceUnavailable
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status":         map[bool]string{true: "ok", false: "degraded"}[statsErr == nil],
+				"agent_id":       cfg.AgentID,
+				"uptime_seconds": time.Since(startedAt).Seconds(),
+				"goroutines":     runtime.NumGoroutine(),
+				"memory_bytes":   runtimeMem(),
+				"telegraf":       health,
+				"system":         system,
+				"queue":          stats,
+			})
+		}),
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 	go func() {
 		colorLog("\x1b[36m", "accepting Telegraf metrics on "+cfg.ListenAddress)
 		if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
