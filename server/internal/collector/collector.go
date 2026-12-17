@@ -143,12 +143,13 @@ func (s *Service) Connect(stream grpc.BidiStreamingServer[collectorv1.AgentMessa
 			s.logger.Warn("agent stream sender stopped", "agent_id", agentID, "error", err)
 		}
 	}()
-	// P1-6：配置帧每条流只在注册成功后发送一次。旧实现对 Recv 到的每条消息
-	//（含每条心跳/指标）都投递一次配置帧，纯 spam。lastConfigVersion 记录
-	// 已发送的版本，后续仅当版本变化才重发（当前版本固定 local-1，
-	// 等价于只发一次）。
-	registered := false
-	lastConfigVersion := ""
+	// 锁步协议应答（P1-12 修正，2026-12-17 生产回归教训）：Agent 的 sendAndReceive
+	// 每发送一条上行消息都会阻塞等待一帧下行应答（transport/grpc.go receiveResponse
+	// 的 Recv 无超时）——旧实现里"每条消息回一帧配置帧"不是 spam，而是协议应答帧，
+	// 顺带承载基线配置版本与积压限速参数。曾错误地优化为每流一次，导致 Agent 发出
+	// 注册后的第一批消息即死等在 Recv 上，心跳/指标全部停摆、面板集体离线。
+	// 因此每处理一条上行消息必须恰好回一帧；帧体积仅百余字节，带宽可忽略。
+	// 若未来要消除逐帧应答，必须连同 Agent 锁步模型一起重新设计。
 	for {
 		message, err := stream.Recv()
 		if err != nil {
@@ -165,20 +166,16 @@ func (s *Service) Connect(stream grpc.BidiStreamingServer[collectorv1.AgentMessa
 				return err
 			}
 			s.registerStream(agentID, sendCh)
-			registered = true
 		}
 		if err := s.handle(message); err != nil {
 			s.logger.Warn("reject agent message", "error", err)
 			return err
 		}
-		if registered && lastConfigVersion != localConfigVersion {
-			select {
-			case sendCh <- configFrame():
-				lastConfigVersion = localConfigVersion
-			default:
-				// 队列满说明 Agent 侧已停滞，继续收包意义有限。
-				return fmt.Errorf("agent %s 发送队列已满，终止会话", agentID)
-			}
+		select {
+		case sendCh <- configFrame():
+		default:
+			// 队列满说明 Agent 侧已停滞，继续收包意义有限。
+			return fmt.Errorf("agent %s 发送队列已满，终止会话", agentID)
 		}
 		printAcceptedMessage(message)
 	}

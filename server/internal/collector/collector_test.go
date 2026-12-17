@@ -69,9 +69,11 @@ func heartbeatMessage(agentID string) *collectorv1.AgentMessage {
 	}}
 }
 
-// TestConnectSendsConfigFrameOnce 验证 P1-6：配置帧每条流只在注册成功后发送
-// 一次；后续心跳/指标消息不再重复投递（旧实现每条消息 spam 一次）。
-func TestConnectSendsConfigFrameOnce(t *testing.T) {
+// TestConnectAcksEveryMessage 验证锁步协议应答（P1-12 修正）：Agent 每发送一条
+// 上行消息都会阻塞等待一帧下行应答，因此服务端必须对每条消息恰好回一帧配置帧。
+// 曾错误优化为"每流一次"，导致 Agent 发出注册后的第一批消息即死等在 Recv 上、
+// 心跳/指标全部停摆（2026-12-17 生产回归）。
+func TestConnectAcksEveryMessage(t *testing.T) {
 	service := newConnectTestService(t)
 	stream := &fakeConnectStream{messages: []*collectorv1.AgentMessage{
 		registerMessage("agent-1"),
@@ -80,30 +82,26 @@ func TestConnectSendsConfigFrameOnce(t *testing.T) {
 	}}
 	_ = service.Connect(stream)
 
-	var configFrames []*collectorv1.ServerMessage
-	for _, message := range stream.sent {
-		if message.GetConfigVersion() != "" {
-			configFrames = append(configFrames, message)
+	if len(stream.sent) != 3 {
+		t.Fatalf("downstream frames = %d, want 3（每条上行消息恰好一帧应答；少一帧 Agent 即死锁）", len(stream.sent))
+	}
+	for i, message := range stream.sent {
+		if message.GetConfigVersion() != localConfigVersion {
+			t.Fatalf("frame[%d] config version = %q, want %q", i, message.GetConfigVersion(), localConfigVersion)
 		}
-	}
-	if len(configFrames) != 1 {
-		t.Fatalf("config frames sent = %d, want 1 (收到 %d 条下行)", len(configFrames), len(stream.sent))
-	}
-	if configFrames[0].GetConfigVersion() != localConfigVersion {
-		t.Fatalf("config version = %q, want %q", configFrames[0].GetConfigVersion(), localConfigVersion)
 	}
 }
 
-// TestConnectNoConfigFrameWithoutRegister 验证未注册的流不投递配置帧
-// （配置帧跟随注册成功事件，而不是无条件下发）。
-func TestConnectNoConfigFrameWithoutRegister(t *testing.T) {
+// TestConnectAcksUnregisteredHeartbeat 验证应答无条件跟随上行消息：
+// 即使消息未注册（如身份校验前的乱序帧），也应答一帧，保持协议简单不变式。
+func TestConnectAcksUnregisteredHeartbeat(t *testing.T) {
 	service := newConnectTestService(t)
 	stream := &fakeConnectStream{messages: []*collectorv1.AgentMessage{
 		heartbeatMessage("agent-1"),
 	}}
 	_ = service.Connect(stream)
 
-	if len(stream.sent) != 0 {
-		t.Fatalf("unregistered stream got %d downstream messages, want 0", len(stream.sent))
+	if len(stream.sent) != 1 {
+		t.Fatalf("unregistered heartbeat got %d downstream messages, want 1（应答与注册解耦）", len(stream.sent))
 	}
 }
