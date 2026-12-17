@@ -152,7 +152,10 @@ func runHostControlSession(ctx context.Context, cfg config.Config, mgr *hostctl.
 	}
 
 	defer func() {
-		mgr.CloseAll()
+		// 控制流断开只清会话、不停用管理器（mgr 由进程生命周期持有，重连复用；
+		// 旧实现 CloseAll 会把管理器永久置为 closed，重连后终端全部报
+		// "控制管理器已关闭"，须重启 Agent 进程才能恢复）。
+		mgr.Reset()
 		cancel()
 		<-writerDone
 	}()

@@ -236,10 +236,26 @@ func (m *Manager) Close(id string) {
 	sess.stop("closed")
 }
 
-// CloseAll 关闭全部活跃 pty 会话（控制流断开或 Agent 退出时调用）。
+// CloseAll 关闭全部活跃 pty 会话并整体停用管理器（仅 Agent 进程退出时调用）。
 func (m *Manager) CloseAll() {
 	m.mu.Lock()
 	m.closed = true
+	items := make([]*ptySession, 0, len(m.sessions))
+	for _, sess := range m.sessions {
+		items = append(items, sess)
+	}
+	m.mu.Unlock()
+	for _, sess := range items {
+		sess.stop("control stream closed")
+	}
+}
+
+// Reset 关闭全部活跃 pty 会话，但保持管理器可用（不清除 closed 标志）。
+// 控制流断开重连时调用：断流只意味着会话失去输出通道，管理器本身还要服务
+// 下一条控制流——若在此处置 closed，重连后所有 Open/Exec 都会报
+// "控制管理器已关闭"（2026-12-17 于 192.168.1.18 实测的生产回归）。
+func (m *Manager) Reset() {
+	m.mu.Lock()
 	items := make([]*ptySession, 0, len(m.sessions))
 	for _, sess := range m.sessions {
 		items = append(items, sess)
