@@ -213,25 +213,39 @@ Write-Host "==> center host start  $Root"
 Ensure-Built (Join-Path $Root "server\collector.exe") (Join-Path $Root "server") ".\cmd\collector"
 Ensure-Built (Join-Path $Root "webserver\webserver.exe") (Join-Path $Root "webserver") ".\cmd\webserver"
 
-if (-not $env:MONITOR_INFLUX_TOKEN) {
-  # 密钥自 P0 整改后统一放仓库根目录 .env（MONITOR_INFLUX_TOKEN），
-  # yaml 兜底仅为兼容旧部署残留配置。
-  $fromDotEnv = Read-DotEnvValue (Join-Path $Root ".env") "MONITOR_INFLUX_TOKEN"
-  if ($fromDotEnv) {
+# 密钥自 P0 整改后统一放仓库根目录 .env（MONITOR_INFLUX_TOKEN）。
+# .env 优先于预置环境变量：交互控制台的进程环境可能残留历史值（例如早期 bug
+# 曾把 yaml 空引号串写入 $env:），以 .env 为准可免疫会话污染。
+$fromDotEnv = Read-DotEnvValue (Join-Path $Root ".env") "MONITOR_INFLUX_TOKEN"
+if ($fromDotEnv) {
+  if ($env:MONITOR_INFLUX_TOKEN -ne $fromDotEnv) {
     $env:MONITOR_INFLUX_TOKEN = $fromDotEnv
     Write-Host "[OK] MONITOR_INFLUX_TOKEN loaded from .env"
+  }
+} elseif (-not $env:MONITOR_INFLUX_TOKEN) {
+  $fromYaml = Read-YamlToken (Join-Path $Root "server\configs\server.local.yaml")
+  if (-not $fromYaml) {
+    $fromYaml = Read-YamlToken (Join-Path $Root "webserver\configs\webserver.yaml")
+  }
+  $placeholder = @("replace-with-an-influxdb-api-token", "<write-token>", "<token>")
+  if ($fromYaml -and ($placeholder -notcontains $fromYaml)) {
+    $env:MONITOR_INFLUX_TOKEN = $fromYaml
+    Write-Host "[OK] MONITOR_INFLUX_TOKEN loaded from local yaml"
   } else {
-    $fromYaml = Read-YamlToken (Join-Path $Root "server\configs\server.local.yaml")
-    if (-not $fromYaml) {
-      $fromYaml = Read-YamlToken (Join-Path $Root "webserver\configs\webserver.yaml")
-    }
-    $placeholder = @("replace-with-an-influxdb-api-token", "<write-token>", "<token>")
-    if ($fromYaml -and ($placeholder -notcontains $fromYaml)) {
-      $env:MONITOR_INFLUX_TOKEN = $fromYaml
-      Write-Host "[OK] MONITOR_INFLUX_TOKEN loaded from local yaml"
-    } else {
-      throw "MONITOR_INFLUX_TOKEN 未设置：请在仓库根目录 .env 填入（scripts\gen-secrets.ps1 可生成 .env 模板）"
-    }
+    throw "MONITOR_INFLUX_TOKEN 未设置：请在仓库根目录 .env 填入（scripts\gen-secrets.ps1 可生成 .env 模板）"
+  }
+} elseif ($env:MONITOR_INFLUX_TOKEN.Trim('"', "'") -eq '') {
+  # 预置环境变量是纯引号垃圾且无 .env 可覆盖：清掉再走 yaml 兜底
+  $env:MONITOR_INFLUX_TOKEN = $null
+  $fromYaml = Read-YamlToken (Join-Path $Root "server\configs\server.local.yaml")
+  if (-not $fromYaml) {
+    $fromYaml = Read-YamlToken (Join-Path $Root "webserver\configs\webserver.yaml")
+  }
+  if ($fromYaml -and ($fromYaml -notmatch '^["'']+$')) {
+    $env:MONITOR_INFLUX_TOKEN = $fromYaml
+    Write-Host "[OK] MONITOR_INFLUX_TOKEN loaded from local yaml"
+  } else {
+    throw "MONITOR_INFLUX_TOKEN 未设置：请在仓库根目录 .env 填入（scripts\gen-secrets.ps1 可生成 .env 模板）"
   }
 }
 

@@ -140,14 +140,18 @@ else
   nohup "$WEBSERVER" -config "$WEB_CFG" >/tmp/monitor-webserver.log 2>&1 &
 fi
 
-influx_token="${MONITOR_INFLUX_TOKEN:-}"
-# 密钥自 P0 整改后统一放仓库根目录 .env（MONITOR_INFLUX_TOKEN），yaml 兜底仅为兼容旧部署。
-if [ -z "$influx_token" ] && [ -n "${ROOT:-}" ] && [ -f "$ROOT/.env" ]; then
+# 密钥自 P0 整改后统一放仓库根目录 .env（MONITOR_INFLUX_TOKEN）。
+# .env 优先于预置环境变量：交互 shell 可能残留历史导出值（会话污染），以 .env 为准。
+influx_token=""
+if [ -n "${ROOT:-}" ] && [ -f "$ROOT/.env" ]; then
   influx_token="$(grep -E '^MONITOR_INFLUX_TOKEN=' "$ROOT/.env" 2>/dev/null | head -1 | cut -d= -f2- | tr -d ' ' || true)"
   # 去除值两侧可能的成对引号（参数展开，避免 tr 引号嵌套转义）
   influx_token="${influx_token%\"}"; influx_token="${influx_token#\"}"
   influx_token="${influx_token%\'}"; influx_token="${influx_token#\'}"
-  [ -z "$influx_token" ] && influx_token=""
+fi
+if [ -z "$influx_token" ]; then
+  influx_token="${MONITOR_INFLUX_TOKEN:-}"
+  case "$influx_token" in ''|'""'|"''") influx_token="";; esac
 fi
 if [ -z "$influx_token" ] && [ -n "${COL_CFG:-}" ]; then
   influx_token="$(grep -E '^\s*token:' "$COL_CFG" 2>/dev/null | head -1 | sed -E 's/^[^:]+:\s*"?([^"#]+)"?\s*$/\1/' | tr -d ' "' || true)"
