@@ -613,12 +613,27 @@ try {
         $packages.Add(([ordered]@{ Name = $linuxResult.Name; Zip = $linuxResult.Tar }))
     }
 
-    # ---- 5. 校验和
+    # ---- 5. 校验和（合并历史：更新本次构建的包条目，保留历史包的既有校验和）
+    $sumsFile = Join-Path $OutputDir "SHA256SUMS.txt"
     $sums = New-Object System.Collections.Generic.List[string]
+    $builtNames = @{}
     foreach ($item in $packages) {
-        if ($item["Zip"]) { $sums.Add(("{0}  {1}" -f (Get-FileSha256 $item["Zip"]), [System.IO.Path]::GetFileName($item["Zip"]))) }
+        if ($item["Zip"]) {
+            $name = [System.IO.Path]::GetFileName($item["Zip"])
+            $sums.Add(("{0}  {1}" -f (Get-FileSha256 $item["Zip"]), $name))
+            $builtNames[$name.ToLowerInvariant()] = $true
+        }
     }
-    if ($sums.Count -gt 0) { Write-TextFile (Join-Path $OutputDir "SHA256SUMS.txt") (($sums -join "`r`n") + "`r`n") }
+    if (Test-Path -LiteralPath $sumsFile) {
+        foreach ($line in Get-Content -LiteralPath $sumsFile) {
+            if (-not $line.Trim()) { continue }
+            $existingName = ($line -split "  ", 2)[1]
+            if ($existingName -and -not $builtNames.ContainsKey($existingName.ToLowerInvariant())) {
+                $sums.Add($line)
+            }
+        }
+    }
+    if ($sums.Count -gt 0) { Write-TextFile $sumsFile (($sums -join "`r`n") + "`r`n") }
 
     Write-Host ""
     Write-Host "================ 打包完成 ================" -ForegroundColor Green
