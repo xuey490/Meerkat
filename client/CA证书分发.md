@@ -72,7 +72,13 @@ monitor/scripts/cert/
    ```bash
    cd /path/to/monitor/client
 
-   # 为 web-01 这台机器签发独立证书（-ip 仍按中心 Collector 的监听地址填写）
+   # 推荐：复用中心已部署的 CA 签发（-ca / -ca-key 指向中心现用的 ca.pem / ca-key.pem，
+   # 只产出 client.pem / client-key.pem，不新建 CA；服务端无需任何变更即可信任）
+   ./certgen.exe -out certs/web-01 -agent-id "web-01" \
+     -ca certs/ca.pem -ca-key certs/ca-key.pem
+
+   # 或者从零生成一套全新 CA（注意：新 CA 与中心已部署的不同链，必须连同 ca.pem
+   # 一起替换中心侧，一般只用于全新环境初始化）
    go run ./cmd/certgen -out certs/web-01 -agent-id "web-01" -ip "127.0.0.1,192.168.1.100"
    ```
 
