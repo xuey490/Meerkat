@@ -1,0 +1,37 @@
+# Meerkat Monitor Collector 配置（由一键部署脚本生成于 {{GeneratedAt}}）
+#
+# - 路径一律用绝对路径（正斜杠），与进程工作目录无关；
+# - 密码与 Token 不写在本文件里：守护进程启动 Collector 时会从 config\secrets 注入
+#   环境变量 MONITOR_POSTGRES_PASSWORD / MONITOR_INFLUX_TOKEN（环境变量优先级高于本文件）；
+# - 修改本文件后执行：monitor.cmd restart collector
+
+# Agent 连接入口（mTLS gRPC）。Agent 的 server_address 必须能解析到本机，
+# 且该地址要包含在服务端证书的 SAN 里（见 monitor.cmd reissue-certs）。
+grpc_address: ":{{GrpcPort}}"
+
+# Collector 管理 API（自签证书、未接入 RBAC）：只监听回环，禁止对外暴露。
+# 说明：代码默认值是 :18080（README 端口表里的 8080 是旧值，已被默认配置取代）。
+http_address: "127.0.0.1:{{AdminApiPort}}"
+# 管理 API 访问令牌（请求头 X-Collector-Token）；留空时控制类端点仅允许回环访问。
+# 若 webserver 与 Collector 跨机部署，请配置相同的 admin_token（也可用环境变量
+# MONITOR_COLLECTOR_ADMIN_TOKEN 注入，避免明文写文件）。
+admin_token: ""
+
+postgres:
+  host: "{{PgHost}}"
+  port: {{PgPort}}
+  user: "{{PgUser}}"
+  password: ""
+  database: "{{PgDatabase}}"
+  ssl_mode: "{{PgSslMode}}"
+
+influx:
+  url: "http://127.0.0.1:{{InfluxPort}}"
+  token: ""
+  organization: "{{InfluxOrg}}"
+  bucket: "{{InfluxBucket}}"
+
+tls:
+  ca_file: "{{CertsDir}}/ca.pem"
+  cert_file: "{{CertsDir}}/server.pem"
+  key_file: "{{CertsDir}}/server-key.pem"

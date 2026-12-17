@@ -1,0 +1,21 @@
+Monitor Webserver
+Copyright 2026 monitor contributors
+
+This product includes the VNC/RFB protocol implementation in
+`internal/rfb` and design elements of the native VNC desktop backend
+(`internal/remote/vncnative`), ported from the Motty project
+(https://github.com/t8y2/motty), used under the Apache License 2.0.
+Motty is Copyright 2026 Motty contributors. The ported code has been
+adapted to this codebase: package locations, comments, and integration
+points were changed; protocol behavior is preserved upstream.
+See https://www.apache.org/licenses/LICENSE-2.0 for the license text.
+
+This product also includes the LLM wire-protocol client in
+`internal/ai/llm` (OpenAI-compatible Chat Completions / Responses and
+Anthropic Messages over streaming HTTP), and code in `internal/ai`
+(capture, risk, shellkind, agent, gate) ported from the same Motty
+project under the Apache License 2.0, with the same adaptation notes.
+
+This product does not include Motty's UI framework (Viva), its RDP
+stack (gopher-rdp), or any other Motty component beyond the pure-Go
+libraries noted above.

@@ -1,0 +1,971 @@
+<template>
+  <div class="monitor-page">
+    <el-page-header content="服务器详情" @back="router.back()">
+      <template #extra>
+        <div class="server-clock">
+          <span class="server-clock__label">中心时间</span>
+          <span class="server-clock__value">{{ serverClockText }}</span>
+        </div>
+      </template>
+    </el-page-header>
+
+    <el-skeleton v-if="loading" :rows="8" animated />
+    <template v-else-if="agent">
+      <el-card shadow="never" class="summary-card">
+        <template #header>
+          <div class="card-header">
+            <span>{{ agent.hostname || agent.id }}</span>
+            <el-tag :type="stateType(agent.onlineState)">{{ stateText(agent.onlineState) }}</el-tag>
+          </div>
+        </template>
+        <el-descriptions :column="4" border>
+          <el-descriptions-item label="Agent ID">{{ agent.id }}</el-descriptions-item>
+          <el-descriptions-item label="IP">{{ agent.currentIp || "-" }}</el-descriptions-item>
+          <el-descriptions-item label="操作系统">{{ agent.osVersion || agent.os || "-" }}</el-descriptions-item>
+          <el-descriptions-item label="架构">{{ agent.architecture || "-" }}</el-descriptions-item>
+          <el-descriptions-item label="CPU 型号">{{ agent.cpuModel || "-" }}</el-descriptions-item>
+          <el-descriptions-item label="CPU 核心">{{ agent.physicalCpuCores || "-" }} 物理 / {{ agent.logicalCpuCores || "-" }} 逻辑</el-descriptions-item>
+          <el-descriptions-item label="设备温度">{{ agent.hardwareTemperatureC ? `${agent.hardwareTemperatureC.toFixed(1)} °C` : "-" }}</el-descriptions-item>
+          <el-descriptions-item label="Agent 版本">{{ agent.agentVersion || "-" }}</el-descriptions-item>
+          <el-descriptions-item label="Telegraf">
+            <el-tag size="small" :type="agent.telegrafState === 'healthy' ? 'success' : 'warning'">
+              {{ agent.telegrafVersion || agent.telegrafState || "-" }}
+            </el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="最后心跳">{{ formatTime(agent.lastHeartbeatAt) }}</el-descriptions-item>
+          <el-descriptions-item label="最后指标">{{ formatTime(agent.lastMetricAt) }}</el-descriptions-item>
+        </el-descriptions>
+      </el-card>
+
+      <el-row :gutter="16">
+        <el-col v-for="gauge in gaugeCards" :key="gauge.key" :xs="12" :sm="6">
+          <el-card shadow="hover" class="gauge-card">
+            <div class="gauge-card__top">
+              <div>
+                <div class="gauge-card__label">{{ gauge.label }}</div>
+                <div v-if="gauge.subtitle" class="gauge-card__subtitle">{{ gauge.subtitle }}</div>
+              </div>
+              <div class="gauge-card__status">{{ gauge.status }}</div>
+            </div>
+            <div class="gauge-card__ring">
+              <el-progress
+                type="dashboard"
+                :percentage="gauge.percent"
+                :color="gauge.color"
+                :stroke-width="gauge.strokeWidth"
+                :width="gauge.width"
+              >
+                <div class="gauge-card__value">
+                  <span class="gauge-card__value-number">{{ gauge.percent }}</span>
+                  <span class="gauge-card__value-unit">%</span>
+                </div>
+              </el-progress>
+            </div>
+            <div v-if="gauge.footer" class="gauge-card__footer">{{ gauge.footer }}</div>
+          </el-card>
+        </el-col>
+      </el-row>
+
+      <el-row :gutter="16">
+        <el-col v-for="rcard in resourceCards" :key="rcard.label" :xs="12" :sm="6">
+          <el-card
+            shadow="hover"
+            class="resource-card"
+            :class="{ 'resource-card--clickable': rcard.label === '进程数' }"
+            @click="rcard.label === '进程数' && openProcessDialog()"
+          >
+            <div class="resource-card__label">{{ rcard.label }}</div>
+            <div class="resource-card__value">{{ rcard.value }}</div>
+            <el-progress
+              v-if="rcard.percent !== undefined"
+              :percentage="rcard.percent"
+              :status="rcard.percent >= 90 ? 'exception' : undefined"
+            />
+          </el-card>
+        </el-col>
+      </el-row>
+
+      <el-card shadow="never" class="section-card">
+        <template #header>
+          <div class="card-header"><span>系统概览趋势</span><el-button :loading="metricsLoading" @click="loadOverview">刷新</el-button></div>
+        </template>
+        <el-row :gutter="16">
+          <el-col :xs="24" :lg="12">
+            <div class="chart-block">
+              <div class="chart-block__title">CPU 总负载</div>
+              <ECharts :options="cpuChartOptions" height="240px" />
+            </div>
+          </el-col>
+          <el-col :xs="24" :lg="12">
+            <div class="chart-block">
+              <div class="chart-block__title">内存使用率</div>
+              <ECharts :options="memoryChartOptions" height="240px" />
+            </div>
+          </el-col>
+          <el-col :xs="24" :lg="12">
+            <div class="chart-block">
+              <div class="chart-block__header">
+                <div class="chart-block__title">网络流量</div>
+                <el-select v-model="networkInterface" size="small" placeholder="网卡">
+                  <el-option label="所有网卡" value="__ALL__" />
+                  <el-option
+                    v-for="iface in availableNetworkInterfaces"
+                    :key="iface"
+                    :label="iface"
+                    :value="iface"
+                  />
+                </el-select>
+              </div>
+              <ECharts :options="networkChartOptions" height="240px" />
+            </div>
+          </el-col>
+          <el-col :xs="24" :lg="12">
+            <div class="chart-block">
+              <div class="chart-block__header">
+                <div class="chart-block__title">磁盘 IO</div>
+                <el-select v-model="diskDevice" size="small" placeholder="磁盘">
+                  <el-option label="所有磁盘" value="__ALL__" />
+                  <el-option v-for="device in availableDiskDevices" :key="device" :label="device" :value="device" />
+                </el-select>
+              </div>
+              <ECharts :options="diskIOChartOptions" height="240px" />
+            </div>
+          </el-col>
+        </el-row>
+      </el-card>
+
+      <el-card shadow="never" class="section-card">
+        <el-tabs v-model="measurement" @tab-change="loadMetrics">
+          <el-tab-pane v-for="tab in measurements" :key="tab.value" :label="tab.label" :name="tab.value" />
+        </el-tabs>
+        <el-table :data="recentMetrics" size="small" stripe>
+          <el-table-column prop="time" label="时间" min-width="190" />
+          <el-table-column prop="field" label="字段" width="180" />
+          <el-table-column prop="value" label="值" min-width="140" />
+        </el-table>
+        <el-empty v-if="!metrics.length" description="暂无时序数据" />
+      </el-card>
+
+      <el-row :gutter="16">
+        <el-col :xs="24" :lg="12">
+          <el-card shadow="never" class="section-card">
+            <template #header>服务探针</template>
+            <el-table :data="detail.services" size="small">
+              <el-table-column prop="name" label="服务" />
+              <el-table-column prop="state" label="状态">
+                <template #default="{ row }"><el-tag size="small" :type="row.state === 'up' ? 'success' : 'danger'">{{ row.state }}</el-tag></template>
+              </el-table-column>
+              <el-table-column prop="latencyMs" label="延迟(ms)" />
+              <el-table-column prop="lastError" label="错误" show-overflow-tooltip />
+            </el-table>
+            <el-empty v-if="!detail.services.length" description="暂无服务探针" />
+          </el-card>
+        </el-col>
+        <el-col :xs="24" :lg="12">
+          <el-card shadow="never" class="section-card">
+            <template #header>Docker 容器</template>
+            <el-table :data="detail.containers" size="small">
+              <el-table-column prop="name" label="容器" />
+              <el-table-column prop="image" label="镜像" show-overflow-tooltip />
+              <el-table-column prop="state" label="状态" />
+              <el-table-column prop="lastSeenAt" label="最后发现" />
+            </el-table>
+            <el-empty v-if="!detail.containers.length" description="暂无容器数据" />
+          </el-card>
+        </el-col>
+      </el-row>
+
+      <el-dialog v-model="processDialogVisible" title="进程内存占用 Top 100" width="760px">
+        <el-table :data="recentProcesses" size="small" stripe max-height="520">
+          <el-table-column prop="pid" label="PID" width="100" />
+          <el-table-column prop="name" label="进程" show-overflow-tooltip />
+          <el-table-column label="内存占用" width="160">
+            <template #default="{ row }">{{ memory(row.memoryBytes) }}</template>
+          </el-table-column>
+        </el-table>
+        <el-empty v-if="!detail.processes.length" description="暂无进程明细" />
+      </el-dialog>
+    </template>
+    <el-empty v-else description="服务器不存在或暂时无法读取" />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import MonitorAPI, { type MetricPoint, type MonitorAgent, type MonitorAgentDetail } from "@/api/monitor";
+import ECharts from "@/components/ECharts/index.vue";
+
+defineOptions({ name: "MonitorAgentDetail" });
+
+const route = useRoute();
+const router = useRouter();
+const loading = ref(true);
+const metricsLoading = ref(false);
+const overviewLoading = ref(false);
+const agent = ref<MonitorAgent | null>(null);
+const detail = ref<MonitorAgentDetail>({ agent: {} as MonitorAgent, services: [], containers: [], processes: [], temperatures: [] });
+const metrics = ref<MetricPoint[]>([]);
+const gaugeMetrics = ref<Record<string, MetricPoint[]>>({});
+const overviewMetrics = ref<Record<string, MetricPoint[]>>({});
+const measurement = ref("cpu");
+const processDialogVisible = ref(false);
+const networkInterface = ref("__ALL__");
+const diskDevice = ref("__ALL__");
+const cpuChartOptions = ref({});
+const memoryChartOptions = ref({});
+const networkChartOptions = ref({});
+const diskIOChartOptions = ref({});
+let liveTimer: ReturnType<typeof setInterval> | null = null;
+let loadTimer: ReturnType<typeof setInterval> | null = null;
+let clockTimer: ReturnType<typeof setInterval> | null = null;
+let liveBusy = false;
+let loadBusy = false;
+const serverClockText = ref("--");
+let serverSkewMs = 0;
+function formatServerClock(ms: number) {
+  const date = new Date(ms);
+  const pad = (value: number) => value.toString().padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+function tickServerClock() {
+  serverClockText.value = formatServerClock(Date.now() + serverSkewMs);
+}
+async function syncServerClock() {
+  try {
+    const data = await MonitorAPI.getServerTime();
+    const serverMs = new Date(data.time).getTime();
+    if (Number.isFinite(serverMs)) serverSkewMs = serverMs - Date.now();
+  } catch {
+    // keep the last skew and keep ticking
+  }
+  tickServerClock();
+}
+const measurements = [
+  { label: "CPU", value: "cpu" },
+  { label: "内存", value: "mem" },
+  { label: "磁盘", value: "disk" },
+  { label: "网络", value: "net" },
+  { label: "MySQL", value: "mysql" },
+  { label: "Redis", value: "redis" },
+  { label: "PostgreSQL", value: "postgresql" },
+  { label: "RabbitMQ", value: "rabbitmq" },
+  { label: "HTTP 探针", value: "http_response" },
+  { label: "Docker", value: "docker" },
+  { label: "Windows CPU", value: "win_cpu" },
+  { label: "Windows 内存", value: "win_memory" },
+  { label: "Windows 系统", value: "win_system" },
+];
+const recentProcesses = computed(() => [...detail.value.processes].sort((left, right) => right.memoryBytes - left.memoryBytes).slice(0, 100));
+const recentMetrics = computed(() =>
+  [...metrics.value]
+    .sort((left, right) => new Date(right.time).getTime() - new Date(left.time).getTime())
+    .slice(0, 5)
+);
+
+const resourceCards = computed(() => {
+  if (!agent.value) return [];
+  const memoryPercent = agent.value.memoryTotalBytes
+    ? Math.round((agent.value.memoryUsedBytes / agent.value.memoryTotalBytes) * 100)
+    : 0;
+  return [
+    { label: "内存使用", value: `${memory(agent.value.memoryUsedBytes)} / ${memory(agent.value.memoryTotalBytes)}`, percent: memoryPercent },
+    { label: "进程数", value: String(agent.value.processCount) },
+    { label: "监听端口", value: String(agent.value.listeningPortCount) },
+    { label: "15 分钟负载", value: Number.isFinite(load15Value.value) ? load15Value.value.toFixed(2) : "-" },
+  ];
+});
+
+function number(value: unknown) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.length) {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? numeric : NaN;
+  }
+  return NaN;
+}
+function normalizeField(field: string) {
+  return field
+    .replace(/[\s/]+/g, "_")
+    .replace(/_+/g, "_");
+}
+function normalizePointFieldMatch(point: MetricPoint, expected: string) {
+  const desired = normalizeField(expected);
+  const actual = normalizeField(point.field);
+  if (desired === actual) return true;
+  return false;
+}
+
+function latestNumeric(points: MetricPoint[], field: string, predicate?: (point: MetricPoint) => boolean) {
+  const matches = points
+    .filter((point) => normalizePointFieldMatch(point, field))
+    .filter((point) => (predicate ? predicate(point) : true))
+    .map((point) => ({ ts: new Date(point.time).getTime(), value: number(point.value) }))
+    .filter((point) => Number.isFinite(point.value));
+  if (!matches.length) return NaN;
+  matches.sort((left, right) => right.ts - left.ts);
+  return matches[0].value;
+}
+function averageNumeric(points: MetricPoint[], field: string, predicate?: (point: MetricPoint) => boolean) {
+  const matches = points
+    .filter((point) => normalizePointFieldMatch(point, field))
+    .filter((point) => (predicate ? predicate(point) : true))
+    .map((point) => number(point.value))
+    .filter((value) => Number.isFinite(value));
+  if (!matches.length) return NaN;
+  return matches.reduce((sum, value) => sum + value, 0) / matches.length;
+}
+function averageLatest(points: MetricPoint[], field: string, predicate?: (point: MetricPoint) => boolean) {
+  const candidate = points
+    .filter((point) => normalizePointFieldMatch(point, field))
+    .filter((point) => (predicate ? predicate(point) : true));
+  if (!candidate.length) return NaN;
+  const grouped = new Map<string, { ts: number; value: number }>();
+  for (const point of candidate) {
+    const tagKey = Object.values(point.tags || {}).join("|");
+    const ts = new Date(point.time).getTime();
+    const value = number(point.value);
+    if (!Number.isFinite(value)) continue;
+    const current = grouped.get(tagKey);
+    if (!current || current.ts < ts) grouped.set(tagKey, { ts, value });
+  }
+  if (!grouped.size) return NaN;
+  const values = [...grouped.values()].map((item) => item.value);
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+function isWindowsAgent() {
+  const os = String(agent.value?.os || agent.value?.osVersion || "").toLowerCase();
+  return os.includes("windows") || Boolean(gaugeMetrics.value.win_cpu?.length);
+}
+function gaugePercent(value: number) {
+  if (!Number.isFinite(value)) return 0;
+  const clamped = Math.max(0, Math.min(100, Math.round(value)));
+  return clamped;
+}
+function gaugeColor(percent: number, mode: "load" | "usage" = "usage") {
+  if (mode === "load") {
+    if (percent < 50) return "#2fbf71";
+    if (percent < 80) return "#e6a23c";
+    return "#f56c6c";
+  }
+  if (percent < 70) return "#2fbf71";
+  if (percent < 90) return "#e6a23c";
+  return "#f56c6c";
+}
+const cpuPercent = computed(() => {
+  const linux = gaugeMetrics.value.cpu || [];
+  const idle = latestNumeric(linux, "usage_idle", (point) => point.tags?.cpu === "cpu-total");
+  if (Number.isFinite(idle)) return gaugePercent(100 - idle);
+  const busy = latestNumeric(linux, "usage_user", (point) => point.tags?.cpu === "cpu-total");
+  if (Number.isFinite(busy)) return gaugePercent(busy);
+  const windows = gaugeMetrics.value.win_cpu || [];
+  if (windows.length) {
+    const total = averageLatest(windows, "% Processor Time", (point) => point.tags?.instance === "_Total");
+    if (Number.isFinite(total)) return gaugePercent(total);
+    const perCore = averageLatest(windows, "% Processor Time");
+    if (Number.isFinite(perCore)) return gaugePercent(perCore);
+  }
+  return 0;
+});
+const memoryPercent = computed(() => {
+  const windows = gaugeMetrics.value.win_memory || [];
+  if (windows.length) {
+    const committed = latestNumeric(windows, "Committed Bytes In Use");
+    if (Number.isFinite(committed)) return gaugePercent(committed);
+  }
+  const linux = gaugeMetrics.value.mem || [];
+  const usedPercent = latestNumeric(linux, "used_percent");
+  if (Number.isFinite(usedPercent)) return gaugePercent(usedPercent);
+  if (agent.value?.memoryTotalBytes) {
+    return gaugePercent((agent.value.memoryUsedBytes / agent.value.memoryTotalBytes) * 100);
+  }
+  return 0;
+});
+const diskPercent = computed(() => {
+  const disk = gaugeMetrics.value.disk || [];
+  if (disk.length) {
+    const matches = disk
+      .filter((point) => point.field === "used_percent")
+      .filter((point) => {
+        const path = String(point.tags?.path || "").toLowerCase();
+        return !/mnt|media|sysvol|recovery/i.test(path);
+      })
+      .map((point) => ({ ts: new Date(point.time).getTime(), path: point.tags?.path, value: number(point.value) }))
+      .filter((point) => Number.isFinite(point.value));
+    if (matches.length) {
+      const latest = new Map<string, number>();
+      matches.forEach((item) => {
+        const key = item.path || "default";
+        const current = latest.get(key);
+        if (current === undefined || item.ts > current) latest.set(key, item.value);
+      });
+      const values = [...latest.values()];
+      return gaugePercent(values.reduce((sum, value) => sum + value, 0) / values.length);
+    }
+  }
+  return 0;
+});
+const load15Value = computed(() => {
+  if (isWindowsAgent()) {
+    const queue = averageNumeric(gaugeMetrics.value.win_system || [], "Processor Queue Length");
+    if (Number.isFinite(queue)) return queue;
+  }
+  const linuxLoad = latestNumeric(gaugeMetrics.value.system || [], "load15");
+  if (Number.isFinite(linuxLoad)) return linuxLoad;
+  return Number(agent.value?.load1 || 0);
+});
+const loadPercent = computed(() => {
+  const logicalCores = Number(agent.value?.logicalCpuCores || 0);
+  const load = load15Value.value;
+  if (!Number.isFinite(load)) return 0;
+  if (isWindowsAgent()) {
+    if (logicalCores > 0) return gaugePercent(Math.min(100, (load / Math.max(1, logicalCores)) * 100));
+    return gaugePercent(Math.min(100, load * 10));
+  }
+  if (logicalCores > 0) return gaugePercent((load / logicalCores) * 100);
+  return 0;
+});
+const loadStatus = computed(() => {
+  if (loadPercent.value < 50) return "运行流畅";
+  if (loadPercent.value < 80) return "轻度繁忙";
+  return "系统拥挤";
+});
+const gaugeCards = computed(() => {
+  const logicalCores = agent.value?.logicalCpuCores ? `${agent.value.logicalCpuCores} 核心` : "核心数据待同步";
+  const memoryFooter = `${memory(agent.value?.memoryUsedBytes || 0)} / ${memory(agent.value?.memoryTotalBytes || 0)}`;
+  const disk = gaugeMetrics.value.disk || [];
+  const diskPoint = disk
+    .filter((point) => point.field === "used_percent")
+    .map((point) => ({ ts: new Date(point.time).getTime(), path: point.tags?.path, value: number(point.value) }))
+    .filter((point) => Number.isFinite(point.value))
+    .sort((left, right) => right.value - left.value)[0];
+  const diskFooter = diskPoint ? `${diskPoint.path || "-"} 已用 ${diskPoint.value.toFixed(1)}%` : "- / -";
+  const buildGauge = (
+    key: string,
+    label: string,
+    subtitle: string,
+    status: string,
+    percent: number,
+    colorMode: "load" | "usage",
+    footer: string,
+  ) => ({
+    key,
+    label,
+    subtitle,
+    status,
+    percent,
+    color: gaugeColor(percent, colorMode),
+    width: 160,
+    strokeWidth: 14,
+    footer,
+  });
+  return [
+    buildGauge(
+      "load",
+      "负载",
+      isWindowsAgent() ? "Windows 队列" : "Linux Load15",
+      loadStatus.value,
+      loadPercent.value,
+      "load",
+      Number.isFinite(load15Value.value) ? `Load15 ${load15Value.value.toFixed(2)}` : "队列数据采集中",
+    ),
+    buildGauge(
+      "cpu",
+      "CPU",
+      `${agent.value?.cpuModel || "CPU 型号待同步"} / ${logicalCores}`,
+      cpuPercent.value < 70 ? "性能充足" : cpuPercent.value < 90 ? "占用偏高" : "计算繁忙",
+      cpuPercent.value,
+      "usage",
+      isWindowsAgent() ? `基于 Processor Time 聚合` : `基于 cpu-total 最新点`,
+    ),
+    buildGauge("memory", "内存", "常驻内存 + 系统缓存", memoryPercent.value < 70 ? "余量充足" : memoryPercent.value < 90 ? "占用偏高" : "内存紧张", memoryPercent.value, "usage", memoryFooter),
+    buildGauge("disk", "磁盘", "系统盘平均利用率", diskPercent.value < 70 ? "容量充足" : diskPercent.value < 90 ? "余量偏低" : "容量告警", diskPercent.value, "usage", diskFooter),
+  ];
+});
+
+function stateType(state: string) { return state === "online" ? "success" : state === "suspect" ? "warning" : "danger"; }
+function stateText(state: string) { return state === "online" ? "在线" : state === "suspect" ? "疑似异常" : "离线"; }
+function memory(value: number) {
+  if (!value) return "0 B";
+  const units = ["B", "KiB", "MiB", "GiB"];
+  let index = 0;
+  let current = value;
+  while (current >= 1024 && index < units.length - 1) { current /= 1024; index += 1; }
+  return `${current.toFixed(1)} ${units[index]}`;
+}
+function formatTime(value?: string) { return value ? new Date(value).toLocaleString() : "-"; }
+function openProcessDialog() { processDialogVisible.value = true; }
+async function loadMetrics() {
+  if (!agent.value) return;
+  metricsLoading.value = true;
+  try { metrics.value = await MonitorAPI.getMetrics(agent.value.id, { measurement: measurement.value, start: "-6h" }); }
+  finally { metricsLoading.value = false; }
+}
+async function fetchGaugeMeasurements(measurements: string[]) {
+  if (!agent.value || !measurements.length) return;
+  const id = agent.value.id;
+  const results = await Promise.all(
+    measurements.map((item) =>
+      MonitorAPI.getMetrics(id, { measurement: item, start: "-15m" }).catch(() => [] as MetricPoint[]),
+    ),
+  );
+  measurements.forEach((item, index) => {
+    gaugeMetrics.value[item] = results[index] || [];
+  });
+}
+async function loadGaugeUsage() {
+  await fetchGaugeMeasurements(isWindowsAgent() ? ["win_cpu", "win_memory", "disk", "cpu"] : ["cpu", "mem", "disk"]);
+}
+async function loadGaugeLoad() {
+  await fetchGaugeMeasurements(isWindowsAgent() ? ["win_system"] : ["system"]);
+}
+async function loadGaugeMetrics() {
+  await Promise.all([loadGaugeUsage(), loadGaugeLoad()]);
+}
+function getCssVar(name: string, fallback: string) {
+  if (typeof window === "undefined") return fallback;
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+}
+function colorWithAlpha(color: string, alpha: number) {
+  const value = color.trim();
+  if (value.startsWith("#")) {
+    const hex = value.length === 4 ? `#${value[1]}${value[1]}${value[2]}${value[2]}${value[3]}${value[3]}` : value;
+    const rgb = Number.parseInt(hex.slice(1), 16);
+    const r = (rgb >> 16) & 255;
+    const g = (rgb >> 8) & 255;
+    const b = rgb & 255;
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  if (value.startsWith("rgb(") || value.startsWith("rgba(")) {
+    const match = value.match(/rgba?\(([^)]+)\)/i);
+    if (match) {
+      const parts = match[1].split(",").map((item) => item.trim());
+      const r = Number(parts[0]);
+      const g = Number(parts[1]);
+      const b = Number(parts[2]);
+      return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    }
+  }
+  return value;
+}
+function buildLineChartOption(config: {
+  dates: string[];
+  series: Array<{ name: string; data: (number | null)[]; color: string; area?: boolean }>;
+  yAxisFormatter?: (value: number) => string;
+}) {
+  const primary = getCssVar("--el-color-primary", "#409eff");
+  const textSecondary = getCssVar("--el-text-color-secondary", "#909399");
+  const borderLighter = getCssVar("--el-border-color-lighter", "#ebeef5");
+  const gridLine = colorWithAlpha(borderLighter, 0.72);
+  return {
+    tooltip: {
+      trigger: "axis",
+      borderWidth: 0,
+      padding: [8, 12],
+      valueFormatter: (value: any) => (typeof value === "number" && config.yAxisFormatter ? config.yAxisFormatter(value) : value),
+      extraCssText: "box-shadow: var(--el-box-shadow-light); border-radius: 6px;",
+    },
+    legend: {
+      data: config.series.map((item) => item.name),
+      bottom: 0,
+      textStyle: { fontSize: 12, color: textSecondary },
+      itemWidth: 10,
+      itemHeight: 8,
+      itemGap: 24,
+    },
+    grid: { left: "0%", right: "3%", bottom: "14%", top: "5%", containLabel: true },
+    xAxis: {
+      type: "category",
+      data: config.dates,
+      axisTick: { show: false },
+      axisLine: { lineStyle: { color: colorWithAlpha(borderLighter, 0.82) } },
+      axisLabel: { fontSize: 11, color: textSecondary },
+      splitLine: { show: false },
+    },
+    yAxis: {
+      type: "value",
+      axisLine: { show: false },
+      axisTick: { show: false },
+      splitLine: { lineStyle: { type: "dashed", color: gridLine, width: 1 } },
+      axisLabel: { fontSize: 11, color: textSecondary, formatter: (value: number) => (config.yAxisFormatter ? config.yAxisFormatter(value) : value) },
+    },
+    series: config.series.map((serie) => ({
+      name: serie.name,
+      type: "line",
+      data: serie.data,
+      smooth: true,
+      symbol: "circle",
+      symbolSize: 5,
+      showSymbol: false,
+      connectNulls: true,
+      lineStyle: { color: serie.color, width: 2 },
+      itemStyle: { color: serie.color },
+      areaStyle: serie.area
+        ? {
+            color: {
+              type: "linear",
+              x: 0, y: 0, x2: 0, y2: 1,
+              colorStops: [
+                { offset: 0, color: colorWithAlpha(serie.color, 0.18) },
+                { offset: 0.52, color: colorWithAlpha(serie.color, 0.08) },
+                { offset: 1, color: colorWithAlpha(serie.color, 0.01) },
+              ],
+            },
+          }
+        : undefined,
+    })),
+  };
+}
+type MetricSeries = Record<string, Record<number, number>>;
+function buildTimeBuckets(points: MetricPoint[]) {
+  const set = new Set<number>();
+  points.forEach((point) => set.add(new Date(point.time).getTime()));
+  return [...set].sort((a, b) => a - b);
+}
+function toTimeSeriesMap(points: MetricPoint[], filter: (point: MetricPoint) => boolean, field: string, tagKey: string | null) {
+  const result: MetricSeries = {};
+  points
+    .filter((point) => normalizePointFieldMatch(point, field))
+    .filter(filter)
+    .forEach((point) => {
+      const tag = tagKey ? String(point.tags?.[tagKey] || "__all__") : "__all__";
+      const ts = new Date(point.time).getTime();
+      const value = number(point.value);
+      if (!Number.isFinite(value)) return;
+      if (!result[tag]) result[tag] = {};
+      result[tag][ts] = value;
+    });
+  return result;
+}
+function toRateSeriesMap(counterSeries: MetricSeries) {
+  const result: MetricSeries = {};
+  Object.entries(counterSeries).forEach(([tag, tsMap]) => {
+    const timestamps = Object.keys(tsMap).map(Number).sort((a, b) => a - b);
+    if (!result[tag]) result[tag] = {};
+    for (let index = 1; index < timestamps.length; index += 1) {
+      const previous = timestamps[index - 1];
+      const current = timestamps[index];
+      const delta = tsMap[current] - tsMap[previous];
+      const seconds = Math.max(1, (current - previous) / 1000);
+      const rate = Math.max(0, delta / seconds);
+      result[tag][current] = rate;
+    }
+  });
+  return result;
+}
+function aggregateSeriesMap(rateSeries: MetricSeries, selected: string, times: number[]) {
+  const tags = selected === "__ALL__" ? Object.keys(rateSeries) : [selected];
+  const values: (number | null)[] = times.map(() => 0);
+  let hasValue = false;
+  times.forEach((ts, index) => {
+    let sum = 0;
+    let valid = false;
+    tags.forEach((tag) => {
+      const value = rateSeries[tag]?.[ts];
+      if (typeof value === "number" && Number.isFinite(value)) {
+        sum += value;
+        valid = true;
+      }
+    });
+    if (valid) {
+      values[index] = sum;
+      hasValue = true;
+    } else {
+      values[index] = null;
+    }
+  });
+  return { values, hasValue };
+}
+function availableTagsFromMap(seriesMap: MetricSeries) {
+  return Object.keys(seriesMap).sort();
+}
+function formatTimeLabel(ts: number) {
+  const date = new Date(ts);
+  const pad = (n: number) => n.toString().padStart(2, "0");
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+function formatBytes(value: number) {
+  if (!value) return "0 B";
+  const units = ["B", "KiB", "MiB", "GiB"];
+  let current = value;
+  let index = 0;
+  while (current >= 1024 && index < units.length - 1) { current /= 1024; index += 1; }
+  return `${current.toFixed(1)} ${units[index]}/s`;
+}
+function formatPercent(value: number) { return `${value.toFixed(0)}%`; }
+function formatIOPS(value: number) { return `${value.toFixed(1)} ops/s`; }
+function buildCpuSeries() {
+  const times = buildTimeBuckets([...(overviewMetrics.value.cpu || []), ...(overviewMetrics.value.win_cpu || [])]);
+  const dates = times.map(formatTimeLabel);
+  const linuxIdle = toTimeSeriesMap(overviewMetrics.value.cpu || [], (point) => point.tags?.cpu === "cpu-total", "usage_idle", null);
+  const linuxUser = toTimeSeriesMap(overviewMetrics.value.cpu || [], (point) => point.tags?.cpu === "cpu-total", "usage_user", null);
+  const linuxSystem = toTimeSeriesMap(overviewMetrics.value.cpu || [], (point) => point.tags?.cpu === "cpu-total", "usage_system", null);
+  const winTotal = toTimeSeriesMap(overviewMetrics.value.win_cpu || [], (point) => point.tags?.instance === "_Total", "% Processor Time", null);
+  const winPerCore = toTimeSeriesMap(overviewMetrics.value.win_cpu || [], () => true, "% Processor Time", "instance");
+  const perCoreInstances = availableTagsFromMap(winPerCore).filter((item) => item !== "__all__");
+  const values: { user: (number | null)[]; system: (number | null)[]; idle: (number | null)[] } = { user: [], system: [], idle: [] };
+  const hasLinuxLinuxValues = Object.keys(linuxIdle.__all__ || linuxUser.__all__ || {}).length > 0 || Object.keys(linuxUser.__all__ || {}).length > 0 || Object.keys(linuxSystem.__all__ || {}).length > 0;
+  values.user = times.map((ts) => {
+    if (hasLinuxLinuxValues) {
+      const user = linuxUser.__all__?.[ts];
+      return Number.isFinite(user) ? user : null;
+    }
+    const total = winTotal.__all__?.[ts];
+    if (Number.isFinite(total)) return total;
+    if (perCoreInstances.length === 0) return null;
+    let sum = 0;
+    let count = 0;
+    perCoreInstances.forEach((instance) => {
+      const value = winPerCore[instance]?.[ts];
+      if (typeof value === "number" && Number.isFinite(value)) {
+        sum += value;
+        count += 1;
+      }
+    });
+    return count ? sum / count : null;
+  });
+  values.system = times.map((ts) => {
+    if (hasLinuxLinuxValues) {
+      const system = linuxSystem.__all__?.[ts];
+      return Number.isFinite(system) ? system : null;
+    }
+    return null;
+  });
+  values.idle = times.map((ts) => {
+    if (hasLinuxLinuxValues) {
+      const idle = linuxIdle.__all__?.[ts];
+      return Number.isFinite(idle) ? idle : null;
+    }
+    const index = times.indexOf(ts);
+    const busy = values.user[index] ?? null;
+    return typeof busy === "number" && Number.isFinite(busy) ? Math.max(0, 100 - busy) : null;
+  });
+  const primary = getCssVar("--el-color-primary", "#409eff");
+  const success = getCssVar("--el-color-success", "#67c23a");
+  const warning = getCssVar("--el-color-warning", "#e6a23c");
+  cpuChartOptions.value = buildLineChartOption({
+    dates,
+    yAxisFormatter: formatPercent,
+    series: [
+      { name: "使用", data: values.user, color: primary, area: true },
+      ...(values.system.some((v) => v !== null) ? [{ name: "内核", data: values.system, color: warning, area: true as const }] : []),
+      ...(values.idle.some((v) => v !== null) ? [{ name: "空闲", data: values.idle, color: success }] : []),
+    ],
+  });
+}
+function buildMemorySeries() {
+  const memPoints = overviewMetrics.value.mem || [];
+  const winMemPoints = overviewMetrics.value.win_memory || [];
+  const times = buildTimeBuckets([...memPoints, ...winMemPoints]);
+  const dates = times.map(formatTimeLabel);
+  const usedPercent = toTimeSeriesMap(memPoints, () => true, "used_percent", null).__all__ || {};
+  const committed = toTimeSeriesMap(winMemPoints, () => true, "Committed Bytes In Use", null).__all__ || {};
+  const primary = getCssVar("--el-color-primary", "#409eff");
+  const series = times.map((ts) => {
+    const linux = usedPercent[ts];
+    if (Number.isFinite(linux)) return linux;
+    const windows = committed[ts];
+    if (Number.isFinite(windows)) return windows;
+    return null;
+  });
+  memoryChartOptions.value = buildLineChartOption({
+    dates,
+    yAxisFormatter: formatPercent,
+    series: [{ name: "内存使用率", data: series, color: primary, area: true }],
+  });
+}
+function buildNetworkSeries() {
+  const netPoints = overviewMetrics.value.net || [];
+  const bytesSent = toRateSeriesMap(toTimeSeriesMap(netPoints, () => true, "bytes_sent", "interface"));
+  const bytesRecv = toRateSeriesMap(toTimeSeriesMap(netPoints, () => true, "bytes_recv", "interface"));
+  const interfaceOptions = [...new Set([...availableTagsFromMap(bytesSent), ...availableTagsFromMap(bytesRecv)])].sort();
+  if (networkInterface.value !== "__ALL__" && !interfaceOptions.includes(networkInterface.value)) networkInterface.value = "__ALL__";
+  const sentTimes = buildTimeBuckets(netPoints.filter((p) => Object.keys(bytesSent).includes(String(p.tags?.interface || "__all__")) || interfaceOptions.length === 0));
+  const recvTimes = buildTimeBuckets(netPoints.filter((p) => Object.keys(bytesRecv).includes(String(p.tags?.interface || "__all__")) || interfaceOptions.length === 0));
+  const times = buildTimeBuckets(netPoints);
+  const dates = times.map(formatTimeLabel);
+  const { values: up, hasValue: upOk } = aggregateSeriesMap(bytesSent, networkInterface.value, times);
+  const { values: down, hasValue: downOk } = aggregateSeriesMap(bytesRecv, networkInterface.value, times);
+  void sentTimes; void recvTimes; void interfaceOptions;
+  const success = getCssVar("--el-color-success", "#67c23a");
+  const warning = getCssVar("--el-color-warning", "#e6a23c");
+  networkChartOptions.value = buildLineChartOption({
+    dates,
+    yAxisFormatter: formatBytes,
+    series: [
+      { name: "上行", data: upOk ? up : times.map(() => null), color: success, area: true },
+      { name: "下行", data: downOk ? down : times.map(() => null), color: warning, area: true },
+    ],
+  });
+}
+const availableNetworkInterfaces = computed(() => {
+  const netPoints = overviewMetrics.value.net || [];
+  const sent = toTimeSeriesMap(netPoints, () => true, "bytes_sent", "interface");
+  const recv = toTimeSeriesMap(netPoints, () => true, "bytes_recv", "interface");
+  return [...new Set([...availableTagsFromMap(sent), ...availableTagsFromMap(recv)])].sort();
+});
+function buildDiskIOSeries() {
+  const diskioPoints = overviewMetrics.value.diskio || [];
+  const readBytes = toRateSeriesMap(toTimeSeriesMap(diskioPoints, () => true, "read_bytes", "name"));
+  const writeBytes = toRateSeriesMap(toTimeSeriesMap(diskioPoints, () => true, "write_bytes", "name"));
+  const reads = toRateSeriesMap(toTimeSeriesMap(diskioPoints, () => true, "reads", "name"));
+  const writes = toRateSeriesMap(toTimeSeriesMap(diskioPoints, () => true, "writes", "name"));
+  const deviceOptions = [...new Set([...availableTagsFromMap(readBytes), ...availableTagsFromMap(writeBytes)])].sort();
+  if (diskDevice.value !== "__ALL__" && !deviceOptions.includes(diskDevice.value)) diskDevice.value = "__ALL__";
+  const times = buildTimeBuckets(diskioPoints);
+  const dates = times.map(formatTimeLabel);
+  const { values: read } = aggregateSeriesMap(readBytes, diskDevice.value, times);
+  const { values: write } = aggregateSeriesMap(writeBytes, diskDevice.value, times);
+  const { values: iopsRead } = aggregateSeriesMap(reads, diskDevice.value, times);
+  const { values: iopsWrite } = aggregateSeriesMap(writes, diskDevice.value, times);
+  void iopsRead; void iopsWrite;
+  const primary = getCssVar("--el-color-primary", "#409eff");
+  const danger = getCssVar("--el-color-danger", "#f56c6c");
+  diskIOChartOptions.value = buildLineChartOption({
+    dates,
+    yAxisFormatter: formatBytes,
+    series: [
+      { name: "读取", data: read, color: primary, area: true },
+      { name: "写入", data: write, color: danger, area: true },
+    ],
+  });
+}
+const availableDiskDevices = computed(() => {
+  const diskioPoints = overviewMetrics.value.diskio || [];
+  const r = toTimeSeriesMap(diskioPoints, () => true, "read_bytes", "name");
+  const w = toTimeSeriesMap(diskioPoints, () => true, "write_bytes", "name");
+  return [...new Set([...availableTagsFromMap(r), ...availableTagsFromMap(w)])].sort();
+});
+function buildOverviewSeries() {
+  buildCpuSeries();
+  buildMemorySeries();
+  buildNetworkSeries();
+  buildDiskIOSeries();
+}
+async function loadOverview() {
+  if (!agent.value) return;
+  overviewLoading.value = true;
+  try {
+    const id = agent.value.id;
+    const measurements = ["cpu", "mem", "net", "diskio", "win_cpu", "win_memory"];
+    const results = await Promise.all(
+      measurements.map((item) => MonitorAPI.getMetrics(id, { measurement: item, start: "-1h" }).catch(() => [] as MetricPoint[])),
+    );
+    measurements.forEach((item, index) => {
+      overviewMetrics.value[item] = results[index] || [];
+    });
+    nextTick(() => buildOverviewSeries());
+  } finally {
+    overviewLoading.value = false;
+  }
+}
+function applyLiveAgent(next: MonitorAgent) {
+  if (!agent.value) {
+    agent.value = next;
+    return;
+  }
+  agent.value = {
+    ...agent.value,
+    onlineState: next.onlineState,
+    telegrafState: next.telegrafState,
+    telegrafVersion: next.telegrafVersion,
+    lastHeartbeatAt: next.lastHeartbeatAt,
+    lastMetricAt: next.lastMetricAt,
+    memoryTotalBytes: next.memoryTotalBytes,
+    memoryUsedBytes: next.memoryUsedBytes,
+    processCount: next.processCount,
+    listeningPortCount: next.listeningPortCount,
+    hardwareTemperatureC: next.hardwareTemperatureC,
+    load1: next.load1,
+  };
+}
+async function hydrateAgent(live: boolean) {
+  const routeId = Array.isArray(route.params.id) ? route.params.id[0] : route.params.id;
+  if (!routeId || routeId === "undefined" || routeId === "null") {
+    agent.value = null;
+    return false;
+  }
+  const next = await MonitorAPI.getAgent(routeId);
+  if (live && agent.value) {
+    applyLiveAgent(next.agent);
+    detail.value = { ...next, agent: agent.value };
+  } else {
+    detail.value = next;
+    agent.value = next.agent;
+  }
+  return true;
+}
+async function refreshFast() {
+  if (liveBusy) return;
+  liveBusy = true;
+  try {
+    if (!(await hydrateAgent(true))) return;
+    await Promise.all([loadMetrics(), loadGaugeUsage(), loadOverview()]);
+  } finally {
+    liveBusy = false;
+  }
+}
+async function refreshLoad() {
+  if (loadBusy || !agent.value) return;
+  loadBusy = true;
+  try {
+    await Promise.all([loadGaugeLoad(), syncServerClock()]);
+  } finally {
+    loadBusy = false;
+  }
+}
+async function load() {
+  loading.value = true;
+  try {
+    if (!(await hydrateAgent(false))) return;
+    await Promise.all([loadMetrics(), loadGaugeMetrics(), loadOverview()]);
+  } finally { loading.value = false; }
+}
+watch(
+  () => [networkInterface.value, diskDevice.value],
+  () => {
+    if (!Object.keys(overviewMetrics.value).length) return;
+    buildOverviewSeries();
+  },
+);
+onMounted(async () => {
+  load();
+  syncServerClock();
+  clockTimer = setInterval(tickServerClock, 1000);
+  liveTimer = setInterval(refreshFast, 15_000);
+  loadTimer = setInterval(refreshLoad, 120_000);
+});
+onBeforeUnmount(() => {
+  if (liveTimer) clearInterval(liveTimer);
+  if (loadTimer) clearInterval(loadTimer);
+  if (clockTimer) clearInterval(clockTimer);
+});
+</script>
+
+<style scoped>
+.monitor-page { padding: 16px; }
+.server-clock { display: flex; align-items: baseline; gap: 8px; }
+.server-clock__label { color: var(--el-text-color-secondary); font-size: 12px; }
+.server-clock__value { font-variant-numeric: tabular-nums; font-size: 16px; font-weight: 600; color: var(--el-text-color-primary); letter-spacing: 0.02em; }
+.summary-card, .section-card, .resource-card { margin-top: 16px; }
+.card-header { display: flex; align-items: center; justify-content: space-between; }
+.resource-card__label { color: var(--el-text-color-secondary); }
+.resource-card__value { margin: 10px 0; font-size: 22px; font-weight: 700; }
+.resource-card--clickable { cursor: pointer; }
+.resource-card--clickable:hover { border-color: var(--el-color-primary); }
+.gauge-card { margin-top: 16px; }
+.gauge-card__top { display: flex; align-items: flex-start; justify-content: space-between; }
+.gauge-card__label { color: var(--el-text-color-regular); font-size: 16px; font-weight: 600; }
+.gauge-card__subtitle { margin-top: 4px; color: var(--el-text-color-secondary); font-size: 12px; }
+.gauge-card__status { color: #2fbf71; font-size: 14px; font-weight: 600; }
+.gauge-card__ring { margin: 8px auto 4px; text-align: center; }
+.gauge-card__value { line-height: 1; }
+.gauge-card__value-number { font-size: 34px; font-weight: 700; color: var(--el-text-color-primary); }
+.gauge-card__value-unit { font-size: 16px; color: var(--el-text-color-secondary); margin-left: 2px; }
+.gauge-card__footer { margin-top: 4px; text-align: center; color: var(--el-text-color-secondary); font-size: 14px; }
+.chart-block { padding: 16px 12px 0; }
+.chart-block + .chart-block { padding-top: 4px; }
+.chart-block__header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.chart-block__title { font-size: 14px; font-weight: 600; color: var(--el-text-color-primary); margin-bottom: 8px; }
+.chart-block__header .chart-block__title { margin-bottom: 0; }
+</style>

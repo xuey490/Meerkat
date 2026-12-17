@@ -1,0 +1,416 @@
+syntax = "proto3";
+
+package monitor.collector.v1;
+
+option go_package = "monitor-server/api/proto/collector/v1;collectorv1";
+
+service CollectorService {
+  rpc Connect(stream AgentMessage) returns (stream ServerMessage);
+}
+
+// HostControl 是独立的 Agent 主机控制通道（与遥测 Connect 流物理隔离）。
+// Agent 作为客户端主动连接（复用同一 :9500 mTLS 端口与证书），首帧发送
+// ControlHello 注册身份；之后中心按 session_id / request_id 复用本流下发
+// 本机 pty 终端、一次性命令与文件操作请求。
+service HostControl {
+  rpc Session(stream ControlMessage) returns (stream ControlMessage);
+}
+
+message AgentMessage {
+  oneof payload {
+    Register register = 1;
+    Heartbeat heartbeat = 2;
+    MetricBatch metrics = 3;
+    AgentEvent event = 4;
+    // 安全检查结果（响应 ServerMessage.security_scan_request）。
+    // v1.5 新增：旧 Collector 收到未知字段按 proto3 规则忽略。
+    SecurityScanResult security_scan_result = 5;
+    // 感知信号批次（配置/服务/软件包/账号/防火墙变更与登录异常）。
+    // v1.6 新增：只增字段不复用号；旧 Collector 忽略未知字段。
+    PerceptionBatch perception = 6;
+    // 变更回滚结果（响应 ServerMessage.change_restore_request）。
+    // v1.8 新增：只增字段不复用号；旧 Collector 忽略未知字段。
+    ChangeRestoreResult change_restore_result = 7;
+  }
+}
+
+message Register {
+  string agent_id = 1;
+  string boot_id = 2;
+  string hostname = 3;
+  string ip_address = 4;
+  string os = 5;
+  string architecture = 6;
+  string agent_version = 7;
+  string telegraf_version = 8;
+  string config_version = 9;
+  map<string, string> labels = 10;
+  // capabilities Agent 声明的可选能力（如 hostctl）；旧 Agent 不填。
+  repeated string capabilities = 11;
+}
+
+message Heartbeat {
+  string agent_id = 1;
+  string boot_id = 2;
+  uint64 sequence = 3;
+  int64 sent_at_unix_nano = 4;
+  string telegraf_state = 5;
+  string telegraf_version = 6;
+  int64 telegraf_last_metric_unix_nano = 7;
+  uint64 queue_bytes = 8;
+  uint64 dropped_metric_batches = 9;
+  bool telegraf_running = 10;
+  uint32 telegraf_pid = 11;
+  int64 agent_started_at_unix_nano = 12;
+  uint64 agent_memory_bytes = 13;
+  uint64 agent_goroutines = 14;
+  uint64 queue_capacity_bytes = 15;
+  double queue_usage_percent = 16;
+  string queue_alert_level = 17;
+  string os_version = 18;
+  int64 system_time_unix_nano = 19;
+  uint64 memory_total_bytes = 20;
+  uint64 memory_used_bytes = 21;
+  uint64 process_count = 22;
+  uint64 listening_port_count = 23;
+  double load1 = 24;
+  uint64 system_uptime_seconds = 25;
+  string cpu_model = 26;
+  uint64 physical_cpu_cores = 27;
+  uint64 logical_cpu_cores = 28;
+  double hardware_temperature_c = 29;
+  repeated ProcessInfo processes = 30;
+  repeated TemperatureReading temperatures = 31;
+  // 事件型指标计数（窗口内发生次数）。键为指标标识，值为该窗口内的累计次数。
+  //
+  // 为什么走心跳而不是时序库：这类「发生了多少次」的信号（OOM、硬件错误、只读文件系统、
+  // 磁盘错误、NTP 偏移、僵尸进程、上下文切换）没有连续曲线，采样成 Gauge 只会得到
+  // 一堆 0 和偶发的 1，阈值引擎无法表达「5 分钟内 OOM 3 次」。
+  // 这里按**计数窗口**降维成单个数字后，直接复用既有的阈值引擎（含持续时长与恢复判定），
+  // 恢复也免费：窗口滑过、计数回落 0，指标自然恢复。
+  //
+  // 键名与 webserver 侧 resourcealert.MetricXxx 常量一致；缺失的键表示「本机不支持或
+  // 采集失败」，**不得补 0**——补 0 会让「采不到」伪装成「一切正常」。
+  string event_metrics_json = 32;
+  // 变更采集源存活状态 JSON（键为 config/package/service/account/firewall/cron，
+  // 值为 bool）。中心「采集状态」卡据此显示真实运行态而不是「近期无事件」推断。
+  // v1.8 新增：只增字段不复用号。
+  string change_sources_json = 33;
+  // 感知信号能力声明 JSON（数组：[{key, enabled, reason}]）。键为事件中心的
+  // 信号大类（metric/log/auth/file/proc/net/change）。enabled=false 时 reason
+  // 解释为什么、能不能补救——「平台不支持」必须显式说出来，否则界面上的
+  // 「0 信号」会被读成「一切正常」，实际是「根本没人看」（对齐 OpsMini 的
+  // sentinel.Capabilities）。空串表示旧版 Agent，中心回退按平台推断。
+  // v1.9 新增：只增字段不复用号。
+  string perception_capabilities_json = 34;
+}
+
+message ProcessInfo {
+  int32 pid = 1;
+  string name = 2;
+  uint64 memory_bytes = 3;
+}
+
+message TemperatureReading {
+  string name = 1;
+  double celsius = 2;
+}
+
+message MetricBatch {
+  string agent_id = 1;
+  string boot_id = 2;
+  uint64 sequence = 3;
+  int64 collected_at_unix_nano = 4;
+  bytes gzip_line_protocol = 5;
+}
+
+message AgentEvent {
+  string agent_id = 1;
+  string boot_id = 2;
+  string event_type = 3;
+  string details_json = 4;
+}
+
+message ServerMessage {
+  string config_version = 1;
+  uint64 backlog_max_bytes_per_second = 2;
+  uint32 backlog_max_batches = 3;
+  uint64 backlog_max_parallel = 4;
+  string command = 5;
+  // 远程安全扫描指令（中心按需下发；旧 Agent 忽略未知字段）。
+  // v1.5 新增：只增字段不复用号（协议红线 §6）。
+  SecurityScanRequest security_scan_request = 6;
+  // 变更采集设置（中心保存变更模块设置后下发给 Agent，Agent 热重建采集器）。
+  // v1.7 新增：只增字段不复用号；旧 Agent 忽略未知字段。
+  ChangeSettings change_settings = 7;
+  // 变更回滚指令（中心校验确认后下发，Agent 在本机按快照写回并回传结果）。
+  // v1.8 新增：只增字段不复用号；旧 Agent 忽略未知字段。
+  ChangeRestoreRequest change_restore_request = 8;
+}
+
+// ChangeSettings 是下发给 Agent 的变更采集配置。
+//
+// 为什么单独定义消息而不是复用 command 字符串：command 是「立即执行」语义
+// （安全扫描这类一次性指令），而采集设置是「状态」—— 幂等、可重发、
+// 断线重连后要能补发，两者语义不同混用会让 Agent 无法判断该覆盖还是追加。
+message ChangeSettings {
+  // revision 配置版本号（中心每次保存 +1）。Agent 只接受更大的 revision，
+  // 避免重连时旧消息覆盖新设置。
+  int64 revision = 1;
+  // watch_dirs 监视目录清单（仅影响配置文件采集）。
+  repeated string watch_dirs = 2;
+  // exclude_globs 额外排除模式（追加到内置排除表，永不覆盖硬黑名单）。
+  repeated string exclude_globs = 3;
+  // realtime 是否启用实时监听（inotify / fsnotify）。
+  bool realtime = 4;
+  // scan_interval_seconds 配置文件周期扫描间隔（秒）。
+  int64 scan_interval_seconds = 5;
+  // max_file_bytes 单文件内容对比上限（字节）。
+  int64 max_file_bytes = 6;
+  // disabled_sources 被关闭的采集源（config / package / service / account /
+  // firewall / cron）；为空表示全部启用。
+  repeated string disabled_sources = 7;
+  // ignore_patterns 用户忽略规则（glob，支持 **；只作用于文件源，只能追加排除，
+  // 不能解除代码级硬黑名单）。v1.8 新增。
+  repeated string ignore_patterns = 8;
+}
+
+// ChangeRestoreRequest 要求 Agent 把某条变更的变更前快照写回本机路径。
+message ChangeRestoreRequest {
+  // request_id 中心生成的请求标识，回传时原样带回。
+  string request_id = 1;
+  // change_id 变更 ID（仅用于审计与回传匹配）。
+  string change_id = 2;
+  // object_key 目标绝对路径（Agent 二次校验必须与快照内记录的路径一致）。
+  string object_key = 3;
+  // snapshot_id 变更前快照标识（由 Agent 保存快照时生成并随证据上报）。
+  string snapshot_id = 4;
+  // confirm 二次确认文本（必须为 RESTORE；中心已校验，Agent 再校验一次）。
+  string confirm = 5;
+}
+
+// ChangeRestoreResult 是 Agent 执行回滚后的回执。
+message ChangeRestoreResult {
+  // request_id 对应请求。
+  string request_id = 1;
+  // change_id 变更 ID。
+  string change_id = 2;
+  // object_key 写回的目标路径。
+  string object_key = 3;
+  // ok 是否成功写回。
+  bool ok = 4;
+  // error 失败原因（ok=false 时）。
+  string error = 5;
+  // pre_snapshot_id 回滚前对当前内容另存的快照标识（可再次回滚）。
+  string pre_snapshot_id = 6;
+}
+
+// SecurityScanRequest 要求 Agent 执行一轮本机安全检查并回传结果。
+message SecurityScanRequest {
+  // scan_id 扫描批次（中心生成，纳秒时间戳；Agent 原样回传）。
+  int64 scan_id = 1;
+  // kinds 期望的检查类型：baseline / threat（空 = 全部）。
+  repeated string kinds = 2;
+}
+
+// SecurityScanResult 是 Agent 一轮安全检查的自包含结果。
+// items / findings 的结构约定见 client/internal/security 的包注释；
+// score 为 Agent 按「基线 40 + 登录 20 + 防火墙 15 + FIM 15 + 威胁 10」模型
+// 只取基线模块算出的得分（got*40/total）。
+message SecurityScanResult {
+  // scan_id 回传中心生成的批次。
+  int64 scan_id = 1;
+  // agent_id 上报主机。
+  string agent_id = 2;
+  // ok 检查是否成功执行。
+  bool ok = 3;
+  // error 失败原因（ok=false 时）。
+  string error = 4;
+  // kind 本次结果类型：baseline / threat。
+  string kind = 5;
+  // score 基线得分（threat 类有效）。
+  int32 score = 6;
+  // payload_json 自包含结果 JSON（items / findings 数组）。
+  string payload_json = 7;
+}
+
+// PerceptionBatch 是一批感知信号：Agent 本地对关键文件/防火墙/服务/软件包/
+// 账号做快照对比、对登录日志做解析后产生的离散事实。
+// 语义约定与 webserver 事件中心（internal/eventcenter）对齐：
+// family 取 change / auth.anomaly / proc.anomaly / net.anomaly / log_growth；
+// 变更类（family=change）在中心只做记录与调查，永远不会触发自动处置。
+message PerceptionBatch {
+  // agent_id 上报主机。
+  string agent_id = 1;
+  // boot_id 本轮启动标识（与心跳一致，便于排障）。
+  string boot_id = 2;
+  // signals 本批信号（单批建议 ≤ 200 条，evidence 单条 ≤ 64KB）。
+  repeated PerceptionSignal signals = 3;
+}
+
+// PerceptionSignal 是一条归一化的感知信号，字段与事件中心 Signal 同名同义。
+message PerceptionSignal {
+  // id 客户机生成的信号 ID（32 位十六进制，中心原样落库）。
+  string id = 1;
+  // kind 信号大类：change / auth / file / proc / net / log / metric。
+  string kind = 2;
+  // family 事件场景：change / auth.anomaly / proc.anomaly / net.anomaly / log_growth / security。
+  string family = 3;
+  // fingerprint 稳定指纹（如 file.changed:/etc/ufw/user.rules、auth.failed_burst）。
+  string fingerprint = 4;
+  // subject 信号对象：文件路径 / 来源 IP / unit 名 / 包名。
+  string subject = 5;
+  // severity 等级：info / low / medium / high / critical。
+  string severity = 6;
+  // message 人类可读描述（≤ 512 字符）。
+  string message = 7;
+  // evidence_json 证据元数据 JSON（diff 摘要、哈希、操作者线索；不含敏感文件正文；≤ 64KB）。
+  string evidence_json = 8;
+  // tags 逗号分隔标签（如 mitre:T1078,source:authwatch）。
+  string tags = 9;
+  // observed_at_unix_nano 观测时间。
+  int64 observed_at_unix_nano = 10;
+}
+
+// ControlMessage 是 HostControl 流的双向消息信封。
+//
+// 字段只增不复用；旧版本收到未知 oneof 分支时忽略。
+message ControlMessage {
+  oneof payload {
+    // hello Agent 建流后的首帧，声明身份与能力。
+    ControlHello hello = 1;
+    // hello_ack 中心确认注册成功。
+    ControlHelloAck hello_ack = 2;
+    // open 中心要求 Agent 在本机启动一个 pty 会话。
+    ControlOpen open = 3;
+    // opened Agent 确认 pty 已启动。
+    ControlOpened opened = 4;
+    // data 终端双向字节流。
+    ControlData data = 5;
+    // resize 中心要求调整 pty 窗口大小。
+    ControlResize resize = 6;
+    // close 中心要求关闭指定 pty 会话。
+    ControlClose close = 7;
+    // exit Agent 通知 pty 会话结束。
+    ControlExit exit = 8;
+    // exec 中心下发一次性命令。
+    ControlExec exec = 9;
+    // exec_result Agent 回传一次性命令结果。
+    ControlExecResult exec_result = 10;
+    // fs 中心下发文件操作（list/read/write/rename/remove）。
+    ControlFS fs = 11;
+    // fs_result Agent 回传文件操作结果。
+    ControlFSResult fs_result = 12;
+    // error 通用错误（带 session_id 或 request_id）。
+    ControlError error = 13;
+  }
+}
+
+// ControlHello 是 Agent 在控制流上的首帧。
+message ControlHello {
+  string agent_id = 1;
+  string boot_id = 2;
+  repeated string capabilities = 3;
+}
+
+// ControlHelloAck 是中心对 ControlHello 的确认。
+message ControlHelloAck {
+  bool ok = 1;
+  string error = 2;
+}
+
+// ControlOpen 请求在 Agent 本机启动 pty shell。
+message ControlOpen {
+  string session_id = 1;
+  // shell 期望 shell 路径；空表示 Agent 使用默认（/bin/bash 或 /bin/sh）。
+  string shell = 2;
+  uint32 cols = 3;
+  uint32 rows = 4;
+}
+
+// ControlOpened 确认 pty 会话已启动。
+message ControlOpened {
+  string session_id = 1;
+  int32 pid = 2;
+  string user = 3;
+  string shell = 4;
+}
+
+// ControlData 承载终端输入或输出字节。
+message ControlData {
+  string session_id = 1;
+  bytes data = 2;
+}
+
+// ControlResize 调整 pty 窗口尺寸。
+message ControlResize {
+  string session_id = 1;
+  uint32 cols = 2;
+  uint32 rows = 3;
+}
+
+// ControlClose 请求关闭 pty 会话。
+message ControlClose {
+  string session_id = 1;
+}
+
+// ControlExit 通知 pty 会话已结束。
+message ControlExit {
+  string session_id = 1;
+  int32 exit_code = 2;
+  string reason = 3;
+}
+
+// ControlExec 请求在 Agent 本机执行一条非交互命令（/bin/sh -c）。
+message ControlExec {
+  string request_id = 1;
+  string command = 2;
+  int32 timeout_seconds = 3;
+}
+
+// ControlExecResult 是一次性命令的执行结果。
+message ControlExecResult {
+  string request_id = 1;
+  // output 合并后的 stdout + stderr。
+  string output = 2;
+  int32 exit_code = 3;
+  string error = 4;
+}
+
+// ControlFS 请求在 Agent 本机执行文件操作。
+message ControlFS {
+  string request_id = 1;
+  // op 操作类型：list / read / write / rename / remove。
+  string op = 2;
+  string path = 3;
+  // new_path 仅 rename 使用。
+  string new_path = 4;
+  // data 仅 write 使用。
+  bytes data = 5;
+}
+
+// ControlFSResult 是文件操作结果。
+message ControlFSResult {
+  string request_id = 1;
+  bool ok = 2;
+  string error = 3;
+  repeated ControlFileEntry entries = 4;
+  bytes data = 5;
+}
+
+// ControlFileEntry 是目录列表中的一项。
+message ControlFileEntry {
+  string name = 1;
+  string path = 2;
+  int64 size = 3;
+  string mode = 4;
+  string mod_time = 5;
+  bool is_dir = 6;
+}
+
+// ControlError 是控制流上的通用错误。
+message ControlError {
+  string session_id = 1;
+  string request_id = 2;
+  string message = 3;
+}

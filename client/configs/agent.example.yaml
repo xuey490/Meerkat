@@ -1,0 +1,52 @@
+# Linux / deploy template. agent_id is written once on first monitor-agent start.
+# Leave labels.environment, site, or role empty to get test / local / $GOOS.
+agent_id: "replace-with-stable-ulid"
+agent_version: "1.0.0"
+config_version: "local-1"
+labels:
+  environment: production
+  site: shanghai
+  role: web
+listen_address: "127.0.0.1:9510"
+server_address: "monitor.company.example:443"
+# 手动指定上报 IP（用于云服务器公网 IP 场景，不配置则自动探测网卡 IP）
+# report_ip: "1.2.3.4"
+insecure_tls: false
+ca_file: "/etc/monitor-agent/ca.pem"
+cert_file: "/etc/monitor-agent/client.pem"
+key_file: "/etc/monitor-agent/client-key.pem"
+state_directory: "/var/lib/monitor-agent"
+heartbeat_interval: 5s
+reconnect_max: 30s
+max_spool_bytes: 1073741824
+max_spool_age: 24h
+max_backlog_batches: 10
+max_backlog_parallel: 1
+backlog_rate_bytes_per_second: 1048576
+retry_base: 1s
+retry_max: 5m
+health_address: "127.0.0.1:9511"
+telegraf_binary: "/usr/bin/telegraf"
+telegraf_service: "telegraf"
+telegraf_check_interval: 5s
+auto_recover_telegraf: true
+# ---- 态势感知采集（v1.6）：关键文件/防火墙/服务/软件包/账号快照对比 + 登录日志解析 ----
+# 信号经既有 mTLS 通道上报，进入 webserver 事件中心（变更类只记录与调查，永不自动处置）。
+# 不配置该段时默认启用；显式关闭写 enabled: false。
+perception:
+  enabled: true
+  # 快照对比周期（默认 5m；首轮采集只建基线不产信号）
+  interval: 5m
+  # 额外监视的文件/目录（目录展开一层）；缺省清单见 agent 源码 sources_linux.go
+  extra_files: []
+  # 同源 IP 登录失败爆发阈值（次/小时），默认 20
+  auth_fail_burst: 20
+
+# ---- 本机控制通道（Linux）：未配置 SSH 时，平台自动降级使用 Agent 本机 pty/exec/fs ----
+# 配置了 SSH 连接的主机仍优先走 SSH，不会使用本通道；Windows 暂不提供 pty 控制。
+host_control:
+  enabled: true
+  # 本机 pty 使用的 shell；留空自动选择 /bin/bash → /bin/sh
+  shell: ""
+  # 并发终端会话上限
+  max_sessions: 8
