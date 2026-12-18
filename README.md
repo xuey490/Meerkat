@@ -838,7 +838,7 @@ go run .\cmd\certgen -out ..\client\certs
 | `webserver/configs/webserver.yaml` | Web API |
 | `web/.env.development` | 前端开发代理与 API 地址 |
 | `Telegraf/telegraf.conf` | 本机 Telegraf |
-| `Telegraf/telegraf-linux.conf` | Linux 一键脚本使用的 Telegraf 配置（配合 `Telegraf/run-linux.sh` 注入 `MONITOR_*` 环境变量） |
+| `Telegraf/telegraf-linux.conf` | Linux 一键脚本使用的 Telegraf 配置（由 `scripts/linux/agent/start.sh` 注入 `MONITOR_*` 环境变量） |
 | `client/telegraf/telegraf.conf.template` | Linux Telegraf 模板（systemd 方式用） |
 
 环境变量覆盖（webserver）：`WEBSERVER_JWT_SECRET`、`WEBSERVER_ADMIN_PASSWORD`、`MONITOR_POSTGRES_PASSWORD`、`MONITOR_INFLUX_TOKEN`、`MONITOR_COLLECTOR_ADMIN_TOKEN` — 详见 `webserver/README.md`。

@@ -111,7 +111,7 @@ curl -s http://127.0.0.1:9511/healthz
 
 ### 2. Telegraf
 
-不要裸跑 `telegraf`，要用 **`Telegraf/run-linux.sh`**（会设 `MONITOR_*`、buffer 目录、单实例锁），和 `start.sh` 一致：
+不要裸跑 `telegraf`，要用 **`scripts/linux/agent/start.sh --telegraf-only`**（会设 `MONITOR_*`、buffer 目录、单实例锁），和 `start.sh` 一致：
 
 ```bash
 export MONITOR_ROOT=/opt/monitor
@@ -120,10 +120,10 @@ export MONITOR_ROOT=/opt/monitor
 export MONITOR_AGENT_ID="$(grep -E '^agent_id:' /opt/monitor/client/configs/agent.yaml | head -1 | sed -E 's/^[^:]+:\s*"?([^"#]+)"?.*/\1/')"
 # 可选：MONITOR_ENVIRONMENT / MONITOR_SITE / MONITOR_ROLE（labels 段）
 
-nohup /opt/monitor/Telegraf/run-linux.sh >/tmp/telegraf.log 2>&1 &
+nohup /opt/monitor/scripts/linux/agent/start.sh --telegraf-only >/tmp/telegraf.log 2>&1 &
 ```
 
-等价于直接调用（`run-linux.sh` 最后一行）：
+等价于直接调用（`--telegraf-only` 内部最后 exec 的 telegraf 命令）：
 
 ```bash
 /usr/bin/telegraf \
@@ -132,6 +132,9 @@ nohup /opt/monitor/Telegraf/run-linux.sh >/tmp/telegraf.log 2>&1 &
 ```
 
 但缺少 `MONITOR_ROOT`、`MONITOR_AGENT_ID` 等环境时，配置里的 `${MONITOR_*}` 会不对。
+
+`--telegraf-only` 之后的多余参数会原样透传给 telegraf，例如
+`start.sh --telegraf-only --test` 只校验配置并打印一轮指标后退出。
 
 可选覆盖：
 
@@ -148,7 +151,7 @@ nohup /opt/monitor/Telegraf/run-linux.sh >/tmp/telegraf.log 2>&1 &
 | collector | `dist/linux-amd64/collector` | `-config server/configs/server.local.yaml` |
 | webserver | `dist/linux-amd64/webserver` | `-config webserver/configs/webserver.yaml` + `WEBSERVER_ADMIN_PASSWORD` |
 | monitor-agent | `dist/linux-amd64/monitor-agent` | `--config client/configs/agent.yaml` |
-| telegraf | `Telegraf/run-linux.sh` | `MONITOR_ROOT` + 可选 `MONITOR_AGENT_ID` 等 |
+| telegraf | `scripts/linux/agent/start.sh --telegraf-only` | `MONITOR_ROOT` + 可选 `MONITOR_AGENT_ID` 等 |
 
 环境变量覆盖（与脚本相同）：`COLLECTOR_BIN`、`COLLECTOR_CONFIG`、`WEBSERVER_BIN`、`WEBSERVER_CONFIG`、`AGENT_BIN`、`AGENT_CFG`。
 

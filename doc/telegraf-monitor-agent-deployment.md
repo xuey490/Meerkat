@@ -17,7 +17,7 @@ monitor-agent -> mTLS gRPC -> 中央 Collector
 
 | 方式 | 启动方式 | Telegraf 配置 | 适用场景 |
 | --- | --- | --- | --- |
-| **A. 一键脚本（推荐，仓库自带）** | `scripts/linux/agent/start.sh` | `Telegraf/telegraf-linux.conf`，由 `Telegraf/run-linux.sh` 注入 `MONITOR_*` 环境变量 | 直接使用仓库包部署，环境变量、buffer 目录随包走 |
+| **A. 一键脚本（推荐，仓库自带）** | `scripts/linux/agent/start.sh` | `Telegraf/telegraf-linux.conf`，由 `scripts/linux/agent/start.sh` 注入 `MONITOR_*` 环境变量 | 直接使用仓库包部署，环境变量、buffer 目录随包走 |
 | **B. systemd 服务** | `systemctl enable --now telegraf` | `/etc/telegraf/telegraf.conf`（由 `client/telegraf/telegraf.conf.template` 渲染） | 需要开机自启托管、与发行版软件栈统一 |
 
 > **踩坑提醒**：用 `apt-get install telegraf` / `dnf install telegraf` / `yum install telegraf` 安装时，官方包的 postinst 会自动 `systemctl enable --now telegraf`，跑的是默认配置 `/etc/telegraf/telegraf.conf`——它拿不到 `MONITOR_*` 环境变量（`global_tags` 与 `buffer_directory` 都依赖它们），也缺少 `--non-strict-env-handling`，采集出来的数据不可用。

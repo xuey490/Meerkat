@@ -476,7 +476,7 @@ else
   if confirm_install "Telegraf"; then
     if install_telegraf; then
       # 官方 deb/rpm 的 postinst 会自动 `systemctl enable --now telegraf`，跑的是默认配置
-      # /etc/telegraf/telegraf.conf：既没有 run-linux.sh 注入的 MONITOR_* 环境变量
+      # /etc/telegraf/telegraf.conf：既没有 start.sh 注入的 MONITOR_* 环境变量
       # （global_tags 与 buffer_directory 都依赖它们），也不带 --non-strict-env-handling。
       # 这里立即停用并禁止开机自启，真正的启动交给 scripts/linux/agent/start.sh。
       if have systemctl && systemctl list-unit-files --type=service --no-legend 2>/dev/null | awk '{print $1}' | grep -qx 'telegraf.service'; then
