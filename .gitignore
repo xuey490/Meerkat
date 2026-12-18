@@ -41,6 +41,9 @@ Telegraf/buffer/
 setup/release/
 setup/third_party/
 
+# ===== 安装 / 部署脚本（仅本地使用，不入库）=====
+setup/
+
 # ===== 前端（仅 web/dist 构建产物入库，其余源码不入库）=====
 node_modules/
 web/*
