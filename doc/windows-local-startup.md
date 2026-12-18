@@ -387,15 +387,14 @@ Set-Location "C:\Users\Administrator\Desktop\monitor"
 $env:MONITOR_POSTGRES_ADDRESS = "host=localhost port=5432 user=postgres password=<password> sslmode=disable dbname=postgres connect_timeout=5"
 $env:MONITOR_MYSQL_DSN = "<user>:<password>@tcp(127.0.0.1:3306)/?tls=false&timeout=5s"
 $env:MONITOR_REDIS_URL = "tcp://127.0.0.1:6379"
-$script = Get-Content ".\Telegraf\run.txt" -Raw
-Invoke-Expression $script
+& ".\scripts\windows\agent\start.ps1" -TelegrafOnly
 ```
 ```
 & "C:\Users\Administrator\Desktop\monitor\Telegraf\telegraf.exe" `
   --config "C:\Users\Administrator\Desktop\monitor\Telegraf\telegraf.conf" `
   --non-strict-env-handling
 
-Invoke-Expression (Get-Content -Raw "C:\Users\Administrator\Desktop\monitor\Telegraf\run.txt")
+& "C:\Users\Administrator\Desktop\monitor\scripts\windows\agent\start.ps1" -TelegrafOnly
 
 ```
 Telegraf 当前采集频率：

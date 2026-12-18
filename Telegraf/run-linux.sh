@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux counterpart to Telegraf/run.txt (PowerShell).
+# Linux counterpart to the Telegraf launcher merged into scripts/windows/agent/start.ps1.
 # Sets MONITOR_* env, per-agent buffer dir, single-instance lock, then telegraf.
 set -euo pipefail
 
