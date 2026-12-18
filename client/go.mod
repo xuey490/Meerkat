@@ -5,6 +5,7 @@ go 1.27.0
 require (
 	github.com/fsnotify/fsnotify v1.9.0
 	github.com/shirou/gopsutil/v4 v4.25.6
+	golang.org/x/crypto v0.46.0
 	golang.org/x/sys v0.39.0
 	google.golang.org/grpc v1.79.0
 	google.golang.org/protobuf v1.36.10
