@@ -1,2 +1,0 @@
-service_exists() { systemctl cat "$1" >/dev/null 2>&1; }
-# 或 systemctl show -p LoadState --value "$1" | grep -qv not-found
