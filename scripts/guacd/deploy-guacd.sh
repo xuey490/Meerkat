@@ -117,7 +117,13 @@ grep -q '^DAEMON_ARGS=' "$ENV_FILE" || echo 'DAEMON_ARGS=-f' >> "$ENV_FILE"
 
 OVERRIDE_DIR=/etc/systemd/system/guacd.service.d
 mkdir -p "$OVERRIDE_DIR"
-printf '[Service]\nType=simple\nPIDFile=\n' > "$OVERRIDE_DIR/override.conf"
+# FreeRDP 做 NLA/TLS（CredSSP）时要在 $HOME/.config/freerdp 建证书库；guacd 默认以
+# daemon 用户运行、其 home 是 /usr/sbin（不可写），会导致开启 NLA 的目标机连接报
+# guacd 769（Security negotiation failed）。给 guacd 指定一个可写 HOME。
+GUACD_USER=$(systemctl show -p User --value guacd 2>/dev/null || true)
+[ -n "$GUACD_USER" ] || GUACD_USER=daemon
+install -d -o "$GUACD_USER" -g "$GUACD_USER" -m 0750 /var/lib/guacd
+printf '[Service]\nType=simple\nPIDFile=\nEnvironment=HOME=/var/lib/guacd\n' > "$OVERRIDE_DIR/override.conf"
 
 systemctl daemon-reload
 systemctl enable guacd >/dev/null 2>&1 || true
