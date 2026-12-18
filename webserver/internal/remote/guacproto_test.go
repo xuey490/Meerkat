@@ -147,13 +147,19 @@ func TestBuildConnectPlanRDP(t *testing.T) {
 	if plan.Authority["hostname"] != "192.168.1.20" || plan.Authority["port"] != "3389" {
 		t.Errorf("地址与端口注入错误: %v", plan.Authority)
 	}
-	// BuildConnectPlan 有意使用 security=rdp（目标环境未开 NLA 时 nla 会直接断开，
-	// 见 BuildConnectPlan 的注释）；这里断言当前实现。
-	if plan.Authority["security"] != "rdp" || plan.Authority["ignore-cert"] != "true" {
+	// BuildConnectPlan 使用 security=any：由 FreeRDP 按服务端能力协商 NLA/TLS/标准 RDP，
+	// 既兼容只开标准 RDP 安全层的老机器，也兼容要求 NLA 的 Windows（见 BuildConnectPlan 注释）。
+	if plan.Authority["security"] != "any" || plan.Authority["ignore-cert"] != "true" {
 		t.Errorf("RDP 安全参数缺失: %v", plan.Authority)
 	}
 	if plan.Authority["domain"] != "DESKTOP-TEST" || plan.Authority["username"] != "administrator" {
 		t.Errorf("RDP 域与用户名拆分错误: %v", plan.Authority)
+	}
+	// 未写域的本地账号要显式带 "."（目标本机），否则 NLA 可能报 771 Credentials expired。
+	plain := &RemoteEndpoint{AgentID: "web-01", Protocol: ProtocolRDP, Host: "192.168.1.22", Port: 3389, Username: "cyl"}
+	plainPlan := client.BuildConnectPlan(plain, "pw", 8, now)
+	if plainPlan.Authority["domain"] != "." || plainPlan.Authority["username"] != "cyl" {
+		t.Errorf("RDP 默认本机域注入错误: %v", plainPlan.Authority)
 	}
 	wantRelative := fmt.Sprintf("20261009/7-%d.guac", now.Unix())
 	if plan.RecordingRelative != wantRelative {

@@ -55,8 +55,12 @@ func (s *Service) ServeRemoteDesktop(client *websocket.Conn, ticket Ticket, clie
 		return
 	}
 	if s.guac.Client == nil {
-		writeClientError(client, "远程桌面未启用（未配置 guacd）")
-		return
+		// guacd 未部署：仅原生 RDP（rdp_mode=native，不依赖 guacd 进程）可以继续；
+		// VNC 与 guacd 承载的 RDP 必须失败。
+		if ticket.Protocol != ProtocolRDP || !s.RDPNativeEnabled() {
+			writeClientError(client, "远程桌面未启用（未配置 guacd）")
+			return
+		}
 	}
 
 	// 连接配置与密码：这是密码唯一的落点，永远不会下发给浏览器。
@@ -108,6 +112,29 @@ func (s *Service) ServeRemoteDesktop(client *websocket.Conn, ticket Ticket, clie
 	// 与 guacd 路径共用会话行、审计与收尾逻辑（vnc_mode 配置见 webserver.yaml）。
 	if ticket.Protocol == ProtocolVNC && s.VNCNativeEnabled() {
 		nativeIn, nativeOut, nativeReason, nativePath, nativeFailed := s.runNativeVNC(
+			client, ticket, clientIP, hint, endpoint, password, session, startedAt)
+		bytesIn, bytesOut, reason, recordingPath, sessionFailure =
+			nativeIn, nativeOut, nativeReason, nativePath, nativeFailed
+		slog.Info("远程桌面会话结束",
+			"agent_id", ticket.AgentID,
+			"protocol", ticket.Protocol,
+			"operator", ticket.Operator,
+			"client_ip", clientIP,
+			"session_id", session.ID,
+			"duration_seconds", int(time.Since(startedAt).Seconds()),
+			"bytes_in", bytesIn,
+			"bytes_out", bytesOut,
+			"close_reason", reason,
+			"recording_path", recordingPath)
+		return
+	}
+
+	// native RDP：webserver 内置 rdpcore 客户端直连目标机 3389（默认承载），
+	// 安全协议按目标机能力协商（TLS+NLA → TLS → 可选标准 RDP 安全层），
+	// 不依赖 guacd 进程。与 guacd 路径共用会话行、审计、录像命名与收尾逻辑
+	// （rdp_mode 配置见 webserver.yaml）。
+	if ticket.Protocol == ProtocolRDP && s.RDPNativeEnabled() {
+		nativeIn, nativeOut, nativeReason, nativePath, nativeFailed := s.runNativeRDP(
 			client, ticket, clientIP, hint, endpoint, password, session, startedAt)
 		bytesIn, bytesOut, reason, recordingPath, sessionFailure =
 			nativeIn, nativeOut, nativeReason, nativePath, nativeFailed

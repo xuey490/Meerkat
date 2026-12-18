@@ -153,13 +153,23 @@ func (c *GuacdClient) BuildConnectPlan(endpoint *RemoteEndpoint, password string
 		username := endpoint.Username
 		// guacd/FreeRDP 的 domain 与 username 是两个独立参数。Windows 常用的
 		// DOMAIN\user 写法若整串塞进 username，NLA 会在登录前直接断开。
+		// 未写域时显式用 "."（目标本机）：空域下本地账号走 NLA/CredSSP 可能被
+		// Windows 判为 771 Credentials expired，"." 明确指向本机 SAM。
 		if domain, user, ok := strings.Cut(username, `\`); ok {
 			authority["domain"] = domain
 			username = user
+		} else {
+			authority["domain"] = "."
 		}
 		authority["username"] = username
 		authority["password"] = password
-		authority["security"] = "rdp" //rdp 默认不支持 nla，需要手动开启
+		// security=any 让 FreeRDP 按服务端能力协商：目标机要求 NLA/TLS 时走 CredSSP/TLS，
+		// 只提供标准 RDP 安全层时自动回落。写死 "rdp" 会让开启 NLA 的 Windows
+		// （scripts\windows\enable-rdp-user.ps1 默认 UserAuthentication=1）直接拒绝
+		// （guacd 返回 519 wrong security type）；写死 "nla" 又会在未开 NLA 的目标机断开。
+		// 前提：guacd 进程的 HOME 必须可写（FreeRDP 要在 ~/.config/freerdp 建证书库，
+		// 否则 NLA/TLS 阶段报 769，见 setup/docs 与 scripts/guacd 的部署脚本）。
+		authority["security"] = "any"
 		authority["ignore-cert"] = "true"
 		authority["resize-method"] = "display-update"
 	case ProtocolVNC:

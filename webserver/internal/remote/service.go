@@ -60,17 +60,31 @@ type EndpointView struct {
 	Remark string `json:"remark"`
 }
 
-// GuacOptions 是远程桌面（guacd）的运行参数。
+// GuacOptions 是远程桌面（guacd / 原生 RDP、native VNC）的运行参数。
 type GuacOptions struct {
-	// Client guacd 连接工厂；nil 表示未启用远程桌面（guac.enabled=false）。
+	// Client guacd 连接工厂；nil 表示未部署 guacd（guac.enabled=false），
+	// 此时仅原生 RDP（rdp_mode=native）可以继续服务。
 	Client *GuacdClient
 	// VNCMode VNC 会话承载方式：native（内置 RFB 直连目标机，无需 guacd）
 	// 或 guacd（经 guacd 代理）。空值与非法值由 config 默认值归一。
 	VNCMode string
+	// RDPMode RDP 会话承载方式：native（内置 rdpcore 直连目标机 3389，默认）
+	// 或 guacd（经 guacd 代理）。空值与非法值由 config 默认值归一。
+	RDPMode string
+	// RDPStandardFallback 原生 RDP 下是否允许回落标准 RDP 安全层（默认 true）。
+	RDPStandardFallback bool
+	// RDPTLSFallback 原生 RDP 下 NLA/CredSSP 被目标机拒绝时是否回退为仅 TLS 重连（默认 true）。
+	RDPTLSFallback bool
 	// VncPinsFile RealVNC RA2 服务器公钥信任记录（TOFU）路径，native 模式使用。
 	VncPinsFile string
 	// LocalRecordingDir 录像文件读取基准目录（本进程视角的绝对路径）。
 	LocalRecordingDir string
+	// RecordingEnabled 是否录制会话（guac.recording_enabled 的原值）。
+	// 原生承载（native VNC / native RDP）的录像由 webserver 本地落盘，
+	// 不依赖 guacd 连接工厂，因此单独携带该开关。
+	RecordingEnabled bool
+	// DialTimeout 原生承载对目标机的拨号超时；<=0 由承载层取默认 5 秒。
+	DialTimeout time.Duration
 	// HandshakeTimeout 单次握手的时间上限。
 	HandshakeTimeout time.Duration
 	// IdleTimeout 会话空闲超时；<=0 表示不限制。
@@ -609,24 +623,40 @@ func isRemoteDesktopProtocol(protocol string) bool {
 // VNCNativeEnabled 返回 VNC 是否走内置 RFB 直连（native 模式）。
 //
 // native 模式仍要求 guac.enabled 主开关打开（它与「前端入口可见」绑定），
-// 只是 VNC 会话不再依赖 guacd 进程。RDP 始终走 guacd，与本值无关。
+// 只是 VNC 会话不再依赖 guacd 进程。
 func (s *Service) VNCNativeEnabled() bool {
 	return s.guac.Client != nil && strings.EqualFold(strings.TrimSpace(s.guac.VNCMode), "native")
 }
 
+// RDPNativeEnabled 返回 RDP 是否走内置 rdpcore 直连（native 模式）。
+//
+// native 模式不依赖 guacd：即使未部署 guacd（guac.enabled=false），
+// RDP 也可以由 webserver 直接连目标机 3389 提供服务。
+func (s *Service) RDPNativeEnabled() bool {
+	return strings.EqualFold(strings.TrimSpace(s.guac.RDPMode), "native")
+}
+
+// RDPStandardFallback 返回原生 RDP 是否允许回落标准 RDP 安全层。
+func (s *Service) RDPStandardFallback() bool { return s.guac.RDPStandardFallback }
+
+// RDPTLSFallback 返回原生 RDP 在 NLA/CredSSP 被拒时是否回退仅 TLS 重连。
+func (s *Service) RDPTLSFallback() bool { return s.guac.RDPTLSFallback }
+
 // ensureRemoteDesktopAvailable 按协议判断远程桌面是否可发起：
-//   - VNC：native 模式可用，或 guacd 已配置；
-//   - RDP：只能经 guacd；
+//   - RDP：native 模式可用，或 guacd 已配置；
+//   - VNC：native 模式可用（需 guac.enabled），或 guacd 已配置；
 //   - 协议为空（老前端自动探测）：两者任一可用即可。
 func (s *Service) ensureRemoteDesktopAvailable(protocol string) error {
 	normalized := normalizeRemoteProtocol(protocol)
 	switch {
+	case normalized == ProtocolRDP && s.RDPNativeEnabled():
+		return nil
 	case normalized == ProtocolVNC && s.VNCNativeEnabled():
 		return nil
 	case s.guac.Client != nil:
 		return nil
 	case normalized == ProtocolRDP:
-		return apperr.Unavailable("远程桌面未启用（RDP 需要配置 guacd）", nil)
+		return apperr.Unavailable("远程桌面未启用（未配置 guacd，或未启用 rdp_mode=native）", nil)
 	case normalized == ProtocolVNC:
 		return apperr.Unavailable("远程桌面未启用（VNC 需要配置 guacd，或启用 vnc_mode=native）", nil)
 	default:
@@ -635,17 +665,23 @@ func (s *Service) ensureRemoteDesktopAvailable(protocol string) error {
 }
 
 // RemoteDesktopEnabled 返回远程桌面是否可用（供前端决定是否显示入口）。
-func (s *Service) RemoteDesktopEnabled() bool { return s.guac.Client != nil }
+func (s *Service) RemoteDesktopEnabled() bool { return s.guac.Client != nil || s.RDPNativeEnabled() }
 
 // RecordingEnabled 返回是否开启会话录像。
 //
 // 供前端在会话中提示操作人「本次操作正在被记录」，与后端实际是否录像保持一致。
-// native VNC 模式的录像由 webserver 本地落盘，因此还要求配置了本地录像目录。
+// 原生承载（native VNC / native RDP）的录像由 webserver 本地落盘，
+// 因此还要求配置了本地录像目录；guacd 承载由 guacd 落盘，无需本地目录。
 func (s *Service) RecordingEnabled() bool {
-	if s.guac.Client == nil || !s.guac.Client.RecordingEnabled() {
+	nativeRDP := s.RDPNativeEnabled()
+	if s.guac.Client == nil {
+		// 未部署 guacd：只有原生 RDP 一种承载。
+		return nativeRDP && s.guac.RecordingEnabled && strings.TrimSpace(s.guac.LocalRecordingDir) != ""
+	}
+	if !s.guac.Client.RecordingEnabled() {
 		return false
 	}
-	if s.VNCNativeEnabled() {
+	if s.VNCNativeEnabled() || nativeRDP {
 		return strings.TrimSpace(s.guac.LocalRecordingDir) != ""
 	}
 	return true

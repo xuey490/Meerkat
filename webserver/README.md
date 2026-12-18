@@ -472,17 +472,21 @@ remote:
   secret_key: ""                 # 凭据加密密钥；留空回退 jwt.secret，建议 WEBSERVER_SECRET_KEY 覆盖
   recording_dir: "data/ssh-recordings"  # asciinema 会话录像目录（按日期分子目录）
 
-# 远程桌面：VNC 走 native（webserver 内置 RFB 直连，无需 guacd，默认）或 guacd；
-# RDP 始终经 guacd（不需要 guacamole-client 的 Java/Tomcat/MySQL）。
+# 远程桌面：RDP 与 VNC 各自支持 native（webserver 内置客户端直连，无需 guacd，默认）
+# 或 guacd 代理（不需要 guacamole-client 的 Java/Tomcat/MySQL）。
+# RDP native 由 rdpcore 承载：安全协议按目标机能力协商（TLS+NLA → TLS → 可选
+# 标准 RDP 安全层回落），不依赖 guacd 进程及其 HOME/证书库环境。
 guac:
   enabled: true
   vnc_mode: "native"             # native（默认）| guacd
+  rdp_mode: "native"             # native（默认）| guacd
+  # rdp_standard_fallback: true  # native RDP 下目标机只提供标准 RDP 安全层时回落（默认 true）
   # vnc_pins_file: "logs/vnc-host-pins.json"   # RealVNC RA2 服务器公钥 TOFU 记录
-  address: "127.0.0.1:4822"      # 仅 RDP / guacd 模式使用；只连 VNC 可不部署 guacd
+  address: "127.0.0.1:4822"      # 仅 guacd 模式使用；两种协议都配 native 可不部署 guacd
   recording_enabled: true
   # guacd 模式的录像目录两个视角：guacd 侧路径（开发机 guacd 跑在 WSL2 内，故为 /mnt/c/...）
   # 与 webserver 本地读取路径。两者指向同一份文件，迁移 Linux 时按实际挂载点改这两个值即可。
-  # native VNC 的录像由 webserver 直接写 local_recording_dir，不涉及 guacd 侧路径。
+  # native 模式（RDP/VNC）的录像由 webserver 直接写 local_recording_dir，不涉及 guacd 侧路径。
   recording_dir_in_guacd: "/mnt/c/monitor/guac-recordings/sessions"
   local_recording_dir: 'C:\monitor\guac-recordings\sessions'
   connect_timeout_seconds: 5
@@ -501,7 +505,7 @@ guac:
 | POST | `/api/v1/monitor/ssh/ticket` | `monitor:ssh:connect` | 换取 SSH 一次性票据 |
 | GET | `/api/v1/monitor/ssh/ws?ticket=` | ticket | SSH 终端 WebSocket（浏览器无法带 Authorization，故用一次性 ticket） |
 | POST | `/api/v1/monitor/rdp/token` | `monitor:rdp:connect` | 换取远程桌面（RDP / VNC）一次性票据，返回票据、协议与 WS 路径（**不含任何连接凭据**） |
-| GET | `/api/v1/monitor/rdp/ws?ticket=` | ticket | 远程桌面 WebSocket（代理到 guacd；握手期注入凭据与录像参数） |
+| GET | `/api/v1/monitor/rdp/ws?ticket=` | ticket | 远程桌面 WebSocket（RDP 默认由内置 rdpcore 直连目标机，VNC 默认由内置 RFB 直连；guacd 模式则代理到 guacd。凭据与录像参数仅在服务端注入） |
 | GET | `/api/v1/monitor/rdp/sessions` | `monitor:rdp:view` | 远程桌面会话审计列表（按协议 / 操作人 / 主机 / 时间筛选） |
 | GET | `/api/v1/monitor/rdp/sessions/:id/recording` | `monitor:rdp:view` | 下载 `.guac` 会话录像（支持 Range，供回放拖动进度） |
 | GET | `/api/v1/monitor/agents/:id/processes` | `monitor:ssh:connect` | 查询主机进程列表（后端走独立 SSH 连接执行 ps / tasklist；结果缓存约 8 秒，带 `refresh=1` 强制重采） |
