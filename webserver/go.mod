@@ -15,6 +15,7 @@ require (
 	github.com/pkg/sftp v1.13.9
 	github.com/qiniu/go-sdk/v7 v7.26.10
 	github.com/redis/go-redis/v9 v9.18.0
+	github.com/refraction-networking/utls v1.8.2
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/stretchr/testify v1.11.1
 	github.com/swaggo/http-swagger v1.3.4
@@ -37,6 +38,7 @@ require (
 	github.com/BurntSushi/toml v1.3.2 // indirect
 	github.com/KyleBanks/depth v1.2.1 // indirect
 	github.com/alex-ant/gomath v0.0.0-20160516115720-89013a210a82 // indirect
+	github.com/andybalholm/brotli v1.0.6 // indirect
 	github.com/apapsch/go-jsonmerge/v2 v2.0.0 // indirect
 	github.com/bytedance/gopkg v0.1.3 // indirect
 	github.com/bytedance/sonic v1.15.0 // indirect
@@ -111,3 +113,6 @@ require (
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	modernc.org/fileutil v1.0.0 // indirect
 )
+
+// utls 为 motty 移植的 rdpcore 专用 vendored fork（含 DisableCBCRecordSplitting 补丁，见 MOTTY.md），禁用上游版本。
+replace github.com/refraction-networking/utls => ./third_party/github.com/refraction-networking/utls
