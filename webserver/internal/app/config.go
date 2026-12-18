@@ -234,9 +234,26 @@ type Config struct {
 		Enabled bool `yaml:"enabled"`
 		// VNCMode VNC 会话的承载方式：
 		//   native —— webserver 内置 RFB 客户端直连目标机（无需 guacd，支持 RealVNC RA2）；
-		//   guacd  —— 经 guacd 代理（旧行为，RDP 也走这条路）。
-		// 留空默认 native。RDP 不受该值影响，始终走 guacd。
+		//   guacd  —— 经 guacd 代理（旧行为）。
+		// 留空默认 native。
 		VNCMode string `yaml:"vnc_mode"`
+		// RDPMode RDP 会话的承载方式：
+		//   native —— webserver 内置 rdpcore 客户端直连目标机 3389（默认）。
+		//             安全协议按目标机能力协商（TLS+NLA → TLS → 可选标准 RDP 安全层），
+		//             不依赖 guacd 进程及其 HOME/证书库环境；
+		//   guacd  —— 经 guacd（Apache Guacamole + FreeRDP）代理（旧行为，
+		//             要求 guacd 进程 HOME 可写，见 scripts/guacd 部署说明）。
+		// 留空默认 native。
+		RDPMode string `yaml:"rdp_mode"`
+		// RDPStandardFallback 原生 RDP 下，目标机只提供标准 RDP 安全层（RC4 旧协议，
+		// 无前向保密）时是否允许回落。回落只在 TLS+NLA 均被拒后发生，不构成主动
+		// 降级；与 guacd 模式 security=any 的最后一段等价。未配置（nil）默认 true。
+		RDPStandardFallback *bool `yaml:"rdp_standard_fallback"`
+		// RDPTLSFallback 原生 RDP 下，目标机在 CredSSP/NLA 握手阶段拒绝客户端时
+		// （凭据已发送后服务端断开，典型是未开 NLA 或只接受 TLS 的配置），是否回退为
+		// 仅 TLS 重连一次（与 guacd/FreeRDP security=any 的 NLA→TLS 回落一致）。
+		// 未配置（nil）默认 true。
+		RDPTLSFallback *bool `yaml:"rdp_tls_fallback"`
 		// VncPinsFile RealVNC RA2 服务器公钥信任记录（TOFU）的存放路径。
 		// 留空默认放在录像目录的父目录下 vnc-host-pins.json。
 		VncPinsFile string `yaml:"vnc_pins_file"`
@@ -634,6 +651,22 @@ func LoadConfig(path string) (Config, error) {
 	if cfg.Guac.VNCMode != "native" && cfg.Guac.VNCMode != "guacd" {
 		slog.Warn("guac.vnc_mode 取值非法，回退为 native", "value", cfg.Guac.VNCMode)
 		cfg.Guac.VNCMode = "native"
+	}
+	if cfg.Guac.RDPMode == "" {
+		cfg.Guac.RDPMode = "native"
+	}
+	cfg.Guac.RDPMode = strings.ToLower(strings.TrimSpace(cfg.Guac.RDPMode))
+	if cfg.Guac.RDPMode != "native" && cfg.Guac.RDPMode != "guacd" {
+		slog.Warn("guac.rdp_mode 取值非法，回退为 native", "value", cfg.Guac.RDPMode)
+		cfg.Guac.RDPMode = "native"
+	}
+	if cfg.Guac.RDPStandardFallback == nil {
+		trueValue := true
+		cfg.Guac.RDPStandardFallback = &trueValue
+	}
+	if cfg.Guac.RDPTLSFallback == nil {
+		trueValue := true
+		cfg.Guac.RDPTLSFallback = &trueValue
 	}
 	if cfg.Guac.Address == "" {
 		cfg.Guac.Address = "127.0.0.1:4822"

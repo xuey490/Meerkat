@@ -720,7 +720,11 @@ ss -lntp | grep 5902
 
 | 现象 | 含义 | 处理 |
 | --- | --- | --- |
-| `519` / `Aborted. See logs. 519` | UPSTREAM_NOT_FOUND：guacd 连不上目标 VNC/RDP（含协议不兼容） | 核对「连接信息」的地址视角与端口；确认目标机 VNC 在监听；**RealVNC 目标可改用 native VNC 模式**（RA2 原生支持） |
+| RDP 报「目标机拒绝了凭据（NLA/CredSSP 认证失败）」或 guacd 模式报 `771 Credentials expired` | NLA 在登录前就校验凭据，**本地账户的用户名必须带机器名**（裸用户名走不了本地 SAM 校验），`enable-rdp-user.ps1` 默认 `UserAuthentication=1` 强制 NLA | 「连接信息」的用户名改写 `机器名\用户`（如 `DESKTOP-PQ5PGJI\pctest`）；原生 RDP（默认）与 guacd 模式同理 |
+| RDP 原生模式报「只提供标准 RDP 安全层，且服务端未开启回落」 | 目标机关闭了 TLS/NLA（`SecurityLayer=0`），只剩 RC4 时代的标准 RDP 安全层 | 配置 `guac.rdp_standard_fallback: true`（默认已开）后重启 webserver；安全敏感环境可保持关闭并给目标机开启 NLA |
+| `519` / `Aborted. See logs. 519` | UPSTREAM_NOT_FOUND：guacd 连不上目标 VNC/RDP（含协议不兼容） | 核对「连接信息」的地址视角与端口；确认目标机 VNC 在监听；**RealVNC 目标可改用 native VNC 模式**（RA2 原生支持）；**RDP 可改用 native 模式（默认），不再经 guacd** |
+| RDP（guacd 模式）报 `519 Server refused connection (wrong security type?)` | 目标机要求 NLA/TLS（`UserAuthentication=1`，`enable-rdp-user.ps1` 默认如此），guacd 用标准 RDP 安全层被拒 | 连接参数已改为 `security=any` 自动协商；**或直接用原生 RDP 模式（默认）绕开 guacd**；若仍失败见下一行 |
+| RDP（guacd 模式）报 `769 Security negotiation failed (wrong security type?)` | guacd 的 FreeRDP 无法初始化证书库：进程 `HOME` 不可写（`User=daemon` 的 home 是 `/usr/sbin`，日志里会有 `error creating directory '/usr/sbin/.config/freerdp'`） | 给 guacd 指定可写 HOME：`install -d -o daemon -g daemon /var/lib/guacd` + systemd drop-in `Environment=HOME=/var/lib/guacd` 后重启 guacd（部署脚本已内置）；**原生 RDP 模式（默认）无此依赖** |
 | 目标端口 `nc` 通、guacd 却连不上 | 协议 / 认证不兼容（典型是 RealVNC） | 换 TightVNC / TigerVNC（12.3），或对 RealVNC 使用 native VNC 模式 |
 | native VNC 报「服务器公钥与上次记录不一致」 | RealVNC RA2 主机的公钥变了（重装或中间人） | 确认主机确实重装后，删除 `vnc-host-pins.json` 中该主机的条目再连 |
 | `WebSocket is closed before the connection is established` | WS 握手失败（票据无效或后端提前拒绝） | 查 `webserver.run.log` 里的远程桌面日志 |

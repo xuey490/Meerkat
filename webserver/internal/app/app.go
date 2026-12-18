@@ -270,8 +270,10 @@ func openDatabases(cfg Config, zapLog *zap.Logger) (*gorm.DB, *gorm.DB, error) {
 func (a *App) setupRemoteAndJobs(recordingDir string, zapLog *zap.Logger) (*remote.SSHHostPins, error) {
 	cfg := a.cfg
 	// 远程运维服务：SSH 终端与会话审计 + RDP/VNC 远程桌面。
-	// VNC 支持两种承载：native（内置 RFB 直连目标机，无需 guacd，默认）与 guacd；
-	// RDP 始终经 guacd。远程桌面未启用时 guac.Client 为 nil，相关入口对前端隐藏。
+	// VNC 与 RDP 各自支持两种承载：native（内置客户端直连目标机，默认，无需
+	// guacd）与 guacd（经 guacd 代理）。RDP native 由 rdpcore 承载。
+	// 远程桌面完全未启用（guac.enabled=false 且 rdp_mode 非 native）时
+	// guac.Client 为 nil，相关入口对前端隐藏。
 	vncPinsFile, err := filepath.Abs(cfg.Guac.VncPinsFile)
 	if err != nil {
 		_ = zapLog.Sync()
@@ -292,11 +294,16 @@ func (a *App) setupRemoteAndJobs(recordingDir string, zapLog *zap.Logger) (*remo
 		sshHostPins = remote.NewSSHHostPins(sshPinsFile)
 	}
 	guacOptions := remote.GuacOptions{
-		VNCMode:           cfg.Guac.VNCMode,
-		VncPinsFile:       vncPinsFile,
-		LocalRecordingDir: cfg.Guac.LocalRecordingDir,
-		HandshakeTimeout:  time.Duration(cfg.Guac.HandshakeTimeoutSeconds) * time.Second,
-		IdleTimeout:       time.Duration(cfg.Guac.IdleTimeoutSeconds) * time.Second,
+		VNCMode:             cfg.Guac.VNCMode,
+		RDPMode:             cfg.Guac.RDPMode,
+		RDPStandardFallback: cfg.Guac.RDPStandardFallback != nil && *cfg.Guac.RDPStandardFallback,
+		RDPTLSFallback:      cfg.Guac.RDPTLSFallback != nil && *cfg.Guac.RDPTLSFallback,
+		VncPinsFile:         vncPinsFile,
+		LocalRecordingDir:   cfg.Guac.LocalRecordingDir,
+		RecordingEnabled:    cfg.Guac.RecordingEnabled,
+		DialTimeout:         time.Duration(cfg.Guac.ConnectTimeoutSeconds) * time.Second,
+		HandshakeTimeout:    time.Duration(cfg.Guac.HandshakeTimeoutSeconds) * time.Second,
+		IdleTimeout:         time.Duration(cfg.Guac.IdleTimeoutSeconds) * time.Second,
 	}
 	if cfg.Guac.Enabled {
 		guacOptions.Client = remote.NewGuacdClient(

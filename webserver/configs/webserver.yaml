@@ -163,33 +163,46 @@ remote:
 
 # 远程桌面：浏览器内直接操作 Windows 3389（RDP）/ VNC 桌面。
 #
-# VNC 支持两种承载方式（vnc_mode）：
-#   native —— webserver 内置 RFB 客户端直连目标机，无需部署 guacd；
-#             支持 RealVNC RA2 加密认证（服务器公钥 TOFU 固定）。
-#             只连 VNC 的部署可以彻底去掉 guacd 依赖。
-#   guacd  —— 经 Apache Guacamole 的 guacd 守护进程代理（旧行为）。
-# RDP 始终走 guacd（guacd 只有 Linux 版；只连 VNC 的 Windows 中心机无需部署它）。
+# RDP 与 VNC 各自支持两种承载方式（rdp_mode / vnc_mode）：
+#   native —— webserver 内置客户端直连目标机，无需部署 guacd。
+#             RDP：内置 rdpcore 客户端，安全协议按目标机能力协商
+#             （TLS+NLA → TLS → 可选标准 RDP 安全层回落），
+#             不依赖 guacd 进程及其 HOME/证书库环境；
+#             浏览器窗口变化经 disp 通道真正改远端分辨率。
+#             VNC：内置 RFB 客户端，支持 RealVNC RA2 加密认证（公钥 TOFU 固定）。
+#   guacd  —— 经 Apache Guacamole 的 guacd 守护进程代理（旧行为；
+#             RDP guacd 模式要求 guacd 进程 HOME 可写，见 scripts/guacd 部署说明）。
 #
+#   rdp_mode                native | guacd，留空默认 native。
+#   rdp_standard_fallback   native RDP 下，目标机只提供标准 RDP 安全层（RC4 旧
+#                           协议，无前向保密）时是否回落；只在 TLS+NLA 均被拒后
+#                           发生。留空默认 true（内网兼容优先）。
 #   vnc_mode                native | guacd，留空默认 native。
 #   vnc_pins_file           RA2 服务器公钥信任记录（首次连接自动记录指纹，
 #                           指纹变化即拒绝连接）；留空默认 logs/vnc-host-pins.json。
-#   address                 guacd 地址，默认 127.0.0.1:4822（仅 guacd 模式/RDP 使用）。
+#   address                 guacd 地址，默认 127.0.0.1:4822（仅 guacd 模式使用；
+#                           两种协议都配 native 的部署可以不部署 guacd）。
 #   recording_enabled       是否录制会话；输出 .guac 指令流，可在「远程会话」页回放。
-#                           两种模式格式一致，回放组件通用。
+#                           原生与 guacd 模式格式一致，回放组件通用。
+#                           native 模式由 webserver 本进程写 local_recording_dir。
 #   recording_dir_in_guacd  传给 guacd 的录像目录（【guacd 所在文件系统】的路径，
 #                           仅 guacd 模式使用）。
 #   local_recording_dir     webserver 读录像的目录（【本进程所在文件系统】的路径）。
-#                           native VNC 的录像直接写这里；guacd 模式下两者指向
+#                           native 模式的录像直接写这里；guacd 模式下两者指向
 #                           同一份文件，只是文件系统视角不同。
 #   路径在 guacd 上不存在时，开启录像会让 guacd 模式握手直接失败；
-#   native VNC 遇到目录创建失败会降级为本次会话不录像。
+#   native 模式遇到目录创建失败会降级为本次会话不录像。
 #
 # 部署脚本：scripts/guacd/deploy-guacd.ps1（Windows/WSL2）、deploy-guacd.sh（Linux）。
 # 排查工具：scripts/guacd/probe-guacd.py（独立验证 guacd 是否响应握手）。
-# enabled=false 时前端隐藏远程桌面入口，SSH 终端完全不受影响。
+# enabled=false 且 rdp_mode 非 native 时前端隐藏远程桌面入口；仅 RDP native 可用时
+# 仍会显示（RDP 不依赖 guacd）。SSH 终端完全不受影响。
 guac:
   enabled: true
   vnc_mode: "native"
+  rdp_mode: "native"
+  # rdp_standard_fallback: true
+  # rdp_tls_fallback: true   # NLA/CredSSP 被目标机拒绝时回退为仅 TLS 重连（默认 true）
   # vnc_pins_file: "logs/vnc-host-pins.json"
   address: "192.168.1.18:4822"
   recording_enabled: true
