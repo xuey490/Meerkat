@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/company/monitor-webserver/internal/apperr"
+	"github.com/company/monitor-webserver/internal/notify"
 	"github.com/company/monitor-webserver/internal/resourcealert"
 	"github.com/company/monitor-webserver/internal/util"
 )
@@ -22,6 +23,9 @@ import (
 type AlertRuleAPI struct {
 	// alerts 资源告警服务。
 	alerts *resourcealert.Service
+	// notify 通知渠道服务；用于在规则列表里附带「通知方式」。
+	// 可为 nil（单元测试或通知模块未装配时），此时不返回渠道绑定。
+	notify *notify.Service
 }
 
 // NewAlertRuleAPI 创建资源告警规则控制器。
@@ -33,6 +37,18 @@ type AlertRuleAPI struct {
 //   - api (*AlertRuleAPI): 规则控制器。
 func NewAlertRuleAPI(alerts *resourcealert.Service) *AlertRuleAPI {
 	return &AlertRuleAPI{alerts: alerts}
+}
+
+// WithNotify 挂载通知渠道服务（返回自身，便于链式装配）。
+//
+// 参数 Parameters:
+//   - service (*notify.Service): 通知服务。
+//
+// 返回 Returns:
+//   - api (*AlertRuleAPI): 规则控制器。
+func (h *AlertRuleAPI) WithNotify(service *notify.Service) *AlertRuleAPI {
+	h.notify = service
+	return h
 }
 
 // Register 注册资源告警规则相关路由。
@@ -123,6 +139,8 @@ type rulePayload struct {
 	WarningThreshold float64 `json:"warningThreshold"`
 	// CriticalThreshold 严重阈值。
 	CriticalThreshold float64 `json:"criticalThreshold"`
+	// Operator 比较方向：gte / gt / lt / lte；留空时按指标定义的默认方向。
+	Operator string `json:"operator"`
 	// ForSeconds 判定期（秒）。
 	ForSeconds int64 `json:"forSeconds"`
 	// BreachRatio 窗口内超标点占比下限（0.5~1）。
@@ -133,6 +151,8 @@ type rulePayload struct {
 	RemindIntervalCriticalSeconds int64 `json:"remindIntervalCriticalSeconds"`
 	// CooldownSeconds 恢复后冷却时长（秒）。
 	CooldownSeconds int64 `json:"cooldownSeconds"`
+	// NotifyWindowSeconds 通知抑制窗口（秒）：同一告警在此窗口内只推送一次。
+	NotifyWindowSeconds int64 `json:"notifyWindowSeconds"`
 	// ParamsJSON 扩展参数（JSON 文本，磁盘规则用于忽略文件系统与指定挂载点）。
 	ParamsJSON string `json:"paramsJson"`
 	// Enabled 是否启用。
@@ -157,6 +177,9 @@ func (h *AlertRuleAPI) Metrics(c *gin.Context) {
 }
 
 // List 处理 GET /api/v1/monitor/alert-rules：按作用域查询规则。
+//
+// 返回的每条规则都带展示字段（指标名 / 单位 / 条件文本 / 持续时长 / 通知窗口），
+// 以及绑定的通知渠道主键——规则页的「通知方式」列直接用它，不必再逐条请求。
 func (h *AlertRuleAPI) List(c *gin.Context) {
 	scope := strings.TrimSpace(c.Query("scope"))
 	target := strings.TrimSpace(c.Query("target"))
@@ -164,6 +187,18 @@ func (h *AlertRuleAPI) List(c *gin.Context) {
 	if err != nil {
 		Fail(c, err, "查询告警规则失败")
 		return
+	}
+	resourcealert.DecorateRules(rules)
+	if h.notify != nil && len(rules) > 0 {
+		ids := make([]uint, 0, len(rules))
+		for _, rule := range rules {
+			ids = append(ids, rule.ID)
+		}
+		if bindings, bindErr := h.notify.Store().BindingsByRule(ids); bindErr == nil {
+			for i := range rules {
+				rules[i].ChannelIDs = bindings[rules[i].ID]
+			}
+		}
 	}
 	OK(c, rules)
 }
@@ -261,11 +296,13 @@ func (h *AlertRuleAPI) saveRules(scope, target string, payloads []rulePayload) e
 			MetricKey:                     payload.MetricKey,
 			WarningThreshold:              payload.WarningThreshold,
 			CriticalThreshold:             payload.CriticalThreshold,
+			Operator:                      resourcealert.NormalizeOperator(payload.Operator),
 			ForSeconds:                    payload.ForSeconds,
 			BreachRatio:                   payload.BreachRatio,
 			RemindIntervalSeconds:         payload.RemindIntervalSeconds,
 			RemindIntervalCriticalSeconds: payload.RemindIntervalCriticalSeconds,
 			CooldownSeconds:               payload.CooldownSeconds,
+			NotifyWindowSeconds:           payload.NotifyWindowSeconds,
 			ParamsJSON:                    payload.ParamsJSON,
 			Enabled:                       payload.Enabled,
 		})
@@ -292,23 +329,33 @@ func validateRulePayload(payload rulePayload) error {
 	if !ok {
 		return apperr.Invalid(fmt.Sprintf("未知指标：%s", payload.MetricKey))
 	}
-	if payload.WarningThreshold <= 0 || payload.CriticalThreshold <= 0 {
-		return apperr.Invalid(fmt.Sprintf("%s的阈值必须大于 0", spec.Name))
+	if payload.Operator != "" && !resourcealert.ValidOperator(payload.Operator) {
+		return apperr.Invalid(fmt.Sprintf("%s的比较方向只能是 gte / gt / lt / lte", spec.Name))
+	}
+	// 阈值必须大于 0，但「0 本身」对速率类指标是有意义的阈值（例如网卡错误速率
+	// 默认 warning=0，含义是「只要出现错误就告警」）。因此这里只挡负数。
+	if payload.WarningThreshold < 0 || payload.CriticalThreshold < 0 {
+		return apperr.Invalid(fmt.Sprintf("%s的阈值不能为负数", spec.Name))
 	}
 	if payload.CriticalThreshold < payload.WarningThreshold {
 		return apperr.Invalid(fmt.Sprintf("%s的严重阈值不能低于警告阈值", spec.Name))
 	}
-	if payload.CriticalThreshold > 100 {
-		return apperr.Invalid(fmt.Sprintf("%s的阈值不应大于 100", spec.Name))
+	// 上限只对百分比类指标有意义（MaxValue=100）。上下文切换速率、TCP 连接数、
+	// 系统运行时长这类指标的阈值本来就会到几十万，用 100 封顶会把它们全部拒掉。
+	if spec.MaxValue > 0 && payload.CriticalThreshold > spec.MaxValue {
+		return apperr.Invalid(fmt.Sprintf("%s的阈值不应大于 %g", spec.Name, spec.MaxValue))
 	}
-	if payload.ForSeconds <= 0 || payload.ForSeconds > 86400 {
-		return apperr.Invalid(fmt.Sprintf("%s的判定期需在 1 秒 ~ 24 小时之间", spec.Name))
+	if payload.ForSeconds < 0 || payload.ForSeconds > 86400 {
+		return apperr.Invalid(fmt.Sprintf("%s的判定期需在 0 秒 ~ 24 小时之间", spec.Name))
 	}
 	if payload.BreachRatio < 0.5 || payload.BreachRatio > 1 {
 		return apperr.Invalid(fmt.Sprintf("%s的超标占比需在 0.5 ~ 1 之间", spec.Name))
 	}
 	if payload.RemindIntervalSeconds < 0 || payload.RemindIntervalCriticalSeconds < 0 || payload.CooldownSeconds < 0 {
 		return apperr.Invalid(fmt.Sprintf("%s的重申间隔与冷却时长不能为负数", spec.Name))
+	}
+	if payload.NotifyWindowSeconds < 0 || payload.NotifyWindowSeconds > 86400 {
+		return apperr.Invalid(fmt.Sprintf("%s的通知抑制窗口需在 0 秒 ~ 24 小时之间", spec.Name))
 	}
 	if raw := strings.TrimSpace(payload.ParamsJSON); raw != "" && !json.Valid([]byte(raw)) {
 		return apperr.Invalid(fmt.Sprintf("%s的扩展参数不是合法 JSON", spec.Name))

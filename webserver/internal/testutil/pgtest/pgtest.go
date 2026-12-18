@@ -18,7 +18,12 @@ import (
 )
 
 // defaultDSN 与 configs/webserver.yaml 的 postgres 段保持一致，便于本地直接跑测试。
-const defaultDSN = "host=localhost port=5432 user=postgres password=123456 dbname=postgres sslmode=disable"
+// 自 P0 整改后口令不再写进配置文件：优先取 MONITOR_POSTGRES_PASSWORD（.env 已加载或
+// shell 已导出），否则回退到 WEBSERVER_TEST_PG_PASSWORD，都没有时才用历史开发口令。
+const defaultDSNBase = "host=localhost port=5432 user=postgres password=%s dbname=postgres sslmode=disable"
+
+// legacyDevPassword 历史本地开发口令，仅作测试兜底。
+const legacyDevPassword = "123456"
 
 // envDSN 是覆盖默认连接串的环境变量。
 const envDSN = "WEBSERVER_TEST_PG_DSN"
@@ -41,7 +46,14 @@ func Open(t *testing.T) *gorm.DB {
 
 	dsn := strings.TrimSpace(os.Getenv(envDSN))
 	if dsn == "" {
-		dsn = defaultDSN
+		password := strings.TrimSpace(os.Getenv("MONITOR_POSTGRES_PASSWORD"))
+		if password == "" {
+			password = strings.TrimSpace(os.Getenv("WEBSERVER_TEST_PG_PASSWORD"))
+		}
+		if password == "" {
+			password = legacyDevPassword
+		}
+		dsn = fmt.Sprintf(defaultDSNBase, password)
 	}
 	schema := fmt.Sprintf("test_%d_%d", time.Now().UnixNano()%1_000_000_000, schemaSeq.Add(1))
 

@@ -1,9 +1,11 @@
 package remote
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,8 +62,13 @@ type EndpointView struct {
 
 // GuacOptions 是远程桌面（guacd）的运行参数。
 type GuacOptions struct {
-	// Client guacd 连接工厂；nil 表示未启用远程桌面。
+	// Client guacd 连接工厂；nil 表示未启用远程桌面（guac.enabled=false）。
 	Client *GuacdClient
+	// VNCMode VNC 会话承载方式：native（内置 RFB 直连目标机，无需 guacd）
+	// 或 guacd（经 guacd 代理）。空值与非法值由 config 默认值归一。
+	VNCMode string
+	// VncPinsFile RealVNC RA2 服务器公钥信任记录（TOFU）路径，native 模式使用。
+	VncPinsFile string
 	// LocalRecordingDir 录像文件读取基准目录（本进程视角的绝对路径）。
 	LocalRecordingDir string
 	// HandshakeTimeout 单次握手的时间上限。
@@ -78,14 +85,22 @@ type Service struct {
 	key []byte
 	// recordingDir SSH 会话录像文件目录（绝对路径，asciinema v2 cast）。
 	recordingDir string
-	// tickets 一次性连接票据仓库。
-	tickets *TicketStore
+	// tickets 一次性连接票据仓库（进程内或 Redis 实现，评审 P1-9）。
+	tickets TicketStore
 	// guac 远程桌面（guacd）参数。
 	guac GuacOptions
 	// serviceCache 服务列表缓存（见 listcache.go）。
 	serviceCache *listCache[ServiceUnit]
 	// processCache 进程列表缓存。
 	processCache *listCache[ProcessInfo]
+	// terminals 活跃 SSH 终端注册表（AI 助手读屏/执行用）。
+	terminals *liveTerminals
+	// vncs 活跃 native VNC 会话注册表（AI 截图/操作用）。
+	vncs *liveVNCs
+	// agentCtl Collector 主机控制客户端（SSH 未配置时的降级通道）；nil 表示未配置。
+	agentCtl *AgentControlClient
+	// sshPins SSH 主机密钥信任记录（TOFU）；nil 表示不校验（insecure 策略）。
+	sshPins *SSHHostPins
 }
 
 // New 创建远程运维服务。
@@ -102,15 +117,127 @@ func New(db *gorm.DB, secretText, recordingDir string, guac GuacOptions) *Servic
 	service := &Service{
 		db:           db,
 		recordingDir: recordingDir,
-		tickets:      NewTicketStore(),
+		tickets:      NewMemoryTicketStore(),
 		guac:         guac,
 		serviceCache: newListCache[ServiceUnit](serviceListTTL),
 		processCache: newListCache[ProcessInfo](processListTTL),
+		terminals:    newLiveTerminals(),
+		vncs:         newLiveVNCs(),
+		// 安全默认（评审 P1-4）：未显式装配 pins 文件时仍按 TOFU 语义在内存中
+		// 记录并校验指纹；生产装配（app.go）会用 remote.ssh_host_pins_file 覆盖，
+		// 显式 insecure 策略才通过 SetSSHHostPins(nil) 关闭校验。
+		sshPins: NewSSHHostPins(""),
 	}
 	if strings.TrimSpace(secretText) != "" {
 		service.key = DeriveKey(secretText)
 	}
 	return service
+}
+
+// SetAgentControl 注入 Collector 主机控制客户端（SSH 未配置时的 Agent 降级通道）。
+//
+// 参数 Parameters:
+//   - client (*AgentControlClient): 控制客户端；nil 表示不启用 Agent 降级通道。
+func (s *Service) SetAgentControl(client *AgentControlClient) {
+	s.agentCtl = client
+}
+
+// SetTicketStore 替换一次性票据仓库。
+//
+// 多实例部署时由 app 装配层注入 Redis 实现（NewRedisTicketStore），
+// 让「REST 换票据 → WS 握手消费」可以落到不同实例（评审 P1-9）。
+//
+// 参数 Parameters:
+//   - store (TicketStore): 票据仓库；nil 会被忽略（保持当前实现）。
+func (s *Service) SetTicketStore(store TicketStore) {
+	if store == nil {
+		return
+	}
+	s.tickets = store
+}
+
+// HasEnabledSSHEndpoint 判断资产是否存在「已启用」的 SSH 连接配置。
+//
+// 路由策略以本方法为准：存在启用配置时一律 SSH 优先（即使连接失败也不静默切换
+// 到 Agent root pty）；没有配置时才降级到 Agent 本机 pty / exec / fs 通道。
+//
+// 参数 Parameters:
+//   - agentID (string): 资产主键。
+//
+// 返回 Returns:
+//   - (bool): 存在已启用 SSH 配置时返回 true。
+func (s *Service) HasEnabledSSHEndpoint(agentID string) bool {
+	var count int64
+	if err := s.db.Model(&RemoteEndpoint{}).
+		Where("agent_id = ? AND protocol = ? AND enabled = ?", agentID, ProtocolSSH, true).
+		Count(&count).Error; err != nil {
+		return false
+	}
+	return count > 0
+}
+
+// AgentControlAvailable 判断资产是否可经 Agent 控制通道访问（需 Collector 已配置且 Agent 在线）。
+//
+// 参数 Parameters:
+//   - agentID (string): 资产主键。
+//
+// 返回 Returns:
+//   - available (bool): 控制通道在线返回 true。
+//   - err (error): 查询 Collector 失败时返回非 nil。
+func (s *Service) AgentControlAvailable(agentID string) (bool, error) {
+	if s.agentCtl == nil {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return s.agentCtl.Available(ctx, agentID)
+}
+
+// DeleteAgentState 通知 Collector 清理该主机在采集侧的状态（删除服务器时调用，best effort）。
+//
+// 参数 Parameters:
+//   - ctx (context.Context): 请求上下文。
+//   - agentID (string): 主机标识。
+//
+// 返回 Returns:
+//   - err (error): 未配置 Collector 或请求失败时返回非 nil。
+func (s *Service) DeleteAgentState(ctx context.Context, agentID string) error {
+	if s.agentCtl == nil {
+		return errors.New("未配置 Collector 管理地址（collector.admin_url），无法清理采集侧状态")
+	}
+	return s.agentCtl.DeleteAgent(ctx, agentID)
+}
+
+// AgentExec 经 Collector 控制通道在目标 Agent 本机执行一条一次性命令。
+//
+// 供事件中心处置动作在没有启用中的 SSH 连接时降级使用（与远程终端路由策略一致）。
+// 返回语义与 SSH 执行器对齐：命令非零退出仍返回输出与退出码，err 只表示控制通道
+// 不可用、超时或启动失败。
+//
+// 参数 Parameters:
+//   - agentID (string): 目标资产主键。
+//   - command (string): 待执行命令。
+//   - timeout (time.Duration): 执行超时；<=0 时默认 15 秒。
+//
+// 返回 Returns:
+//   - output (string): 合并后的 stdout + stderr。
+//   - exitCode (int): 命令退出码；执行异常时为 -1。
+//   - err (error): 控制通道不可用或执行异常时返回非 nil。
+func (s *Service) AgentExec(agentID, command string, timeout time.Duration) (string, int, error) {
+	if s.agentCtl == nil {
+		return "", -1, errors.New("未配置 Collector 管理地址（collector.admin_url），Agent 控制通道不可用")
+	}
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	result, err := s.agentCtl.Exec(context.Background(), agentID, command, timeout)
+	if err != nil {
+		return "", -1, err
+	}
+	if result.Error != "" && result.ExitCode < 0 {
+		return result.Output, result.ExitCode, errors.New(result.Error)
+	}
+	return result.Output, result.ExitCode, nil
 }
 
 // Migrate 创建远程运维相关表、回填新增列，并把连接配置的唯一约束升级为「按协议」。
@@ -364,12 +491,29 @@ func (s *Service) IssueSSHTicket(agentID, operator string) (string, error) {
 		return "", err
 	}
 	if endpoint == nil {
-		return "", apperr.NotFound("该服务器尚未配置 SSH 连接，请先在「连接信息」中添加")
+		// 没有 SSH 配置：尝试降级到 Agent 本机 pty 控制通道（需 Agent 在线且已升级）。
+		available, availableErr := s.AgentControlAvailable(agentID)
+		if availableErr == nil && available {
+			return s.issueTicket(agentID, operator, ProtocolSSH)
+		}
+		return "", apperr.NotFound("该服务器尚未配置 SSH 连接，且 Agent 控制通道不可用（请确认 Agent 在线并已升级，或在「连接信息」中添加 SSH 配置）")
 	}
 	if !endpoint.Enabled {
 		return "", apperr.Forbidden("该服务器的 SSH 连接已停用")
 	}
-	return s.tickets.Issue(agentID, operator, ProtocolSSH), nil
+	return s.issueTicket(agentID, operator, ProtocolSSH)
+}
+
+// issueTicket 签发一张连接票据，并把签发失败归一为「内部错误」（HTTP 500）。
+//
+// 票据是 WS 握手的唯一凭证：随机源或 Redis 异常时宁可让签发失败，
+// 也绝不返回可预测的票据（评审 P1-7 / P1-9）。
+func (s *Service) issueTicket(agentID, operator, protocol string) (string, error) {
+	token, err := s.tickets.Issue(agentID, operator, protocol)
+	if err != nil {
+		return "", apperr.Internal("生成连接票据失败，请稍后重试", err)
+	}
+	return token, nil
 }
 
 // IssueRemoteTicket 为资产的远程桌面连接（RDP / VNC）签发一次性 WS 票据。
@@ -387,8 +531,8 @@ func (s *Service) IssueSSHTicket(agentID, operator string) (string, error) {
 //   - protocol (string): 实际协议（rdp / vnc）。
 //   - err (error): 校验不通过时返回非 nil。
 func (s *Service) IssueRemoteTicket(agentID, protocol, operator string) (string, string, error) {
-	if s.guac.Client == nil {
-		return "", "", apperr.Unavailable("远程桌面未启用（未配置 guacd）", nil)
+	if err := s.ensureRemoteDesktopAvailable(protocol); err != nil {
+		return "", "", err
 	}
 	endpoint, err := s.remoteDesktopEndpoint(agentID, protocol)
 	if err != nil {
@@ -403,7 +547,11 @@ func (s *Service) IssueRemoteTicket(agentID, protocol, operator string) (string,
 	if !endpoint.Enabled {
 		return "", "", apperr.Forbidden("该服务器的 " + strings.ToUpper(endpoint.Protocol) + " 连接已停用")
 	}
-	return s.tickets.Issue(agentID, operator, endpoint.Protocol), endpoint.Protocol, nil
+	token, err := s.issueTicket(agentID, operator, endpoint.Protocol)
+	if err != nil {
+		return "", "", err
+	}
+	return token, endpoint.Protocol, nil
 }
 
 // remoteDesktopEndpoint 取资产在目标协议下的远程桌面配置。
@@ -458,14 +606,49 @@ func isRemoteDesktopProtocol(protocol string) bool {
 	return protocol == ProtocolRDP || protocol == ProtocolVNC
 }
 
+// VNCNativeEnabled 返回 VNC 是否走内置 RFB 直连（native 模式）。
+//
+// native 模式仍要求 guac.enabled 主开关打开（它与「前端入口可见」绑定），
+// 只是 VNC 会话不再依赖 guacd 进程。RDP 始终走 guacd，与本值无关。
+func (s *Service) VNCNativeEnabled() bool {
+	return s.guac.Client != nil && strings.EqualFold(strings.TrimSpace(s.guac.VNCMode), "native")
+}
+
+// ensureRemoteDesktopAvailable 按协议判断远程桌面是否可发起：
+//   - VNC：native 模式可用，或 guacd 已配置；
+//   - RDP：只能经 guacd；
+//   - 协议为空（老前端自动探测）：两者任一可用即可。
+func (s *Service) ensureRemoteDesktopAvailable(protocol string) error {
+	normalized := normalizeRemoteProtocol(protocol)
+	switch {
+	case normalized == ProtocolVNC && s.VNCNativeEnabled():
+		return nil
+	case s.guac.Client != nil:
+		return nil
+	case normalized == ProtocolRDP:
+		return apperr.Unavailable("远程桌面未启用（RDP 需要配置 guacd）", nil)
+	case normalized == ProtocolVNC:
+		return apperr.Unavailable("远程桌面未启用（VNC 需要配置 guacd，或启用 vnc_mode=native）", nil)
+	default:
+		return apperr.Unavailable("远程桌面未启用（未配置 guacd）", nil)
+	}
+}
+
 // RemoteDesktopEnabled 返回远程桌面是否可用（供前端决定是否显示入口）。
 func (s *Service) RemoteDesktopEnabled() bool { return s.guac.Client != nil }
 
 // RecordingEnabled 返回是否开启会话录像。
 //
 // 供前端在会话中提示操作人「本次操作正在被记录」，与后端实际是否录像保持一致。
+// native VNC 模式的录像由 webserver 本地落盘，因此还要求配置了本地录像目录。
 func (s *Service) RecordingEnabled() bool {
-	return s.guac.Client != nil && s.guac.Client.RecordingEnabled()
+	if s.guac.Client == nil || !s.guac.Client.RecordingEnabled() {
+		return false
+	}
+	if s.VNCNativeEnabled() {
+		return strings.TrimSpace(s.guac.LocalRecordingDir) != ""
+	}
+	return true
 }
 
 // Guacd 返回 guacd 连接工厂；未启用时为 nil。
@@ -560,7 +743,7 @@ func (s *Service) ListRemoteSessions(query RemoteSessionQuery) ([]RDPSession, in
 		page = 1
 	}
 	if size < 1 || size > 200 {
-		size = 20
+		size = 10
 	}
 	var rows []RDPSession
 	if err := statement.Order("started_at DESC").
@@ -688,13 +871,175 @@ func (s *Service) ListSessions(query SessionQuery) ([]SSHSession, int64, error) 
 		page = 1
 	}
 	if size < 1 || size > 200 {
-		size = 20
+		size = 10
 	}
 	var rows []SSHSession
 	if err := statement.Order("started_at DESC").
 		Offset((page - 1) * size).Limit(size).
 		Find(&rows).Error; err != nil {
 		return nil, 0, err
+	}
+	return rows, total, nil
+}
+
+// UnifiedSessionQuery 是统一会话审计列表（SSH + RDP + VNC）的查询条件。
+type UnifiedSessionQuery struct {
+	// Protocol 协议筛选：空=全部，ssh / rdp / vnc。
+	Protocol string
+	// Keyword 关键字：模糊匹配主机标识 / 主机名 / 操作人 / 登录用户 / 来源 IP / 断开原因。
+	Keyword string
+	// Operator 操作人筛选（模糊匹配）。
+	Operator string
+	// Username 登录目标机的用户名筛选（模糊匹配）。
+	Username string
+	// AgentID 主机筛选（模糊匹配 agent_id 或 agents.hostname）。
+	AgentID string
+	// ClientIP 来源 IP 筛选（模糊匹配）。
+	ClientIP string
+	// Status 状态筛选：active / closed / failed；空表示全部。
+	Status string
+	// StartFrom 开始时间下界（含）。
+	StartFrom *time.Time
+	// StartTo 开始时间上界（含）。
+	StartTo *time.Time
+	// Page 页码，从 1 开始。
+	Page int
+	// Size 每页条数。
+	Size int
+}
+
+// unifiedSSHSelect 是统一视图的 SSH 分支查询（列顺序与 UnifiedSession 字段一一对应）。
+const unifiedSSHSelect = `SELECT 'ssh' AS protocol, t.id AS source_id, t.agent_id AS agent_id,
+	COALESCE(a.hostname, '') AS hostname, t.operator AS operator, t.username AS username,
+	t.client_ip AS client_ip, t.status AS status, t.close_reason AS close_reason,
+	t.recording_path AS recording_path, t.bytes_in AS bytes_in, t.bytes_out AS bytes_out,
+	0 AS duration_sec, t.started_at AS started_at, t.ended_at AS ended_at
+	FROM ssh_sessions t LEFT JOIN agents a ON a.id = t.agent_id`
+
+// unifiedRDPSelect 是统一视图的 RDP / VNC 分支查询。
+//
+// rdp_sessions 早期数据的 protocol 可能为空，统一按 rdp 处理。
+const unifiedRDPSelect = `SELECT COALESCE(NULLIF(LOWER(t.protocol), ''), 'rdp') AS protocol,
+	t.id AS source_id, t.agent_id AS agent_id, COALESCE(a.hostname, '') AS hostname,
+	t.operator AS operator, t.username AS username, t.client_ip AS client_ip,
+	t.status AS status, t.close_reason AS close_reason, t.recording_path AS recording_path,
+	t.bytes_in AS bytes_in, t.bytes_out AS bytes_out, t.duration_sec AS duration_sec,
+	t.started_at AS started_at, t.ended_at AS ended_at
+	FROM rdp_sessions t LEFT JOIN agents a ON a.id = t.agent_id`
+
+// buildUnifiedWhere 生成统一查询的 WHERE 子句与参数（两张表共用同一套条件）。
+func buildUnifiedWhere(q UnifiedSessionQuery) (string, []any) {
+	conds := make([]string, 0, 8)
+	args := make([]any, 0, 16)
+	like := func(v string) string { return "%" + v + "%" }
+
+	if q.Operator != "" {
+		conds = append(conds, "t.operator ILIKE ?")
+		args = append(args, like(q.Operator))
+	}
+	if q.Username != "" {
+		conds = append(conds, "t.username ILIKE ?")
+		args = append(args, like(q.Username))
+	}
+	if q.ClientIP != "" {
+		conds = append(conds, "t.client_ip ILIKE ?")
+		args = append(args, like(q.ClientIP))
+	}
+	if q.Status != "" {
+		conds = append(conds, "t.status = ?")
+		args = append(args, q.Status)
+	}
+	if q.AgentID != "" {
+		conds = append(conds, "(t.agent_id ILIKE ? OR a.hostname ILIKE ?)")
+		args = append(args, like(q.AgentID), like(q.AgentID))
+	}
+	if q.Keyword != "" {
+		kw := like(q.Keyword)
+		conds = append(conds,
+			"(t.agent_id ILIKE ? OR t.operator ILIKE ? OR t.username ILIKE ? OR t.client_ip ILIKE ? OR t.close_reason ILIKE ? OR a.hostname ILIKE ?)")
+		args = append(args, kw, kw, kw, kw, kw, kw)
+	}
+	if q.StartFrom != nil {
+		conds = append(conds, "t.started_at >= ?")
+		args = append(args, *q.StartFrom)
+	}
+	if q.StartTo != nil {
+		conds = append(conds, "t.started_at <= ?")
+		args = append(args, *q.StartTo)
+	}
+	if len(conds) == 0 {
+		return "1=1", args
+	}
+	return strings.Join(conds, " AND "), args
+}
+
+// ListUnifiedSessions 分页查询统一会话审计记录（SSH + RDP + VNC，按开始时间倒序）。
+//
+// 两张表各自独立，用 UNION ALL 合并后统一排序分页；主机名通过 LEFT JOIN agents 补齐，
+// 主机筛选同时匹配 agent_id 与 hostname。协议为空时返回全部协议。
+func (s *Service) ListUnifiedSessions(query UnifiedSessionQuery) ([]UnifiedSession, int64, error) {
+	protocol := strings.ToLower(strings.TrimSpace(query.Protocol))
+	includeSSH := protocol == "" || protocol == "ssh"
+	includeRDP := protocol == "" || protocol == "rdp" || protocol == "vnc"
+	if !includeSSH && !includeRDP {
+		return []UnifiedSession{}, 0, nil
+	}
+
+	where, whereArgs := buildUnifiedWhere(query)
+	branches := make([]string, 0, 2)
+	args := make([]any, 0, len(whereArgs)*2)
+
+	if includeSSH {
+		branches = append(branches, unifiedSSHSelect+" WHERE "+where)
+		args = append(args, whereArgs...)
+	}
+	if includeRDP {
+		cond := where
+		switch protocol {
+		case "rdp":
+			cond += " AND COALESCE(NULLIF(LOWER(t.protocol), ''), 'rdp') = 'rdp'"
+		case "vnc":
+			cond += " AND LOWER(t.protocol) = 'vnc'"
+		}
+		branches = append(branches, unifiedRDPSelect+" WHERE "+cond)
+		args = append(args, whereArgs...)
+	}
+	unionSQL := strings.Join(branches, " UNION ALL ")
+
+	var total int64
+	if err := s.db.Raw("SELECT COUNT(*) FROM ("+unionSQL+") AS u", args...).Scan(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	page, size := query.Page, query.Size
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 || size > 200 {
+		size = 10
+	}
+
+	rows := make([]UnifiedSession, 0)
+	listSQL := "SELECT * FROM (" + unionSQL + ") AS u ORDER BY started_at DESC, source_id DESC LIMIT ? OFFSET ?"
+	listArgs := append(append([]any{}, args...), size, (page-1)*size)
+	if err := s.db.Raw(listSQL, listArgs...).Scan(&rows).Error; err != nil {
+		return nil, 0, err
+	}
+
+	now := time.Now()
+	for i := range rows {
+		rows[i].Key = rows[i].Protocol + ":" + strconv.FormatUint(uint64(rows[i].SourceID), 10)
+		if rows[i].DurationSec <= 0 {
+			end := now
+			if rows[i].EndedAt != nil {
+				end = *rows[i].EndedAt
+			}
+			duration := int64(end.Sub(rows[i].StartedAt).Seconds())
+			if duration < 0 {
+				duration = 0
+			}
+			rows[i].DurationSec = duration
+		}
 	}
 	return rows, total, nil
 }

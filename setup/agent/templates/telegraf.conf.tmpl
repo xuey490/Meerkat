@@ -1,0 +1,139 @@
+# Telegraf 配置 —— 由一键部署脚本为 Windows Agent 生成于 {{GeneratedAt}}
+#
+# 指标流：Telegraf → 本机 Agent（http://127.0.0.1:{{MetricsPort}}）→ mTLS gRPC → 中心 Collector。
+#
+# 约束（与仓库 AGENT.md 的架构不变式一致）：
+#   1. 输出地址恒为本机 Agent，绝不直写 InfluxDB；
+#   2. 不携带任何中心凭据（Agent 接收接口只允许回环访问，不需要认证头）；
+#   3. 不启用 exec 等任意脚本插件。
+#
+# 所有取值已在安装时渲染成固定值，因此 Telegraf 服务不依赖任何环境变量。
+# 修改本文件后执行：monitor.cmd restart telegraf
+
+[global_tags]
+  agent_id = "{{AgentId}}"
+  environment = "{{Environment}}"
+  site = "{{Site}}"
+  role = "{{Role}}"
+
+[agent]
+  interval = "10s"
+  # 可选的服务型插件（如数据库采集）连不上时只告警，不影响系统指标采集。
+  startup_error_behavior = "warn"
+  round_interval = false
+
+  # 缓冲策略：Telegraf 1.40 在 Windows 上使用实验性的磁盘写穿缓冲时，删除段文件可能触发
+  # "wal.(*Log).Read index out of range [0] with length 0" 崩溃，因此这里与仓库的 Windows 配置一致，
+  # 使用内存缓冲。Agent / 中心不可用时未发送指标最多保留 metric_buffer_limit 条。
+  # 确实需要断电级持久化时再改成 "disk"（buffer_directory 随之生效）。
+  buffer_strategy = "memory"
+  buffer_directory = '{{BufferDir}}'
+  buffer_disk_sync = false
+  skip_processors_after_aggregators = false
+
+  metric_batch_size = 500
+  metric_buffer_limit = 5000
+  collection_jitter = "2s"
+  flush_interval = "10s"
+  flush_jitter = "2s"
+  precision = "0s"
+
+# Telegraf 自身运行指标。
+[[inputs.internal]]
+
+# ---------------------------------------------------------------------------
+# 可选的数据库采集：安装时传 -PostgresAddress / -MysqlDsn / -RedisUrl 才会启用，
+# 连接串直接写入本文件（config 目录仅管理员与 SYSTEM 可读）。不需要就保持注释。
+# ---------------------------------------------------------------------------
+{{ExtraInputs}}
+
+# ---------------------------------------------------------------------------
+# 所有指标发往本机 Agent：Agent 先把数据落到 SQLite 积压队列，再返回 204。
+# ---------------------------------------------------------------------------
+[[outputs.http]]
+  url = "http://127.0.0.1:{{MetricsPort}}/v1/telegraf/metrics"
+  method = "POST"
+  data_format = "influx"
+  content_encoding = "gzip"
+  timeout = "5s"
+  [outputs.http.headers]
+    Content-Type = "text/plain; charset=utf-8"
+
+# ---------------------------------------------------------------------------
+# 系统指标（与仓库 Telegraf/telegraf.conf 的 Windows 采集项保持一致）
+# ---------------------------------------------------------------------------
+[[inputs.cpu]]
+  percpu = true
+  totalcpu = true
+  collect_cpu_time = false
+  report_active = false
+  core_tags = false
+
+[[inputs.disk]]
+  ignore_fs = ["tmpfs", "devtmpfs", "devfs", "iso9660", "overlay", "aufs", "squashfs"]
+
+[[inputs.diskio]]
+
+[[inputs.mem]]
+
+[[inputs.swap]]
+
+[[inputs.system]]
+
+[[inputs.net]]
+
+# 连接数（TCP/UDP 套接字）供服务器详情页「连接数」卡片使用。
+[[inputs.netstat]]
+
+# Windows 性能计数器：CPU / 内存 / 系统队列。
+[[inputs.win_perf_counters]]
+  UseWildcardsExpansion = true
+  CountersRefreshInterval = "5m"
+
+  [[inputs.win_perf_counters.object]]
+    Measurement = "win_cpu"
+    ObjectName = "Processor"
+    Instances = ["*"]
+    Counters = [
+      "% Processor Time",
+      "% User Time",
+      "% Privileged Time",
+      "% Interrupt Time",
+    ]
+
+  [[inputs.win_perf_counters.object]]
+    Measurement = "win_memory"
+    ObjectName = "Memory"
+    Instances = ["------"]
+    Counters = [
+      "Available Bytes",
+      "Committed Bytes In Use",
+      "Pages/sec",
+      "Page Faults/sec",
+    ]
+
+  [[inputs.win_perf_counters.object]]
+    Measurement = "win_system"
+    ObjectName = "System"
+    Instances = ["------"]
+    Counters = [
+      "Context Switches/sec",
+      "Processor Queue Length",
+      "System Calls/sec",
+      "System Up Time",
+    ]
+
+# 本机 Agent 健康检查（服务器详情页「服务可用性」使用 http_response 这组指标）。
+[[inputs.http_response]]
+  urls = [
+    "http://127.0.0.1:{{HealthPort}}/healthz",{{ExtraProbeUrls}}
+  ]
+  method = "GET"
+  response_timeout = "5s"
+  follow_redirects = true
+  response_status_code = 200
+
+[[inputs.ping]]
+  urls = ["127.0.0.1"]
+  timeout = 2.0
+  count = 1

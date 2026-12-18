@@ -127,7 +127,16 @@ POST https://localhost:18080/api/v1/rules
 GET  https://localhost:18080/api/v1/maintenance
 POST https://localhost:18080/api/v1/maintenance
 POST https://localhost:18080/api/v1/audit
+# Agent 主机控制桥接（Collector admin_token；未配置时仅允许回环访问）
+GET  https://localhost:18080/api/v1/agents/{id}/control/status
+POST https://localhost:18080/api/v1/agents/{id}/control/exec
+POST https://localhost:18080/api/v1/agents/{id}/control/fs
+POST https://localhost:18080/api/v1/agents/{id}/control/stream?session_id=xxx
 ```
+
+`admin_token`（或环境变量 `MONITOR_COLLECTOR_ADMIN_TOKEN`）用于保护 `/control/*` 端点：
+配置后要求请求头 `X-Collector-Token` 匹配；留空时仅允许回环地址访问。
+Agent 侧通过 mTLS 的 `HostControl.Session` 流接入（同 `:9500` 端口），与遥测 `Connect` 流物理隔离。
 
 当前 HTTPS API 是开发版本，尚未接入 OIDC/RBAC；禁止直接暴露到公网。
 

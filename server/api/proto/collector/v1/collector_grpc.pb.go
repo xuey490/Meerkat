@@ -113,3 +113,109 @@ var CollectorService_ServiceDesc = grpc.ServiceDesc{
 	},
 	Metadata: "collector/v1/collector.proto",
 }
+
+const (
+	HostControl_Session_FullMethodName = "/monitor.collector.v1.HostControl/Session"
+)
+
+// HostControlClient is the client API for HostControl service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// HostControl 是独立的 Agent 主机控制通道（与遥测 Connect 流物理隔离）。
+// Agent 作为客户端主动连接（复用同一 :9500 mTLS 端口与证书），首帧发送
+// ControlHello 注册身份；之后中心按 session_id / request_id 复用本流下发
+// 本机 pty 终端、一次性命令与文件操作请求。
+type HostControlClient interface {
+	Session(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ControlMessage, ControlMessage], error)
+}
+
+type hostControlClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewHostControlClient(cc grpc.ClientConnInterface) HostControlClient {
+	return &hostControlClient{cc}
+}
+
+func (c *hostControlClient) Session(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ControlMessage, ControlMessage], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &HostControl_ServiceDesc.Streams[0], HostControl_Session_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ControlMessage, ControlMessage]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type HostControl_SessionClient = grpc.BidiStreamingClient[ControlMessage, ControlMessage]
+
+// HostControlServer is the server API for HostControl service.
+// All implementations must embed UnimplementedHostControlServer
+// for forward compatibility.
+//
+// HostControl 是独立的 Agent 主机控制通道（与遥测 Connect 流物理隔离）。
+// Agent 作为客户端主动连接（复用同一 :9500 mTLS 端口与证书），首帧发送
+// ControlHello 注册身份；之后中心按 session_id / request_id 复用本流下发
+// 本机 pty 终端、一次性命令与文件操作请求。
+type HostControlServer interface {
+	Session(grpc.BidiStreamingServer[ControlMessage, ControlMessage]) error
+	mustEmbedUnimplementedHostControlServer()
+}
+
+// UnimplementedHostControlServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedHostControlServer struct{}
+
+func (UnimplementedHostControlServer) Session(grpc.BidiStreamingServer[ControlMessage, ControlMessage]) error {
+	return status.Errorf(codes.Unimplemented, "method Session not implemented")
+}
+func (UnimplementedHostControlServer) mustEmbedUnimplementedHostControlServer() {}
+func (UnimplementedHostControlServer) testEmbeddedByValue()                     {}
+
+// UnsafeHostControlServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to HostControlServer will
+// result in compilation errors.
+type UnsafeHostControlServer interface {
+	mustEmbedUnimplementedHostControlServer()
+}
+
+func RegisterHostControlServer(s grpc.ServiceRegistrar, srv HostControlServer) {
+	// If the following call pancis, it indicates UnimplementedHostControlServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&HostControl_ServiceDesc, srv)
+}
+
+func _HostControl_Session_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(HostControlServer).Session(&grpc.GenericServerStream[ControlMessage, ControlMessage]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type HostControl_SessionServer = grpc.BidiStreamingServer[ControlMessage, ControlMessage]
+
+// HostControl_ServiceDesc is the grpc.ServiceDesc for HostControl service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var HostControl_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "monitor.collector.v1.HostControl",
+	HandlerType: (*HostControlServer)(nil),
+	Methods:     []grpc.MethodDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "Session",
+			Handler:       _HostControl_Session_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
+	},
+	Metadata: "collector/v1/collector.proto",
+}

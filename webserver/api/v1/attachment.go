@@ -180,13 +180,14 @@ func (h *AttachmentAPI) UploadFile(c *gin.Context) {
 }
 
 // DeleteFile 处理 DELETE /api/v1/files?filePath=...：按访问地址删除文件记录与物理文件。
+// 仅允许删除本人上传的文件（超管例外，评审 P0）；管理他人附件走 /attachments/:id。
 func (h *AttachmentAPI) DeleteFile(c *gin.Context) {
 	filePath := c.Query("filePath")
 	if filePath == "" {
 		BadRequest(c, "缺少文件路径")
 		return
 	}
-	if err := h.attachments.DeleteByPath(filePath); err != nil {
+	if err := h.attachments.DeleteByPath(filePath, CurrentUser(c)); err != nil {
 		Fail(c, err, "删除文件失败")
 		return
 	}

@@ -30,6 +30,12 @@ type metricQuery struct {
 	keepTags []string
 	// groupTag 用于区分告警目标的 tag（磁盘为挂载点 path）。
 	groupTag string
+	// derivative 是否为累计计数器：为 true 时在聚合后追加 derivative，
+	// 把「开机以来的累计值」转成「每秒增量」。
+	//
+	// 这一步不能省：/proc/stat 的 ctxt、/proc/diskstats 的 io_time、网卡的 err_in
+	// 都是累计值，直接和阈值比只会得到「永久告警」——数值只增不减。
+	derivative bool
 }
 
 // metricQueries 是指标到 Flux 取数方式的映射。
@@ -37,8 +43,10 @@ type metricQuery struct {
 // 口径说明（与 rule.go 的指标定义一致）：
 //   - cpu: 整机利用率取 cpu-total 的 usage_idle，评估层用 100-usage_idle 换算；
 //   - mem: 用 available_percent 而非 used_percent，避免把可回收 cache 算成「已用」；
-//   - system: load1 是绝对值，评估层除以逻辑核数后才可比；
-//   - disk: used_percent 按 path 分组，fstype 一并取回供规则过滤。
+//   - system: load5 是绝对值，评估层除以逻辑核数后才可比；
+//   - disk: used_percent / inode_used_percent 按 path 分组，fstype 一并取回供规则过滤；
+//   - diskio / kernel / net(err_in): 累计计数器，必须走 derivative 转速率；
+//   - netstat / processes: 瞬时 gauge，直接取均值。
 var metricQueries = map[string]metricQuery{
 	MetricCPUUsage: {
 		measurement: "cpu",
@@ -51,13 +59,54 @@ var metricQueries = map[string]metricQuery{
 	},
 	MetricLoadPerCore: {
 		measurement: "system",
-		field:       "load1",
+		field:       "load5",
 	},
 	MetricDiskUsage: {
 		measurement: "disk",
 		field:       "used_percent",
 		keepTags:    []string{"path", "fstype"},
 		groupTag:    "path",
+	},
+	MetricDiskInodeUsage: {
+		measurement: "disk",
+		field:       "inode_used_percent",
+		keepTags:    []string{"path", "fstype"},
+		groupTag:    "path",
+	},
+	MetricSwapUsage: {
+		measurement: "swap",
+		field:       "used_percent",
+	},
+	MetricDiskIOUtil: {
+		measurement: "diskio",
+		field:       "io_time",
+		// 按设备名分组：不同磁盘的 io_time 必须分别换算成利用率，
+		// 跨设备求和会得到 >100% 的荒谬值（OpsMini 的实测缺陷正是如此）。
+		keepTags:   []string{"name"},
+		groupTag:   "name",
+		derivative: true,
+	},
+	MetricNetErrRate: {
+		measurement: "net",
+		field:       "err_in",
+		derivative:  true,
+	},
+	MetricTCPConn: {
+		measurement: "netstat",
+		field:       "tcp_established",
+	},
+	MetricProcessCount: {
+		measurement: "processes",
+		field:       "total",
+	},
+	MetricCtxtRate: {
+		measurement: "kernel",
+		field:       "context_switches",
+		derivative:  true,
+	},
+	MetricZombieCount: {
+		measurement: "processes",
+		field:       "zombie",
 	},
 }
 
@@ -217,10 +266,19 @@ func (q *Querier) buildQuery(spec QuerySpec, mq metricQuery) string {
 	for _, tag := range mq.keepTags {
 		columns = append(columns, strconv.Quote(tag))
 	}
+	// 累计计数器（io_time / context_switches / err_in）必须在聚合后转成每秒增量：
+	// 原始值是「开机以来累计」，与阈值比较只会在开机后不久永久告警。
+	//
+	// derivative 放在 aggregateWindow 之后：先按评估粒度取均值平滑掉采样抖动，
+	// 再做差分，得到的才是「每秒增量」而不是「相邻两个原始点的差」。
+	derivative := ""
+	if mq.derivative {
+		derivative = "\n  |> derivative(unit: 1s, nonNegative: true)"
+	}
 	return fmt.Sprintf(`from(bucket: %q)
   |> range(start: -%ds)
   |> filter(fn: (r) => r._measurement == %q and r._field == %q%s)%s
-  |> aggregateWindow(every: %ds, fn: mean, createEmpty: false)
+  |> aggregateWindow(every: %ds, fn: mean, createEmpty: false)%s
   |> keep(columns: [%s])
   |> limit(n: %d)`,
 		q.bucket,
@@ -230,6 +288,7 @@ func (q *Querier) buildQuery(spec QuerySpec, mq metricQuery) string {
 		mq.extraFilter,
 		agentFilter,
 		int(spec.Step.Seconds()),
+		derivative,
 		strings.Join(columns, ", "),
 		q.maxPoints)
 }

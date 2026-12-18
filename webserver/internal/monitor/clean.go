@@ -58,6 +58,21 @@ func (s *Service) CleanAgentMetrics(ctx context.Context, agentID string) (CleanA
 	return result, nil
 }
 
+// DeleteAgentMetrics 只删除时序库中该主机的全部指标。
+//
+// 供「删除服务器」整体清理使用：采集回执与其它关联表由 PurgeAgentData 在同一事务里处理，
+// 这里不再重复删回执。时序库不可用或删除失败时返回 ErrInfluxDeleteFailed。
+//
+// 参数 Parameters:
+//   - ctx (context.Context): 请求上下文。
+//   - agentID (string): 主机标识。
+//
+// 返回 Returns:
+//   - err (error): 删除失败时返回 ErrInfluxDeleteFailed。
+func (s *Service) DeleteAgentMetrics(ctx context.Context, agentID string) error {
+	return s.deleteInfluxAgentData(ctx, agentID)
+}
+
 // deleteInfluxAgentData 删除某主机在时序库中的全部数据点。
 //
 // 参数 Parameters:

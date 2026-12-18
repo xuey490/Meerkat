@@ -1,0 +1,1135 @@
+basePath: /api/v1
+definitions:
+  github_com_company_monitor-webserver_internal_dto.CaptchaResponse:
+    properties:
+      captchaBase64:
+        description: CaptchaBase64 验证码图片 Data URI。
+        type: string
+      captchaId:
+        description: CaptchaID 验证码 ID。
+        type: string
+    type: object
+  github_com_company_monitor-webserver_internal_dto.LoginRequest:
+    properties:
+      captchaCode:
+        description: CaptchaCode 验证码内容。
+        type: string
+      captchaId:
+        description: CaptchaID 验证码 ID。
+        type: string
+      password:
+        description: Password 密码。
+        type: string
+      rememberMe:
+        description: RememberMe 是否记住我。
+        type: boolean
+      username:
+        description: Username 用户名。
+        type: string
+    type: object
+  github_com_company_monitor-webserver_internal_dto.LoginResponse:
+    properties:
+      accessToken:
+        description: AccessToken 访问令牌。
+        type: string
+      expiresIn:
+        description: ExpiresIn 访问令牌有效期（秒）。
+        type: integer
+      refreshToken:
+        description: RefreshToken 刷新令牌。
+        type: string
+      tokenType:
+        description: TokenType 令牌类型，固定 Bearer。
+        type: string
+    type: object
+  github_com_company_monitor-webserver_internal_dto.RefreshRequest:
+    properties:
+      refreshToken:
+        description: RefreshToken 刷新令牌。
+        type: string
+    type: object
+  github_com_company_monitor-webserver_internal_dto.UserInfo:
+    properties:
+      avatar:
+        description: Avatar 头像地址。
+        type: string
+      isSuperAdmin:
+        description: IsSuperAdmin 是否超级管理员。
+        type: boolean
+      nickname:
+        description: Nickname 用户昵称。
+        type: string
+      perms:
+        description: Perms 权限标识集合。
+        items:
+          type: string
+        type: array
+      roles:
+        description: Roles 角色标识集合。
+        items:
+          type: string
+        type: array
+      userId:
+        description: UserID 用户 ID。
+        type: string
+      username:
+        description: Username 用户账号。
+        type: string
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.Agent:
+    properties:
+      agentVersion:
+        description: AgentVersion Agent 版本。
+        type: string
+      architecture:
+        description: Architecture 架构。
+        type: string
+      bootId:
+        description: BootID 启动标识。
+        type: string
+      cpuModel:
+        description: CPUModel CPU 型号。
+        type: string
+      currentIp:
+        description: CurrentIP 当前 IP。
+        type: string
+      environment:
+        description: Environment 环境标识。
+        type: string
+      hardwareTemperatureC:
+        description: HardwareTemperatureC 硬件温度。
+        type: number
+      hostname:
+        description: Hostname 主机名。
+        type: string
+      id:
+        description: ID Agent 唯一标识。
+        type: string
+      lastHeartbeatAt:
+        description: LastHeartbeatAt 最后心跳时间。
+        type: string
+      lastMetricAt:
+        description: LastMetricAt 最后指标时间。
+        type: string
+      lastTelegrafMetric:
+        description: LastTelegrafMetric 最后 Telegraf 指标时间。
+        type: string
+      listeningPortCount:
+        description: ListeningPortCount 监听端口数。
+        type: integer
+      load1:
+        description: Load1 1 分钟负载。
+        type: number
+      logicalCpuCores:
+        description: LogicalCPUCores 逻辑核心数。
+        type: integer
+      memoryTotalBytes:
+        description: MemoryTotalBytes 内存总量。
+        type: integer
+      memoryUsedBytes:
+        description: MemoryUsedBytes 内存使用量。
+        type: integer
+      onlineState:
+        description: OnlineState 在线状态：online / suspect / offline。
+        type: string
+      os:
+        description: OS 操作系统。
+        type: string
+      osVersion:
+        description: OSVersion 系统版本。
+        type: string
+      physicalCpuCores:
+        description: PhysicalCPUCores 物理核心数。
+        type: integer
+      processCount:
+        description: ProcessCount 进程数。
+        type: integer
+      queueAlertLevel:
+        description: QueueAlertLevel 队列告警级别。
+        type: string
+      queueBytes:
+        description: QueueBytes 队列字节数。
+        type: integer
+      queueCapacityBytes:
+        description: QueueCapacityBytes 队列容量。
+        type: integer
+      queueUsagePercent:
+        description: QueueUsagePercent 队列使用率。
+        type: number
+      role:
+        description: Role 角色。
+        type: string
+      site:
+        description: Site 站点。
+        type: string
+      systemTime:
+        description: SystemTime 系统时间。
+        type: string
+      systemUptimeSeconds:
+        description: SystemUptimeSeconds 系统运行时长。
+        type: integer
+      telegrafState:
+        description: TelegrafState Telegraf 状态。
+        type: string
+      telegrafVersion:
+        description: TelegrafVersion Telegraf 版本。
+        type: string
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.Alert:
+    properties:
+      acknowledged:
+        description: Acknowledged 是否已确认。
+        type: boolean
+      agentId:
+        description: AgentID 所属 Agent。
+        type: string
+      currentValue:
+        description: CurrentValue 当前值。
+        type: number
+      dedupKey:
+        description: DedupKey 去重键。
+        type: string
+      detailsJson:
+        description: DetailsJSON 归因与系统上下文快照（仅资源告警写入），详情弹窗解析它展示进程 TopN。
+        type: string
+      firstFiredAt:
+        description: FirstFiredAt 首次触发时间。
+        type: string
+      id:
+        description: ID 告警主键。
+        type: integer
+      lastRepeatedAt:
+        description: LastRepeatedAt 最近一次重申时间；为空表示尚未重申过。
+        type: string
+      lastSeenAt:
+        description: LastSeenAt 最近一次评估仍处于该状态的时间。
+        type: string
+      level:
+        description: Level 告警级别：warning / critical（仅资源告警写入）。
+        type: string
+      message:
+        description: Message 告警内容（人读一句话，如「CPU 利用率 92.5% 超过阈值 90%」）。
+        type: string
+      metricKey:
+        description: MetricKey 指标标识（仅资源告警写入；迁移前的历史数据为空）。
+        type: string
+      notifiedAt:
+        description: NotifiedAt 最近一次成功推送的时间；为空表示尚未推送出去（只有面板可见）。
+        type: string
+      recoveredAt:
+        description: RecoveredAt 恢复时间。
+        type: string
+      repeatCount:
+        description: RepeatCount 本轮告警期间的重申次数（级别变化或恢复时清零）。
+        type: integer
+      ruleName:
+        description: |-
+          RuleName 触发该告警的规则名称（指标中文名 + 级别），列表页「规则名称」列用。
+
+          单独存一份而不是查询时 join：规则可能被改阈值甚至删除，
+          告警记录必须保留「当时是按哪条规则报的」，否则历史告警无法复盘。
+        type: string
+      silencedUntil:
+        description: SilencedUntil 静默截止时间。
+        type: string
+      state:
+        description: State 状态。
+        type: string
+      targetId:
+        description: TargetID 告警目标。
+        type: string
+      updatedAt:
+        description: UpdatedAt 更新时间。
+        type: string
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.CPUStat:
+    properties:
+      idle:
+        description: Idle 空闲占比（仅 Linux 采集）。
+        type: number
+      iowait:
+        description: Iowait 等待 IO 占比（仅 Linux 采集）。
+        type: number
+      source:
+        description: |-
+          Source 取数口径：取到数据时为 "cpu"（Telegraf 原生 cpu 插件，两端通用）。
+          为空表示该主机没有 cpu 指标，前端据此显示「暂无数据」而不是假的 0%。
+        type: string
+      system:
+        description: System 内核态占比。
+        type: number
+      total:
+        description: Total 总使用率。
+        type: number
+      user:
+        description: User 用户态占比。
+        type: number
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.Container:
+    properties:
+      agentId:
+        description: AgentID 所属 Agent。
+        type: string
+      containerId:
+        description: ContainerID 容器 ID。
+        type: string
+      id:
+        description: ID 主键。
+        type: integer
+      image:
+        description: Image 镜像。
+        type: string
+      lastSeenAt:
+        description: LastSeenAt 最后上报时间。
+        type: string
+      name:
+        description: Name 容器名。
+        type: string
+      state:
+        description: State 状态。
+        type: string
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.DiskIOStat:
+    properties:
+      name:
+        description: Name 设备名，如 sda / vda1 / nvme0n1。
+        type: string
+      readBytesPerSec:
+        description: ReadBytesPerSec 每秒读取字节数。
+        type: number
+      readIops:
+        description: ReadIops 每秒读次数。
+        type: number
+      writeBytesPerSec:
+        description: WriteBytesPerSec 每秒写入字节数。
+        type: number
+      writeIops:
+        description: WriteIops 每秒写次数。
+        type: number
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.DiskStat:
+    properties:
+      device:
+        description: Device 设备名（磁盘分区）。
+        type: string
+      freeBytes:
+        description: FreeBytes 空闲容量。
+        type: number
+      fstype:
+        description: FSType 文件系统类型。
+        type: string
+      path:
+        description: Path 挂载点。
+        type: string
+      totalBytes:
+        description: TotalBytes 分区总容量。
+        type: number
+      usedBytes:
+        description: UsedBytes 已用容量。
+        type: number
+      usedPercent:
+        description: UsedPercent 使用率（百分比，0-100）。
+        type: number
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.DockerContainerStat:
+    properties:
+      blkioRead:
+        description: BlkioRead 块设备读取速率（字节/秒）。
+        type: number
+      blkioWrite:
+        description: BlkioWrite 块设备写入速率（字节/秒）。
+        type: number
+      cpuUsage:
+        description: CPUUsage CPU 使用率（百分比）。
+        type: number
+      image:
+        description: Image 镜像名。
+        type: string
+      memLimit:
+        description: MemLimit 内存限制（字节）。
+        type: number
+      memPercent:
+        description: MemPercent 内存使用率（百分比）。
+        type: number
+      memUsage:
+        description: MemUsage 内存使用量（字节）。
+        type: number
+      name:
+        description: Name 容器名。
+        type: string
+      netRx:
+        description: NetRx 网络接收速率（字节/秒）。
+        type: number
+      netTx:
+        description: NetTx 网络发送速率（字节/秒）。
+        type: number
+      restarts:
+        description: Restarts 重启次数。
+        type: number
+      state:
+        description: State 容器状态（来自 docker_container_status 的 container_status 标签）。
+        type: string
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.DockerSnapshot:
+    properties:
+      collectedAt:
+        description: CollectedAt 快照生成时间（UTC）。
+        type: string
+      containers:
+        description: Containers 各容器的最新资源使用，按名称升序。
+        items:
+          $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.DockerContainerStat'
+        type: array
+      summary:
+        allOf:
+        - $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.DockerSummary'
+        description: Summary Docker 主机级汇总统计。
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.DockerSummary:
+    properties:
+      pausedContainers:
+        description: PausedContainers 暂停容器数。
+        type: integer
+      runningContainers:
+        description: RunningContainers 运行中容器数。
+        type: integer
+      stoppedContainers:
+        description: StoppedContainers 停止容器数。
+        type: integer
+      totalContainers:
+        description: TotalContainers 容器总数。
+        type: integer
+      totalImages:
+        description: TotalImages 镜像总数。
+        type: integer
+      totalNetworks:
+        description: TotalNetworks 网络总数。
+        type: integer
+      totalVolumes:
+        description: TotalVolumes 卷总数。
+        type: integer
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.LoadStat:
+    properties:
+      cpuCores:
+        description: CPUCores 逻辑核心数（system 插件采集值）。
+        type: number
+      hasQueue:
+        description: |-
+          HasQueue 是否真的采到处理器队列长度：false 表示该主机没上报，
+          前端据此显示「暂无数据」，避免把「没采到」画成 0（看起来像「正常」）。
+        type: boolean
+      load1:
+        description: Load1 1 分钟平均负载。
+        type: number
+      load5:
+        description: Load5 5 分钟平均负载。
+        type: number
+      load15:
+        description: Load15 15 分钟平均负载。
+        type: number
+      queueLength:
+        description: QueueLength 处理器队列长度（仅 Windows 采集）。
+        type: number
+      uptimeSeconds:
+        description: UptimeSeconds 运行时长（秒）。
+        type: number
+      users:
+        description: Users 登录用户数（仅 Linux 采集）。
+        type: number
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.MaintenanceWindow:
+    properties:
+      agentId:
+        description: AgentID 所属 Agent。
+        type: string
+      createdBy:
+        description: CreatedBy 创建人。
+        type: string
+      endsAt:
+        description: EndsAt 结束时间。
+        type: string
+      id:
+        description: ID 主键。
+        type: integer
+      reason:
+        description: Reason 原因。
+        type: string
+      startsAt:
+        description: StartsAt 开始时间。
+        type: string
+      targetId:
+        description: TargetID 目标。
+        type: string
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.MemoryStat:
+    properties:
+      availableBytes:
+        description: AvailableBytes 可用。
+        type: number
+      totalBytes:
+        description: TotalBytes 总量。
+        type: number
+      usedBytes:
+        description: UsedBytes 已用。
+        type: number
+      usedPercent:
+        description: UsedPercent 使用率（百分比，0-100）。
+        type: number
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.MetricPoint:
+    properties:
+      field:
+        description: Field 字段名。
+        type: string
+      tags:
+        additionalProperties: {}
+        description: Tags 全部标签。
+        type: object
+      time:
+        description: Time 时间戳。
+        type: string
+      value:
+        description: Value 字段值。
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.MetricSnapshot:
+    properties:
+      collectedAt:
+        description: CollectedAt 快照生成时间（UTC）。
+        type: string
+      cpu:
+        allOf:
+        - $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.CPUStat'
+        description: CPU CPU 使用率构成。
+      diskIo:
+        description: DiskIO 块设备实时吞吐列表，按读写合计倒序。
+        items:
+          $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.DiskIOStat'
+        type: array
+      disks:
+        description: Disks 挂载点容量列表，按使用率倒序。
+        items:
+          $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.DiskStat'
+        type: array
+      load:
+        allOf:
+        - $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.LoadStat'
+        description: Load 系统负载与运行时长。
+      memory:
+        allOf:
+        - $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.MemoryStat'
+        description: Memory 物理内存用量。
+      netstat:
+        allOf:
+        - $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.NetstatStat'
+        description: Netstat 连接数统计。
+      networks:
+        description: Networks 网卡实时速率列表，按上下行合计倒序。
+        items:
+          $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.NetworkStat'
+        type: array
+      processes:
+        allOf:
+        - $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.ProcessesStat'
+        description: Processes 进程状态计数。
+      swap:
+        allOf:
+        - $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.SwapStat'
+        description: Swap 交换分区用量。
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.NetstatStat:
+    properties:
+      tcp:
+        description: TCP TCP 连接数。
+        type: number
+      total:
+        description: Total 连接总数。
+        type: number
+      udp:
+        description: UDP UDP 套接字数。
+        type: number
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.NetworkStat:
+    properties:
+      downBytesPerSec:
+        description: DownBytesPerSec 每秒接收字节数。
+        type: number
+      name:
+        description: Name 网卡名，如 eth0 / eth0.100。
+        type: string
+      upBytesPerSec:
+        description: UpBytesPerSec 每秒发送字节数。
+        type: number
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.OverviewResult:
+    properties:
+      activeAlerts:
+        description: ActiveAlerts 活跃告警数。
+        type: integer
+      offline:
+        description: Offline 离线数。
+        type: integer
+      online:
+        description: Online 在线数。
+        type: integer
+      suspect:
+        description: Suspect 疑似异常数。
+        type: integer
+      telegrafDown:
+        description: TelegrafDown Telegraf 异常数。
+        type: integer
+      telegrafStale:
+        description: TelegrafStale Telegraf 数据陈旧数。
+        type: integer
+      total:
+        description: Total Agent 总数。
+        type: integer
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.Page-github_com_company_monitor-webserver_internal_monitor_Agent:
+    properties:
+      list:
+        description: List 当前页数据。
+        items:
+          $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.Agent'
+        type: array
+      total:
+        description: Total 记录总数。
+        type: integer
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.Page-github_com_company_monitor-webserver_internal_monitor_Alert:
+    properties:
+      list:
+        description: List 当前页数据。
+        items:
+          $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.Alert'
+        type: array
+      total:
+        description: Total 记录总数。
+        type: integer
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.Process:
+    properties:
+      memoryBytes:
+        description: MemoryBytes 内存占用。
+        type: integer
+      name:
+        description: Name 进程名。
+        type: string
+      pid:
+        description: PID 进程号。
+        type: integer
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.ProcessesStat:
+    properties:
+      blocked:
+        description: Blocked 阻塞。
+        type: number
+      running:
+        description: Running 运行中。
+        type: number
+      sleeping:
+        description: Sleeping 休眠。
+        type: number
+      total:
+        description: Total 进程总数。
+        type: number
+      zombies:
+        description: Zombies 僵尸。
+        type: number
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.ServiceProbe:
+    properties:
+      agentId:
+        description: AgentID 所属 Agent。
+        type: string
+      checkStage:
+        description: CheckStage 检查阶段。
+        type: string
+      id:
+        description: ID 主键。
+        type: integer
+      lastCheckedAt:
+        description: LastCheckedAt 最后检查时间。
+        type: string
+      lastError:
+        description: LastError 最后错误。
+        type: string
+      latencyMs:
+        description: LatencyMS 延迟（毫秒）。
+        type: integer
+      name:
+        description: Name 名称。
+        type: string
+      state:
+        description: State 状态。
+        type: string
+      targetId:
+        description: TargetID 探测目标。
+        type: string
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.SwapStat:
+    properties:
+      freeBytes:
+        description: FreeBytes 空闲。
+        type: number
+      totalBytes:
+        description: TotalBytes 总量。
+        type: number
+      usedBytes:
+        description: UsedBytes 已用。
+        type: number
+      usedPercent:
+        description: UsedPercent 使用率（百分比，0-100）。
+        type: number
+    type: object
+  github_com_company_monitor-webserver_internal_monitor.Temperature:
+    properties:
+      celsius:
+        description: Celsius 摄氏度。
+        type: number
+      name:
+        description: Name 传感器名称。
+        type: string
+    type: object
+info:
+  contact: {}
+  description: '服务器监控平台 webserver 端 API。所有响应为统一壳 {code, msg, data}（code=00000 表示成功）；除验证码
+    / 登录 / 刷新令牌外，均需 Authorization: Bearer 访问令牌。'
+  title: Meerkat Monitor Web API
+  version: "1.0"
+paths:
+  /auth/captcha:
+    get:
+      description: 生成图形验证码，返回 ID 与图片 Data URI；captcha.enabled=false 时返回空值（登录跳过校验）。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 验证码（统一响应壳 {code,msg,data}）
+          schema:
+            $ref: '#/definitions/github_com_company_monitor-webserver_internal_dto.CaptchaResponse'
+        "500":
+          description: 生成验证码失败（B0001）
+      summary: 获取登录验证码
+      tags:
+      - 认证
+  /auth/login:
+    post:
+      consumes:
+      - application/json
+      description: 校验验证码与账号密码，签发访问/刷新令牌并记录登录日志。连续失败触发账号与来源 IP 锁定。
+      parameters:
+      - description: 登录请求（用户名、密码、验证码 ID 与内容）
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_company_monitor-webserver_internal_dto.LoginRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 访问令牌与刷新令牌（统一响应壳 {code,msg,data}）
+          schema:
+            $ref: '#/definitions/github_com_company_monitor-webserver_internal_dto.LoginResponse'
+        "400":
+          description: 用户名和密码不能为空 / 验证码不正确（A0211）
+        "401":
+          description: 用户名或密码错误（A0210）
+        "423":
+          description: 账户或来源 IP 已被临时锁定（A0210，data 含剩余尝试次数与解锁时间）
+      summary: 账号密码登录
+      tags:
+      - 认证
+  /auth/logout:
+    delete:
+      description: 吊销当前用户全部刷新令牌，并使当前会话的访问令牌立即失效。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 操作成功（统一响应壳 {code,msg,data}）
+        "500":
+          description: 退出失败
+      security:
+      - BearerAuth: []
+      summary: 退出登录
+      tags:
+      - 认证
+  /auth/refresh-token:
+    post:
+      consumes:
+      - application/json
+      description: 用刷新令牌换取新的访问/刷新令牌；支持 JSON body 与 query 两种传参。
+      parameters:
+      - description: 刷新令牌（JSON body；也可用 query 参数 refreshToken）
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/github_com_company_monitor-webserver_internal_dto.RefreshRequest'
+      - description: 刷新令牌（query 传参，前端默认方式）
+        in: query
+        name: refreshToken
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 新的访问令牌与刷新令牌（统一响应壳 {code,msg,data}）
+          schema:
+            $ref: '#/definitions/github_com_company_monitor-webserver_internal_dto.LoginResponse'
+        "401":
+          description: 刷新令牌无效 / 用户无效（A0231）
+      summary: 刷新访问令牌
+      tags:
+      - 认证
+  /monitor/agents:
+    get:
+      description: 分页返回纳管服务器，支持按关键字（主机名/IP）与在线状态过滤。
+      parameters:
+      - description: 页码，从 1 开始（默认 1）
+        in: query
+        name: pageNum
+        type: integer
+      - description: 每页条数，上限 100（默认 10）
+        in: query
+        name: pageSize
+        type: integer
+      - description: 关键字（主机名 / IP 模糊匹配）
+        in: query
+        name: keywords
+        type: string
+      - description: 在线状态过滤（online / offline）
+        in: query
+        name: state
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 分页服务器列表（统一响应壳 {code,msg,data}）
+          schema:
+            $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.Page-github_com_company_monitor-webserver_internal_monitor_Agent'
+        "502":
+          description: 查询服务器失败（B0200）
+      security:
+      - BearerAuth: []
+      summary: 服务器列表
+      tags:
+      - 监控
+  /monitor/agents/{id}:
+    get:
+      description: 返回服务器实体与其服务探测、容器、进程、温度明细。
+      parameters:
+      - description: 服务器 ID（agents.id）
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 服务器详情（统一响应壳 {code,msg,data}）
+          schema:
+            properties:
+              agent:
+                $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.Agent'
+              containers:
+                items:
+                  $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.Container'
+                type: array
+              processes:
+                items:
+                  $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.Process'
+                type: array
+              services:
+                items:
+                  $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.ServiceProbe'
+                type: array
+              temperatures:
+                items:
+                  $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.Temperature'
+                type: array
+            type: object
+        "400":
+          description: 服务器 ID 无效
+        "404":
+          description: 服务器不存在
+        "502":
+          description: 查询服务器失败（B0200）
+      security:
+      - BearerAuth: []
+      summary: 服务器详情
+      tags:
+      - 监控
+  /monitor/agents/{id}/docker:
+    get:
+      description: 返回 Docker 守护进程级汇总（容器 / 镜像 / 网络 / 卷数量）与各容器最新 CPU、内存、网络、块设备 IO 与状态。
+      parameters:
+      - description: 服务器 ID（agents.id）
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Docker 状态快照（统一响应壳 {code,msg,data}）
+          schema:
+            $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.DockerSnapshot'
+        "400":
+          description: 服务器 ID 无效
+        "404":
+          description: 服务器不存在
+        "502":
+          description: 查询 Docker 状态失败（B0201）
+      security:
+      - BearerAuth: []
+      summary: Docker 状态快照
+      tags:
+      - 监控
+  /monitor/agents/{id}/metrics:
+    get:
+      description: 按白名单 measurement 查询 InfluxDB 指标曲线，支持区间、字段、聚合方式与窗口设置。
+      parameters:
+      - description: 服务器 ID（agents.id）
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 指标类型，默认 cpu（须在白名单内）
+        in: query
+        name: measurement
+        type: string
+      - description: 查询区间起点（InfluxDB 相对时间，默认 -1h）
+        in: query
+        name: start
+        type: string
+      - description: 查询区间终点（缺省表示 now()）
+        in: query
+        name: end
+        type: string
+      - description: 字段白名单，逗号分隔（例如 usage_user,usage_system）
+        in: query
+        name: field
+        type: string
+      - description: 聚合方式 mean/max/min/sum/last/first/count 或 rate
+        in: query
+        name: aggregate
+        type: string
+      - description: 聚合窗口（1m / 5m / 1h…），有 aggregate 时默认 1m
+        in: query
+        name: window
+        type: string
+      - description: 单序列返回点数上限，默认 5000，最大 20000
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 指标点序列（统一响应壳 {code,msg,data}）
+          schema:
+            items:
+              $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.MetricPoint'
+            type: array
+        "400":
+          description: 查询参数无效（measurement / field / 区间 / 聚合不在白名单）
+        "502":
+          description: 查询时序数据失败（B0201）
+      security:
+      - BearerAuth: []
+      summary: 指标曲线
+      tags:
+      - 监控
+  /monitor/agents/{id}/snapshot:
+    get:
+      description: 一次性返回 CPU / 内存 / 交换分区 / 负载 / 进程 / 连接数 / 磁盘 / 磁盘 IO / 网卡速率当前值。
+      parameters:
+      - description: 服务器 ID（agents.id）
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 主机概况快照（统一响应壳 {code,msg,data}）
+          schema:
+            $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.MetricSnapshot'
+        "400":
+          description: 服务器 ID 无效 / 查询参数无效
+        "404":
+          description: 服务器不存在
+        "502":
+          description: 查询时序数据失败（B0201）
+      security:
+      - BearerAuth: []
+      summary: 主机概况当前值
+      tags:
+      - 监控
+  /monitor/alerts:
+    get:
+      description: 分页返回告警记录，支持按主机、状态、级别、确认状态与关键字过滤（scope=active/history 切换活动与历史）。
+      parameters:
+      - description: 页码，从 1 开始
+        in: query
+        name: pageNum
+        type: integer
+      - description: 每页条数，上限 100
+        in: query
+        name: pageSize
+        type: integer
+      - description: 按主机过滤
+        in: query
+        name: agentId
+        type: string
+      - description: 按告警状态过滤（fired / resolved 等）
+        in: query
+        name: state
+        type: string
+      - description: 按级别过滤（critical / warning / info）
+        in: query
+        name: level
+        type: string
+      - description: 按是否已确认过滤
+        in: query
+        name: acknowledged
+        type: boolean
+      - description: active（活动）/ history（历史），默认 active
+        in: query
+        name: scope
+        type: string
+      - description: 关键字（模糊匹配主机、指标与目标）
+        in: query
+        name: keyword
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 分页告警列表（统一响应壳 {code,msg,data}）
+          schema:
+            $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.Page-github_com_company_monitor-webserver_internal_monitor_Alert'
+        "400":
+          description: 过滤参数无效
+        "502":
+          description: 查询告警失败（B0200）
+      security:
+      - BearerAuth: []
+      summary: 告警列表
+      tags:
+      - 监控
+  /monitor/containers/{id}:
+    get:
+      description: 返回该服务器全部容器的最新状态（镜像、状态、CPU / 内存占用）。
+      parameters:
+      - description: 服务器 ID（agents.id）
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 容器列表（统一响应壳 {code,msg,data}）
+          schema:
+            items:
+              $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.Container'
+            type: array
+        "502":
+          description: 查询容器状态失败（B0200）
+      security:
+      - BearerAuth: []
+      summary: 容器状态
+      tags:
+      - 监控
+  /monitor/maintenance:
+    get:
+      description: 返回维护窗口列表（窗口期内告警抑制与免打扰）。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 维护窗口列表（统一响应壳 {code,msg,data}）
+          schema:
+            items:
+              $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.MaintenanceWindow'
+            type: array
+        "502":
+          description: 查询维护窗口失败（B0200）
+      security:
+      - BearerAuth: []
+      summary: 维护窗口
+      tags:
+      - 监控
+  /monitor/overview:
+    get:
+      description: 返回在线率、服务器数量分布与资源占用 TOP 等总览数据（面板首屏）。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 监控总览（统一响应壳 {code,msg,data}）
+          schema:
+            $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.OverviewResult'
+        "502":
+          description: 查询监控状态失败（B0200）
+      security:
+      - BearerAuth: []
+      summary: 监控总览
+      tags:
+      - 监控
+  /monitor/services/{id}:
+    get:
+      description: 返回该服务器全部服务探针的最新状态（端口连通性与延迟）。
+      parameters:
+      - description: 服务器 ID（agents.id）
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 服务探测列表（统一响应壳 {code,msg,data}）
+          schema:
+            items:
+              $ref: '#/definitions/github_com_company_monitor-webserver_internal_monitor.ServiceProbe'
+            type: array
+        "502":
+          description: 查询服务状态失败（B0200）
+      security:
+      - BearerAuth: []
+      summary: 服务探测状态
+      tags:
+      - 监控
+  /users/me:
+    get:
+      description: 返回当前登录用户的资料、角色编码与权限标识集合（前端路由与按钮权限的数据源）。
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 用户信息、角色与权限集合（统一响应壳 {code,msg,data}）
+          schema:
+            $ref: '#/definitions/github_com_company_monitor-webserver_internal_dto.UserInfo'
+        "401":
+          description: 登录已过期（A0230）
+      security:
+      - BearerAuth: []
+      summary: 当前用户信息
+      tags:
+      - 认证
+securityDefinitions:
+  BearerAuth:
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"

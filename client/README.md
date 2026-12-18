@@ -205,3 +205,21 @@ curl -i -X POST http://127.0.0.1:9510/v1/telegraf/metrics \
 | systemd 服务文件 | `client/packaging/monitor-agent.service` |
 
 不需要：PostgreSQL、InfluxDB、Collector、webserver、Node.js、Go（仅编译机需要）。
+---
+
+## 8. 本机控制通道（免配置终端，Linux）
+
+Linux 上 `monitor-agent` 默认启用 `host_control`，主动连接 Collector 的 `HostControl.Session`
+（复用 `server_address:9500` mTLS，不新增端口）。当主机**没有配置 SSH 连接信息**时，
+平台自动降级使用 Agent 本机 pty（root shell）、一次性 exec 与文件操作；**配置了 SSH 的主机仍优先走 SSH**。
+
+```yaml
+host_control:
+  enabled: true       # 默认 true；仅 Linux 生效，显式 false 可关闭
+  shell: ""           # 空表示自动选择 /bin/bash → /bin/sh
+  max_sessions: 8     # 并发 pty 会话上限
+```
+
+- 注意：通过一键部署脚本安装的 Agent 以 root 运行，因此本机 pty 即 root shell；
+  若按旧文档手工创建 `monitor-agent` 降权用户运行，则 pty 仅获得该用户权限。
+- Windows 暂不提供本机 pty（保持现有 SSH/RDP/VNC）。

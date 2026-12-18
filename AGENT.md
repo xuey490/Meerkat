@@ -34,6 +34,7 @@
 | R8 | PostgreSQL 存元数据，InfluxDB 存时序，SQLite(web) 只存用户/令牌/审计 | 数据职责混乱 |
 | R9 | 全链路 `CGO_ENABLED=0`，禁止引入 CGO 依赖 | 交叉编译与部署破裂 |
 | R10 | 本仓库**不使用 Docker**（第三方组件用系统包或工作区二进制） | 与现有部署体系冲突 |
+| R11 | **指标**的唯一采集入口是 Telegraf（只用官方插件）；Agent 允许内置**运维事实**采集器，但其产出**不得写入 InfluxDB 的指标 measurement**，只能落 PG 元数据表。边界见 §2.1 | 指标口径分裂，同一指标两套数据源互相矛盾 |
 
 ---
 
@@ -44,7 +45,7 @@
 | Agent | Go（module `monitor-client`） | **Go 1.27+** | grpc v1.79、protobuf v1.36.10、`modernc.org/sqlite`（纯 Go）、`yaml.v3`、标准 `log` |
 | Collector | Go（module `monitor-server`） | **Go 1.27+** | grpc、`log/slog`、GORM + `gorm.io/driver/postgres`、`influxdb-client-go/v2`、`yaml.v3` |
 | Web API | Go（module `github.com/company/monitor-webserver`） | **Go 1.27.1** | Gin、GORM（Postgres + `glebarez/sqlite`）、zap（`pkg/logger`）、viper、`influxdb-client-go/v2` |
-| 采集器 | Telegraf | **1.40+**（工作区 1.40.1） | 官方插件，禁止自研采集器 |
+| 采集器 | Telegraf | **1.40+**（工作区 1.40.1） | **指标**的唯一采集器，只用官方插件，禁止自研**指标**采集器；Agent 可内置**运维事实**采集器，边界见 §2.1 |
 | 时序库 | InfluxDB | **2.x** | org `hkc`、bucket `bucket` |
 | 元数据 | PostgreSQL | **16+** | GORM 管理 |
 | 控制台 | Vue 3 + Vite 8 + TypeScript | Vue 3.5 / Node `^20.19 \|\| >=22.12` | Element Plus、Pinia、ECharts、Axios、UnoCSS |
@@ -53,6 +54,34 @@
 | 传输安全 | TLS 1.2+ / mTLS | — | `RequireAndVerifyClientCert` |
 
 **版本纪律**：升级 Go / gRPC / GORM / Vue 主版本属于**架构级变更**，需先更新本文件基线再动代码。
+
+### 2.1 指标 vs 运维事实：采集边界（R11 的落地判据）
+
+Telegraf 覆盖面很广，但有一类数据它天生采不到：**「窗口内发生了几次」这类事实**（OOM 触发了几次、文件系统错误几条、cron 上次跑失败了没），以及**主机侧一次扫描就能得出的派生值**（只读挂载数、NTP 偏移）。这类数据不是时序指标，用 Telegraf 硬凑只能靠 `inputs.exec`，而 `setup/*/templates/telegraf*.conf.tmpl` 已明令禁止启用 exec 类脚本插件（安全与可维护性双重考虑）。
+
+因此本仓库把采集物分两类，判据如下：
+
+| 判据 | 指标（Metric） | 运维事实（Fact） |
+| --- | --- | --- |
+| 本质 | 连续时序，按周期采样，要看趋势曲线 | 离散事件或主机状态快照，只关心「当前是多少 / 最近发生几次」 |
+| 采集者 | **只能是 Telegraf**（官方插件） | Agent 内置采集器 |
+| 落库 | **InfluxDB** 的 measurement | **PostgreSQL** 元数据表 |
+| 上报路径 | Telegraf → `:9510` → mTLS gRPC → Collector → Outbox → InfluxDB | Agent 心跳或专用消息 → Collector → PG |
+| 已有先例 | `cpu` / `mem` / `disk` / `net` / `processes` / `kernel` / `swap` / `system` / `netstat` / `diskio` | `systeminfo`（主机快照）、`perception`（变更感知）、`heartbeat` 的 `processes` / `temperatures` |
+| 允许的新增 | 只允许**启用官方插件**或**启用已有插件的字段** | 允许新增采集器，但须满足下面三条 |
+
+**Agent 内置采集器新增的三条准入门槛（缺一不可）**：
+
+1. **不可替代 Telegraf**：Telegraf 已有官方插件能采的，一律用插件，不得自研。判断依据是「该数据在 Telegraf 插件清单里有没有现成的 input」。
+2. **不写 InfluxDB**：产出只能落 PG 元数据表，不得构造 measurement 名写进时序库——否则同一指标会出现两套口径（一套 Telegraf、一套 Agent），曲线与告警会互相打脸。
+3. **采不到要报「未知」，不许报 0**：返回 `unknown` 让上层跳过判定；把「采不到」当成「值为 0」会制造静默漏报，比没有这条规则更糟。
+
+**禁止的反例**（这样改就违反 R11）：
+
+- ❌ 因为想要 1s 精度，让 Agent 自己采 CPU —— CPU 是 Telegraf 的 `inputs.cpu`，属指标
+- ❌ Agent 采到 OOM 次数后，顺手写成 `oom_count` measurement 塞进 InfluxDB —— 违反第 2 条
+- ❌ 用 `inputs.exec` 调 `monitor-agent events` 输出行协议 —— 违反模板禁令，且绕过了 R1 的收口
+- ❌ Windows 上没有 `/proc/mounts`，就把「只读文件系统数」硬编码为 0 —— 违反第 3 条
 
 ---
 
@@ -98,7 +127,7 @@ monitor/
 │   │   ├── logic/ service/                    领域操作与应用服务
 │   │   ├── captcha/ monitor/ eventhub/         验证码、监控查询、SSE 广播
 │   │   └── app/                                装配根（配置/两库/迁移种子/横幅）
-│   │       └── sql/                            内嵌 DDL 与种子（源自 database/init.sql）
+│   │       └── sql/                            内嵌 DDL 与种子（001 建表 / 002 菜单 / 003 基础数据）
 │   ├── pkg/                 公共能力（logger、database、middleware…）
 │   └── configs/webserver.yaml
 ├── web/                  Vue3 控制台
@@ -108,11 +137,11 @@ monitor/
 ├── influxdb2/ / protoc64/  工作区自带二进制（可选）
 ├── dist/                 交叉编译产物 linux-amd64 / linux-arm64
 ├── scripts/              setup、windows/*、linux/*、cert/*
-├── database/init.sql     权限库结构事实来源（sa_system_*）
+├── database/init.sql     新环境的 PostgreSQL 初始化范本（结构 + 权限种子 + 索引 + 序列）
 └── doc/                  补充备忘
 ```
 
-> ℹ️ `webserver/` 原由 `bw-cli` 生成的脚手架（`cmd/gateway`、`cmd/user`、`cmd/role`、`cmd/menu`、`api/proto`、`tools/protogen`）**已删除**；`cmd/webserver` 是唯一入口，`internal/webapp` 为唯一业务包。权限相关数据结构以 `database/init.sql` 为准（译文见 `internal/webapp/sql/`）。
+> ℹ️ `webserver/` 原由 `bw-cli` 生成的脚手架（`cmd/gateway`、`cmd/user`、`cmd/role`、`cmd/menu`、`api/proto`、`tools/protogen`）**已删除**；`cmd/webserver` 是唯一入口，`internal/webapp` 为唯一业务包。权限相关数据结构以 `internal/app/sql/001_schema.sql` 的 sa_system_* 定义为准（由项目初期的 MySQL 脚本逐字段翻译而来）。
 
 ---
 
@@ -123,11 +152,14 @@ monitor/
 | 5432 | PostgreSQL | 中心 | 仅本机/内网，**禁止客户端直连** |
 | 8086 | InfluxDB | 中心 | 仅本机/内网，**禁止客户端直连** |
 | 9500 | Collector gRPC（mTLS） | 中心 | 对 Agent 网段开放，**唯一必须对外** |
-| 8080 | Collector 管理 HTTPS（自签 CA） | 中心 | 开发用，未接 RBAC，**禁止公网** |
+| 18080 | Collector 管理 HTTPS（自签 CA） | 中心 | 开发用，未接 RBAC，**禁止公网** |
 | 8090 | webserver | 中心 | 生产由 Nginx 反代，禁止直接公网 |
 | 3000 | Vite dev / 静态站 | 中心 | 开发 |
 | 9510 | Agent 收 Telegraf | 被监控 | **仅 127.0.0.1** |
 | 9511 | Agent healthz | 被监控 | **仅 127.0.0.1** |
+
+> Agent 主机控制通道（`HostControl.Session`）复用 Collector gRPC `9500`（同 mTLS 证书），
+> webserver 到 Collector 的控制桥接复用管理 HTTPS `18080`，**不新增监听端口**。
 
 **新增端口必须先更新本表 + `README.md` §11**，并在 `scripts/**/start*.ps1|sh` 健康检查中同步。
 
@@ -179,7 +211,9 @@ monitor/
 
 ## 6. Protobuf 协议变更规范（重点）
 
-协议源唯一：`server/api/proto/collector/v1/collector.proto`（服务 `CollectorService.Connect` 双向流，`AgentMessage` / `ServerMessage` 用 `oneof`）。
+协议源唯一：`server/api/proto/collector/v1/collector.proto`。包含两条 mTLS 通道：
+- `CollectorService.Connect`：遥测主链路（`AgentMessage` / `ServerMessage` 用 `oneof`，承载注册/心跳/指标/安全扫描/变更设置/回滚）。
+- `HostControl.Session`：主机控制链路（`ControlMessage` 双向流），与遥测流物理隔离；Agent 首帧 `ControlHello{agent_id,boot_id,capabilities}` 注册，中心按 `session_id` / `request_id` 下发本机 pty、exec 与文件操作。新增 `Register.capabilities` 字段（11）声明能力（如 `hostctl`）。
 
 **改 proto 的完整流程**（缺一步即视为未完成）：
 
@@ -220,7 +254,7 @@ protoc -I "..\server\api\proto" `
 | 文件 | 用途 |
 | --- | --- |
 | `client/configs/agent.yaml` | 本机 Windows Agent |
-| `client/configs/agent.example.yaml` | Linux 模板 |
+| `client/configs/agent.example.yaml` | Linux 模板（含 `host_control` 本机控制通道配置段） |
 | `client/configs/agent.windows.yaml` | Windows 模板 |
 | `server/configs/server.local.yaml` | Collector 本机配置（由 `.example.yaml` 复制） |
 | `webserver/configs/webserver.yaml` | Web API 配置 |
@@ -236,6 +270,11 @@ protoc -I "..\server\api\proto" `
 | `WEBSERVER_ADMIN_PASSWORD` | `bootstrap_admin_password`（仅 SQLite 无用户时生效，创建 `admin`） |
 | `MONITOR_POSTGRES_PASSWORD` | `postgres.password` |
 | `MONITOR_INFLUX_TOKEN` | `influx.token` / Collector Influx token |
+| `MONITOR_COLLECTOR_ADMIN_TOKEN` | Collector `admin_token` / webserver `collector.admin_token` |
+
+**Agent 主机控制通道新增配置**：
+- Agent `host_control.enabled`（默认 true，仅 Linux 生效）、`host_control.shell`（空=自动 `/bin/bash`→`/bin/sh`）、`host_control.max_sessions`（默认 8）。
+- Collector `admin_token`：为空时 `/api/v1/agents/{id}/control/*` 仅允许回环访问；跨机部署 webserver 时必须配置并与 webserver `collector.admin_token` 一致。
 
 规则：
 
@@ -408,6 +447,8 @@ func TestEvaluateState(t *testing.T) {
 - 涉及时序/并发的改动，测试需 `-race` 通过。
 - 改 proto / 配置结构后，**两端 `go test ./...` 都要过**。
 - 前端暂无测试框架，**不要擅自引入 vitest**；质量保障靠 `pnpm type-check` + `pnpm lint`。
+- **写完代码不要做端到端/手动验证**（用户要求，2026-12-13）：不要启动或操作浏览器（含无头/自动化）、不要起前端 dev 实例、**不要重启用户正在运行的服务**。验证只到静态检查为止——Go 跑 `gofmt -l` / `go vet` / `go build`（必要时 `go test`），前端跑 `pnpm type-check` + ESLint；通过后直接报告完成，端到端验收由用户自行浏览测试。
+- **服务启停归用户**（用户要求，2026-12-13）：代码改完只做静态验证，并在交付说明里写清「需重启哪个服务才生效」；**启动 / 停止 / 重启任何服务（webserver / collector / monitor-agent / 前端 dev 等）一律由用户自行执行**，Agent 不代为操作。建议用户使用 `scripts/windows/*/start*.ps1` 等现成脚本。
 
 ---
 
@@ -469,6 +510,7 @@ cd ..\webserver && go build -trimpath -ldflags "-s -w" -o .\webserver.exe .\cmd\
 | 启动顺序 / 脚本 | `README.md` §7 §8、`doc/one-by-one-run.md` |
 | proto / API | `server/README_ZH.md`、`webserver/README.md` §5、本文件 §6 |
 | Agent/Telegraf 部署 | `doc/telegraf-monitor-agent-deployment.md` |
+| 远程控制路由（SSH 优先 / Agent 降级） | `doc/agent-ssh-vnc-alignment-report.md`、`webserver/README.md`、`client/README.md` |
 | Windows 本机细节 | `doc/windows-local-startup.md` |
 | 架构不变式 | 本文件 §1.1 |
 
@@ -499,7 +541,7 @@ cd ..\webserver && go build -trimpath -ldflags "-s -w" -o .\webserver.exe .\cmd\
 - [ ] 未写入凭据/Token/私钥；日志不泄漏敏感信息
 - [ ] Windows 与 Linux 脚本均已同步并可实际运行
 - [ ] 相关 README / doc 已同步
-- [ ] 端到端冒烟：Telegraf POST `:9510` 返回 `204` → Agent `:9511/healthz` 正常 → Collector 日志出现 `HEARTBEAT`/`METRICS` → `webserver :8090/healthz` 返回 `"code":"00000"` → 前端 :3000 可见数据
+- [ ] 端到端冒烟（**由用户自行执行**，Agent 不做）：Telegraf POST `:9510` 返回 `204` → Agent `:9511/healthz` 正常 → Collector 日志出现 `HEARTBEAT`/`METRICS` → `webserver :8090/healthz` 返回 `"code":"00000"` → 前端 :3000 可见数据
 
 ---
 
@@ -521,4 +563,7 @@ cd ..\webserver && go build -trimpath -ldflags "-s -w" -o .\webserver.exe .\cmd\
 | 覆盖 Windows exe 未停进程 | 先 `Stop-Process` 再 build |
 | 前端用 `any` 糊类型 | 必须补 `types.ts` |
 | 在 gRPC 处理路径同步写 Influx | 走 Outbox + `metricwriter` |
+| 因为 Telegraf 采不到就让 Agent 自己采指标 | 违反 R11：指标只走 Telegraf；采不到的离散事件属「运维事实」，落 PG（§2.1） |
+| 用 `inputs.exec` 让 Agent 吐行协议补指标 | 模板明令禁止 exec 类插件；且绕过 R1 收口（§2.1 反例） |
+| Agent 采不到某指标时填 0 了事 | 必须返回 unknown 让上层跳过判定，否则静默漏报（§2.1 第 3 条） |
 | 忘记清理 `GOOS/GOARCH/CGO_ENABLED` | 交叉编译后 `Remove-Item Env:...`，否则后续本机编译产物错误 |

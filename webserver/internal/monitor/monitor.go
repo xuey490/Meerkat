@@ -143,6 +143,15 @@ type Alert struct {
 	RepeatCount int64 `gorm:"column:repeat_count" json:"repeatCount"`
 	// LastRepeatedAt 最近一次重申时间；为空表示尚未重申过。
 	LastRepeatedAt *time.Time `json:"lastRepeatedAt"`
+	// RuleName 触发该告警的规则名称（指标中文名 + 级别），列表页「规则名称」列用。
+	//
+	// 单独存一份而不是查询时 join：规则可能被改阈值甚至删除，
+	// 告警记录必须保留「当时是按哪条规则报的」，否则历史告警无法复盘。
+	RuleName string `gorm:"column:rule_name;size:255" json:"ruleName"`
+	// Message 告警内容（人读一句话，如「CPU 利用率 92.5% 超过阈值 90%」）。
+	Message string `gorm:"column:message;type:text" json:"message"`
+	// NotifiedAt 最近一次成功推送的时间；为空表示尚未推送出去（只有面板可见）。
+	NotifiedAt *time.Time `json:"notifiedAt"`
 	// UpdatedAt 更新时间。
 	UpdatedAt time.Time `json:"updatedAt"`
 }

@@ -104,6 +104,27 @@ func (s *Service) ServeRemoteDesktop(client *websocket.Conn, ticket Ticket, clie
 		s.finishSession(session, bytesIn, bytesOut, reason, recordingPath, sessionFailure)
 	}()
 
+	// native VNC：webserver 内置 RFB 客户端直连目标机，不经 guacd。
+	// 与 guacd 路径共用会话行、审计与收尾逻辑（vnc_mode 配置见 webserver.yaml）。
+	if ticket.Protocol == ProtocolVNC && s.VNCNativeEnabled() {
+		nativeIn, nativeOut, nativeReason, nativePath, nativeFailed := s.runNativeVNC(
+			client, ticket, clientIP, hint, endpoint, password, session, startedAt)
+		bytesIn, bytesOut, reason, recordingPath, sessionFailure =
+			nativeIn, nativeOut, nativeReason, nativePath, nativeFailed
+		slog.Info("远程桌面会话结束",
+			"agent_id", ticket.AgentID,
+			"protocol", ticket.Protocol,
+			"operator", ticket.Operator,
+			"client_ip", clientIP,
+			"session_id", session.ID,
+			"duration_seconds", int(time.Since(startedAt).Seconds()),
+			"bytes_in", bytesIn,
+			"bytes_out", bytesOut,
+			"close_reason", reason,
+			"recording_path", recordingPath)
+		return
+	}
+
 	// 录像文件名需要会话主键，因此必须在建行之后构造。
 	plan := s.guac.Client.BuildConnectPlan(endpoint, password, session.ID, startedAt)
 	recordingPath = plan.RecordingRelative

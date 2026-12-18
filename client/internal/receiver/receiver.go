@@ -60,7 +60,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	payload = stampAgentID(payload, h.agentID)
-	priority := spool.PriorityNormal
+	// 新采集的批次用 PriorityLive：中心离线恢复后，实时指标先于历史积压送出，
+	// 避免看板长时间停留在旧数据；告警类批次仍保持最高优先级。
+	priority := spool.PriorityLive
 	if strings.Contains(strings.ToLower(string(payload)), "alert") ||
 		strings.Contains(strings.ToLower(string(payload)), "critical") {
 		priority = spool.PriorityAlert

@@ -8,6 +8,9 @@
 package router
 
 import (
+	"net/http"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -53,14 +56,28 @@ type Deps struct {
 	Monitor *v1.MonitorAPI
 	// Remote 远程运维控制器（SSH/RDP/操作审计）。
 	Remote *v1.RemoteAPI
+	// Batch 批量管理控制器（批量上传文件 / 批量执行脚本 / 记录）。
+	Batch *v1.BatchAPI
 	// AlertRules 资源告警规则控制器（CPU/内存/负载/磁盘阈值，三层作用域）。
 	AlertRules *v1.AlertRuleAPI
+	// AlertNotify 告警通知渠道控制器（面板/邮件/企微/钉钉/飞书/Webhook）。
+	AlertNotify *v1.NotifyAPI
+	// Changes 变更感知控制器（变更事实、复核、时间轴、哈希链、回滚）。
+	Changes *v1.ChangeAPI
 	// DangerousCommand 高危命令规则控制器。
 	DangerousCommand *v1.DangerousCommandAPI
 	// Job 计划任务控制器。
 	Job *v1.JobAPI
 	// JobLog 计划任务日志控制器。
 	JobLog *v1.JobLogAPI
+	// Ai 大模型服务商与助手设置控制器。
+	Ai *v1.AiAPI
+	// EventCenter 事件中心控制器（信号/事件/策略/动作审计/隔离封禁）。
+	EventCenter *v1.EventCenterAPI
+	// Security 主机安全控制器。
+	Security *v1.SecurityAPI
+	// MCPHandler 对外 MCP 端点处理器（Bearer Token 自鉴权；nil 时不挂载）。
+	MCPHandler http.Handler
 	// UploadDir 附件本地存储目录；为空时不挂载静态访问。
 	UploadDir string
 	// UploadURLPrefix 附件静态访问前缀，默认为 /upload。
@@ -149,7 +166,9 @@ func New(deps Deps) *gin.Engine {
 		deps.Posts.Register, deps.Dicts.Register, deps.Configs.Register, deps.Notices.Register,
 		deps.Logs.Register, deps.Attachments.Register, deps.Caches.Register,
 		deps.Online.Register, deps.Monitor.Register, deps.Remote.Register,
-		deps.AlertRules.Register, deps.DangerousCommand.Register, deps.Job.Register, deps.JobLog.Register,
+		deps.AlertRules.Register, deps.AlertNotify.Register, deps.Changes.Register,
+		deps.DangerousCommand.Register, deps.Job.Register, deps.JobLog.Register,
+		deps.Ai.Register, deps.Security.Register, deps.EventCenter.Register, deps.Batch.Register,
 	} {
 		if register == nil {
 			continue
@@ -165,15 +184,52 @@ func New(deps Deps) *gin.Engine {
 		engine.GET("/api/v1/monitor/rdp/ws", deps.Remote.RDPWebSocket)
 	}
 
+	// 对外 MCP 端点（Streamable HTTP）：外部 MCP 客户端无法走面板 JWT，
+	// 处理器内部用独立 Bearer Token 鉴权，因此挂在全局 engine 层。
+	if deps.MCPHandler != nil {
+		engine.Any("/mcp", gin.WrapH(deps.MCPHandler))
+	}
+
 	// 附件静态访问：/upload/... 直出本地文件，供 <img>/<a> 等直接引用。
 	// 该路径不做登录校验（浏览器加载图片不会带 Authorization 头），配合
-	// SecurityHeaders 的 nosniff 限制内容嗅探；上传目录本身不含可执行内容。
+	// SecurityHeaders 的 nosniff 限制内容嗅探。
+	// 评审 P0 加固：不再用 gin.Static 默认行为——禁用目录列表；对主动内容类型
+	// （html/svg/js 等，含黑名单上线前的历史存量）强制 Content-Disposition: attachment，
+	// 防止上传目录被当作存储型 XSS/钓鱼托管面。
 	if deps.UploadDir != "" {
 		prefix := deps.UploadURLPrefix
 		if prefix == "" {
 			prefix = "/upload"
 		}
-		engine.Static(prefix, deps.UploadDir)
+		engine.GET(prefix+"/*filepath", uploadStaticHandler(prefix, deps.UploadDir))
 	}
 	return engine
+}
+
+// forceDownloadSuffixes 静态直出时必须以附件形式下载（禁止内联渲染）的后缀。
+var forceDownloadSuffixes = map[string]bool{
+	"html": true, "htm": true, "xhtml": true, "svg": true, "xml": true, "xsl": true,
+	"js": true, "mjs": true, "vbs": true, "wsf": true, "sct": true,
+	"php": true, "jsp": true, "jspx": true, "asp": true, "aspx": true, "cfm": true,
+	"exe": true, "dll": true, "com": true, "scr": true, "pif": true, "lnk": true,
+	"msi": true, "bat": true, "cmd": true, "ps1": true, "sh": true, "py": true,
+	"pl": true, "rb": true, "jar": true, "war": true, "reg": true,
+}
+
+// uploadStaticHandler 提供上传目录的受限静态访问。
+func uploadStaticHandler(prefix, dir string) gin.HandlerFunc {
+	fileServer := http.FileServer(http.Dir(dir))
+	strip := strings.TrimSuffix(prefix, "/")
+	return func(c *gin.Context) {
+		// 关闭目录列表：http.FileServer 对目录会输出列表页，暴露全部上传文件名。
+		if strings.HasSuffix(c.Request.URL.Path, "/") {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(c.Request.URL.Path), "."))
+		if forceDownloadSuffixes[ext] {
+			c.Header("Content-Disposition", "attachment")
+		}
+		http.StripPrefix(strip, fileServer).ServeHTTP(c.Writer, c.Request)
+	}
 }

@@ -61,7 +61,13 @@ func SaveLocalFile(rootDir, urlPrefix, originalName string, src io.Reader) (Stor
 	}
 
 	suffix := SuffixOf(originalName)
-	objectName := fmt.Sprintf("%d_%s%s", now.UnixMilli(), randomHex(8), DotSuffix(suffix))
+	// 随机名段来自 crypto/rand：随机源异常直接报错（不降级为时间戳），
+	// 避免可预测文件名让上传目录可被枚举（评审 P0）。
+	randomPart, err := randomHex(8)
+	if err != nil {
+		return StoredFile{}, err
+	}
+	objectName := fmt.Sprintf("%d_%s%s", now.UnixMilli(), randomPart, DotSuffix(suffix))
 	if err := os.WriteFile(filepath.Join(dir, objectName), data, 0o644); err != nil {
 		return StoredFile{}, err
 	}
@@ -241,11 +247,36 @@ func HumanSize(size int64) string {
 //   - n (int): 字节数。
 //
 // 返回 Returns:
-//   - text (string): 十六进制文本；随机源异常时退化为时间戳片段。
-func randomHex(n int) string {
+//   - text (string): 十六进制文本。
+//   - err (error): 随机源异常时返回原始错误（不做时间戳降级：用于文件名等
+//     安全相关场景时，可预测值本身就是漏洞）。
+func randomHex(n int) (string, error) {
 	buffer := make([]byte, n)
 	if _, err := rand.Read(buffer); err != nil {
-		return fmt.Sprintf("%016x", time.Now().UnixNano())[:n*2]
+		return "", err
 	}
-	return hex.EncodeToString(buffer)
+	return hex.EncodeToString(buffer), nil
+}
+
+// IsBlockedSuffix 判断文件名后缀是否命中上传黑名单。
+//
+// 参数 Parameters:
+//   - name (string): 文件名（取小写后缀参与比对）。
+//   - blocked ([]string): 黑名单后缀（大小写不敏感，允许带点）。
+//
+// 返回 Returns:
+//   - hit (bool): true 表示命中黑名单，禁止上传。
+func IsBlockedSuffix(name string, blocked []string) bool {
+	suffix := SuffixOf(name)
+	if suffix == "" {
+		return false
+	}
+	for _, item := range blocked {
+		item = strings.ToLower(strings.TrimSpace(item))
+		item = strings.TrimPrefix(item, ".")
+		if item != "" && suffix == item {
+			return true
+		}
+	}
+	return false
 }

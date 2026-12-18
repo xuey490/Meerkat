@@ -1,12 +1,15 @@
-// Package captcha 提供进程内的登录验证码仓储与位图渲染。
+// Package captcha 提供登录验证码仓储与位图渲染。
 //
-// 验证码只保存在本进程内存中，重启即失效，因此多实例部署时需在负载均衡上
-// 开启会话保持，或改为集中式存储（Redis）。仓储所有方法并发安全。
+// 仓储有两个实现（评审 P1-9）：MemoryStore（进程内，单实例默认）与
+// RedisStore（多实例部署共享，见 redis.go），装配层按 Redis 可用性二选一，
+// 接口（Store）不变。进程内实现重启即失效；Redis 实现多实例共享且 TTL 由
+// Redis 自动管理。所有方法并发安全。
 package captcha
 
 import (
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"math/big"
 	"strings"
 	"sync"
@@ -23,21 +26,39 @@ var (
 	ErrInvalid = errors.New("验证码不正确")
 	// ErrExpired 表示验证码已超过有效期，需要重新获取。
 	ErrExpired = errors.New("验证码已过期，请点击图片刷新")
+	// ErrUnavailable 表示验证码后端（如 Redis）暂时不可用，无法完成校验。
+	ErrUnavailable = errors.New("验证码服务暂时不可用，请稍后重试")
 )
 
 // charset 是验证码可用字符集：已剔除 0/O、1/I/L 等字形易混淆的字符。
 const charset = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
-// item 是一条尚未使用的验证码记录。
-type item struct {
-	// Text 期望用户输入的文本，统一为大写。
+// Store 是验证码仓储的抽象：生成、一次性校验、缓存管理页的快照与清理。
+type Store interface {
+	// Generate 生成一条新验证码，返回其 ID 与待展示的文本。
+	Generate() (id, text string, err error)
+	// Verify 校验并立即销毁（一次性）。
+	Verify(id, code string) error
+	// Snapshot 返回当前未过期的验证码快照（缓存管理页展示用）。
+	Snapshot() []Entry
+	// Delete 按 ID 删除（缓存管理清理用），返回实际删除条数。
+	Delete(ids []string) int
+	// Close 释放后台资源（进程内实现的清理协程 / Redis 连接），幂等。
+	Close()
+}
+
+// Entry 是一条验证码缓存摘要（仅供缓存管理页展示与清理）。
+type Entry struct {
+	// ID 验证码 ID。
+	ID string
+	// Text 期望用户输入的文本。
 	Text string
 	// ExpiresAt 过期时刻。
 	ExpiresAt time.Time
 }
 
-// Store 是进程内的验证码仓储，负责生成、一次性校验与过期清理。
-type Store struct {
+// MemoryStore 是进程内的验证码仓储，负责生成、一次性校验与过期清理。
+type MemoryStore struct {
 	// mu 保护 items。
 	mu sync.Mutex
 	// items 验证码 ID 到记录的映射。
@@ -54,7 +75,15 @@ type Store struct {
 	stopped chan struct{}
 }
 
-// New 创建验证码仓储并启动过期清理协程。
+// item 是一条尚未使用的验证码记录。
+type item struct {
+	// Text 期望用户输入的文本，统一为大写。
+	Text string
+	// ExpiresAt 过期时刻。
+	ExpiresAt time.Time
+}
+
+// NewMemoryStore 创建进程内验证码仓储并启动过期清理协程。
 //
 // 参数 Parameters:
 //   - length (int): 验证码字符数，<= 0 时按默认值 4 处理。
@@ -62,10 +91,10 @@ type Store struct {
 //   - maxItems (int): 同时存在的验证码上限，<= 0 时按默认值 1000 处理。
 //
 // 返回 Returns:
-//   - store (*Store): 已启动清理协程的仓储；不再使用时应调用 Close。
+//   - store (*MemoryStore): 已启动清理协程的仓储；不再使用时应调用 Close。
 //
 // 注意 Side Effects：会启动一个后台 goroutine，必须配对调用 Close。
-func New(length int, ttl time.Duration, maxItems int) *Store {
+func NewMemoryStore(length int, ttl time.Duration, maxItems int) *MemoryStore {
 	if length <= 0 {
 		length = 4
 	}
@@ -75,7 +104,7 @@ func New(length int, ttl time.Duration, maxItems int) *Store {
 	if maxItems <= 0 {
 		maxItems = 1000
 	}
-	s := &Store{
+	s := &MemoryStore{
 		items:    make(map[string]item, 64),
 		ttl:      ttl,
 		maxItems: maxItems,
@@ -88,7 +117,7 @@ func New(length int, ttl time.Duration, maxItems int) *Store {
 }
 
 // Close 停止过期清理协程并等待其退出（幂等）。
-func (s *Store) Close() {
+func (s *MemoryStore) Close() {
 	select {
 	case <-s.stop:
 		<-s.stopped
@@ -99,21 +128,11 @@ func (s *Store) Close() {
 	<-s.stopped
 }
 
-// Entry 是一条验证码缓存摘要（仅供缓存管理页展示与清理）。
-type Entry struct {
-	// ID 验证码 ID。
-	ID string
-	// Text 期望用户输入的文本。
-	Text string
-	// ExpiresAt 过期时刻。
-	ExpiresAt time.Time
-}
-
 // Snapshot 返回当前未过期的验证码快照。
 //
 // 返回 Returns:
 //   - entries ([]Entry): 验证码摘要。
-func (s *Store) Snapshot() []Entry {
+func (s *MemoryStore) Snapshot() []Entry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
@@ -134,7 +153,7 @@ func (s *Store) Snapshot() []Entry {
 //
 // 返回 Returns:
 //   - deleted (int): 实际删除条数。
-func (s *Store) Delete(ids []string) int {
+func (s *MemoryStore) Delete(ids []string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	deleted := 0
@@ -148,7 +167,7 @@ func (s *Store) Delete(ids []string) int {
 }
 
 // janitor 每分钟清理一次过期验证码，直到 Close 被调用。
-func (s *Store) janitor() {
+func (s *MemoryStore) janitor() {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	defer close(s.stopped)
@@ -167,10 +186,15 @@ func (s *Store) janitor() {
 // 返回 Returns:
 //   - id (string): 验证码 ID，登录时需随表单回传。
 //   - text (string): 大写验证码文本，调用方需据此渲染图片。
+//   - err (error): 随机源异常时返回非 nil（绝不生成可预测的验证码，评审 P1-7）。
 //
 // 注意 Side Effects：会在仓储中写入一条记录；超出 maxItems 时先清理过期项，
 // 仍超限则淘汰部分记录，保证内存占用可控。
-func (s *Store) Generate() (id, text string) {
+func (s *MemoryStore) Generate() (id, text string, err error) {
+	generated, err := randomText(s.length)
+	if err != nil {
+		return "", "", err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.items) >= s.maxItems {
@@ -185,9 +209,8 @@ func (s *Store) Generate() (id, text string) {
 		}
 	}
 	id = uuid.NewString()
-	text = randomText(s.length)
-	s.items[id] = item{Text: text, ExpiresAt: time.Now().Add(s.ttl)}
-	return id, text
+	s.items[id] = item{Text: generated, ExpiresAt: time.Now().Add(s.ttl)}
+	return id, generated, nil
 }
 
 // Verify 校验用户填写的验证码。
@@ -200,7 +223,7 @@ func (s *Store) Generate() (id, text string) {
 //
 // 返回 Returns:
 //   - err (error): 校验通过返回 nil；否则返回 ErrRequired / ErrInvalid / ErrExpired。
-func (s *Store) Verify(id, code string) error {
+func (s *MemoryStore) Verify(id, code string) error {
 	if id == "" || code == "" {
 		return ErrRequired
 	}
@@ -228,14 +251,14 @@ func (s *Store) Verify(id, code string) error {
 //
 // 返回 Returns:
 //   - removed (int): 被删除的过期记录数。
-func (s *Store) purge(now time.Time) int {
+func (s *MemoryStore) purge(now time.Time) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.purgeLocked(now)
 }
 
 // purgeLocked 执行实际的过期清理。调用前必须已持有 s.mu。
-func (s *Store) purgeLocked(now time.Time) int {
+func (s *MemoryStore) purgeLocked(now time.Time) int {
 	removed := 0
 	for id, record := range s.items {
 		if !record.ExpiresAt.After(now) {
@@ -253,32 +276,41 @@ func (s *Store) purgeLocked(now time.Time) int {
 //
 // 返回 Returns:
 //   - text (string): 大写随机文本。
-func randomText(length int) string {
+//   - err (error): 随机源读取失败时返回非 nil。
+func randomText(length int) (string, error) {
 	if length <= 0 {
-		return ""
+		return "", nil
 	}
 	var builder strings.Builder
 	builder.Grow(length)
 	for i := 0; i < length; i++ {
-		builder.WriteByte(charset[randInt(len(charset))])
+		index, err := randInt(len(charset))
+		if err != nil {
+			return "", err
+		}
+		builder.WriteByte(charset[index])
 	}
-	return builder.String()
+	return builder.String(), nil
 }
 
 // randInt 返回 [0, max) 区间内的加密安全随机整数。
+//
+// 用包级变量而不是函数声明，是为了在单测里注入「随机源故障」。
 //
 // 参数 Parameters:
 //   - max (int): 上界（不含）；<= 1 时直接返回 0。
 //
 // 返回 Returns:
-//   - value (int): 落在 [0, max) 的随机整数；读取随机源失败时返回 0。
-func randInt(max int) int {
+//   - value (int): 落在 [0, max) 的随机整数。
+//   - err (error): 随机源失败时返回错误（不再静默返回 0——那会让验证码
+//     退化成可预测的固定文本，评审 P1-7）。
+var randInt = func(max int) (int, error) {
 	if max <= 1 {
-		return 0
+		return 0, nil
 	}
 	value, err := rand.Int(rand.Reader, big.NewInt(int64(max)))
 	if err != nil {
-		return 0
+		return 0, fmt.Errorf("读取随机源失败: %w", err)
 	}
-	return int(value.Int64())
+	return int(value.Int64()), nil
 }

@@ -159,7 +159,7 @@ func (c *GuacdClient) BuildConnectPlan(endpoint *RemoteEndpoint, password string
 		}
 		authority["username"] = username
 		authority["password"] = password
-		authority["security"] = "rdp"//rdp 默认不支持 nla，需要手动开启
+		authority["security"] = "rdp" //rdp 默认不支持 nla，需要手动开启
 		authority["ignore-cert"] = "true"
 		authority["resize-method"] = "display-update"
 	case ProtocolVNC:
@@ -299,4 +299,24 @@ func positiveDecimal(raw string) string {
 		return ""
 	}
 	return strconv.Itoa(n)
+}
+
+// DialTimeout 返回拨号超时（native VNC 复用同一配置）。
+func (c *GuacdClient) DialTimeout() time.Duration { return c.dialTimeout }
+
+// RecordingName 生成一次会话的录像文件名与相对路径。
+//
+// guacd 模式与 native VNC 模式共用这套命名（日期子目录/<会话ID>-<unix时间>.guac），
+// 保证审计页的录像读取逻辑不用区分两种承载方式。
+//
+// 参数 Parameters:
+//   - sessionID (uint): 会话主键。
+//   - now (time.Time): 会话开始时间。
+//
+// 返回 Returns:
+//   - relative (string): 相对录像根目录的路径（以 / 分隔）。
+//   - name (string): 录像文件名。
+func (c *GuacdClient) RecordingName(sessionID uint, now time.Time) (relative, name string) {
+	name = fmt.Sprintf("%d-%d.guac", sessionID, now.Unix())
+	return path.Join(now.Format("20060102"), name), name
 }

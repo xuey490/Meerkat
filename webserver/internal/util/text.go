@@ -61,6 +61,33 @@ func ParseIDList(raw string) []int64 {
 	return ids
 }
 
+// ParseStringIDList 解析形如 "chg_aaa,chg_bbb" 的字符串主键列表。
+//
+// 供批量删除接口解析逗号分隔的路径参数：去空白、去重、忽略空片段。
+//
+// 参数 Parameters:
+//   - raw (string): 逗号分隔的主键字符串。
+//
+// 返回 Returns:
+//   - ids ([]string): 解析结果（去重，保持原顺序）。
+func ParseStringIDList(raw string) []string {
+	parts := strings.Split(raw, ",")
+	ids := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for _, part := range parts {
+		id := strings.TrimSpace(part)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 // LikeKeyword 把用户输入包装成 SQL LIKE 模式，并转义 % 与 _ 通配符。
 //
 // 参数 Parameters:

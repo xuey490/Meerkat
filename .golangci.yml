@@ -1,0 +1,34 @@
+# Meerkat golangci-lint 基线配置（golangci-lint v2 语法）。
+# 原则：先跑起来、不加噪声——只启用正确性类 linter。
+# errcheck 暂未启用：存量代码未检查的错误返回较多，待逐步清理后再加入。
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: none
+  enable:
+    - govet         # 官方 vet 检查集
+    - staticcheck   # 静态正确性
+    - unused        # 未使用的代码
+    - ineffassign   # 无效赋值
+    - misspell      # 拼写
+  exclusions:
+    rules:
+      # protoc 生成代码不检查
+      - path: \.pb\.go$
+        linters:
+          - all
+      # 测试文件放宽
+      - path: _test\.go$
+        linters:
+          - errcheck
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+formatters:
+  enable:
+    - gofmt

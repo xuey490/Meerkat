@@ -10,6 +10,8 @@ labels:
   role: "replace-role"
 listen_address: "127.0.0.1:9510"
 server_address: "monitor.company.example:443"
+# 调试开关：true 表示关闭 gRPC 加密（明文传输，仅限本地调试）。
+# 开启后 Agent 会在日志与 Register.capabilities 中声明 insecure-transport。
 insecure_tls: false
 # Paths are relative to the process working directory (package root, set by the start scripts);
 # client binary/certs/state live under client/.
@@ -21,8 +23,6 @@ heartbeat_interval: 5s
 reconnect_max: 30s
 max_spool_bytes: 1073741824
 max_spool_age: 24h
-max_backlog_batches: 10
-max_backlog_parallel: 1
 backlog_rate_bytes_per_second: 1048576
 retry_base: 1s
 retry_max: 5m
@@ -31,3 +31,15 @@ telegraf_binary: "Telegraf/telegraf.exe"
 telegraf_service: "telegraf"
 telegraf_check_interval: 5s
 auto_recover_telegraf: true
+
+# ---- 态势感知采集（v1.6）：Windows 平台当前采集服务状态与已安装软件 ----
+# 文件/防火墙/账号/登录日志解析为 Linux 形态，Windows 版按平台灰度补充（Phase 2）。
+perception:
+  enabled: true
+  interval: 5m
+
+# 本机控制通道（Windows 暂不支持本机 pty，保持关闭；Linux 默认启用）。
+host_control:
+  enabled: false
+  shell: ""
+  max_sessions: 8

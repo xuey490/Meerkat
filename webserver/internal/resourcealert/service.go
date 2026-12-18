@@ -79,6 +79,10 @@ type Service struct {
 	cancel context.CancelFunc
 	// querier 时序窗口查询器。
 	querier *Querier
+	// sources 数据源注册表：influx / agent / business。
+	sources map[string]ValueSource
+	// notifier 通知分发器（可能为 nil，表示只写面板告警）。
+	notifier Notifier
 	// attributor 归因器。
 	attributor *Attributor
 	// machine 状态机（抑制重复输出）。
@@ -87,6 +91,9 @@ type Service struct {
 	writer *Writer
 	// events SSE 广播中心（可能为 nil）。
 	events *eventhub.Hub
+	// onAlertEvent 告警事件回调（fired / recovered 落库成功后触发；
+	// 装配层用 SetOnAlertEvent 注入，自动 AI 分析等旁路能力挂在这里）。
+	onAlertEvent func(event, dedupKey string, alertID uint)
 }
 
 // New 创建资源告警服务。
@@ -111,11 +118,13 @@ func New(store *Store, client influxdb2.Client, org, bucket string, events *even
 	if err != nil {
 		return nil, err
 	}
+	querier := NewQuerier(client, org, bucket, opts.MaxPoints)
 	return &Service{
 		store:      store,
 		opts:       opts,
 		logger:     logger,
-		querier:    NewQuerier(client, org, bucket, opts.MaxPoints),
+		querier:    querier,
+		sources:    newValueSources(store, querier),
 		attributor: NewAttributor(store, client, org, bucket, opts.TopN, opts.PreferProcstat),
 		machine:    NewMachine(),
 		writer:     writer,
@@ -123,11 +132,31 @@ func New(store *Store, client influxdb2.Client, org, bucket string, events *even
 	}, nil
 }
 
+// SetNotifier 注册通知分发器（装配层调用一次）。
+//
+// 参数 Parameters:
+//   - notifier (Notifier): 通知分发器；nil 表示不推送（只写面板告警记录）。
+func (s *Service) SetNotifier(notifier Notifier) {
+	s.notifier = notifier
+}
+
 // Store 返回持久化入口（供 API 层做规则 CRUD 与告警查询）。
 //
 // 返回 Returns:
 //   - store (*Store): 持久化入口。
 func (s *Service) Store() *Store { return s.store }
+
+// SetOnAlertEvent 注册告警事件回调（装配层调用一次）。
+//
+// 回调在告警落库成功后、事件为 fired（新告警周期首次触发）或 recovered
+// （指标回落告警结束）时同步调用；event 取值与资源告警的事件常量一致。
+// 回调内不应做重活——需要异步时请自行起 goroutine（评估协程会被阻塞）。
+//
+// 参数 Parameters:
+//   - fn (func(event, dedupKey string, alertID uint)): 回调；nil 表示注销。
+func (s *Service) SetOnAlertEvent(fn func(event, dedupKey string, alertID uint)) {
+	s.onAlertEvent = fn
+}
 
 // Options 返回运行参数（供 API 层与输出层读取，如归因 TopN、日志格式）。
 //
@@ -387,17 +416,57 @@ func (s *Service) evaluateOnce(ctx context.Context) error {
 		rule     EffectiveRule
 	}
 	byMetric := make(map[string][]target, len(metricSpecs))
+	// unsupported 收集「规则启用了、但该主机平台采不到」的组合。
+	// 它们必须走 resolveUnavailable 主动关闭在挂的告警——否则一台没装 Docker 的
+	// Windows 会永远挂着「Docker 服务不可用」，直到有人手工清理。
+	unsupported := make(map[string][]target, 8)
 	for agentID, snapshot := range snapshots {
 		for metricKey, rule := range ResolveEffective(rules, agentID, snapshot.Role) {
 			if !rule.Enabled {
 				continue
 			}
-			byMetric[metricKey] = append(byMetric[metricKey], target{agentID: agentID, snapshot: snapshot, rule: rule})
+			spec, ok := MetricSpecOf(metricKey)
+			if !ok {
+				// 库里可能存在已下线指标的残留规则（例如版本回退后遗留），跳过而不是报错。
+				continue
+			}
+			item := target{agentID: agentID, snapshot: snapshot, rule: rule}
+			if !spec.SupportsOS(snapshot.OS) {
+				unsupported[metricKey] = append(unsupported[metricKey], item)
+				continue
+			}
+			byMetric[metricKey] = append(byMetric[metricKey], item)
 		}
 	}
+	// 中心侧业务事实（计划任务 / 备份）：不属于任何主机，统一挂到虚拟主机上评估。
+	for _, spec := range metricSpecs {
+		if spec.Source != SourceBusiness {
+			continue
+		}
+		rule, ok := ResolveEffective(rules, CenterAgentID, "")[spec.Key]
+		if !ok || !rule.Enabled {
+			continue
+		}
+		byMetric[spec.Key] = append(byMetric[spec.Key], target{
+			agentID: CenterAgentID, snapshot: centerSnapshot(), rule: rule,
+		})
+	}
 
+	step := s.opts.EvaluateInterval
+	if step <= 0 {
+		step = time.Minute
+	}
 	verdicts := make([]Verdict, 0, len(snapshots)*len(metricSpecs))
 	for metricKey, targets := range byMetric {
+		spec, ok := MetricSpecOf(metricKey)
+		if !ok {
+			continue
+		}
+		source, ok := s.sources[spec.Source]
+		if !ok {
+			s.logger.Warn("指标数据源未注册，本轮跳过", "metric", metricKey, "source", spec.Source)
+			continue
+		}
 		agentIDs := make([]string, 0, len(targets))
 		maxFor := 0
 		for _, item := range targets {
@@ -407,16 +476,23 @@ func (s *Service) evaluateOnce(ctx context.Context) error {
 			}
 		}
 		// 窗口 = 判定期 + 1 倍余量：余量用于算出「已经持续多久」，也让占比判据更稳。
+		// 判定期为 0（如「系统刚刚重启」）时退化为 2 个采样点，
+		// 而不是固定 10 分钟——否则一次刚发生的重启会被 10 分钟的历史点稀释到永不触发。
 		window := time.Duration(maxFor) * 2 * time.Second
 		if window <= 0 {
-			window = 10 * time.Minute
+			window = 2 * step
+			if window < 2*time.Minute {
+				window = 2 * time.Minute
+			}
 		}
-		spec := QuerySpec{MetricKey: metricKey, AgentIDs: agentIDs, Window: window, Step: s.opts.EvaluateInterval}
-		windows, queryErr := s.querier.QueryWindow(ctx, spec)
-		if queryErr != nil {
-			// 时序库不可用：本轮整体跳过该指标，保持上一次状态。
+		windows, fetchErr := source.Fetch(ctx, spec, SourceRequest{
+			MetricKey: metricKey, AgentIDs: agentIDs, Window: window, Step: step,
+			Snapshots: snapshots, Now: now,
+		})
+		if fetchErr != nil {
+			// 数据源不可用：本轮整体跳过该指标，保持上一次状态。
 			// 关键点：绝不能因为查询失败就把在告警的主机判成恢复。
-			s.logger.Warn("资源告警时序查询失败，本轮跳过", "metric", metricKey, "error", queryErr)
+			s.logger.Warn("资源告警取值失败，本轮跳过", "metric", metricKey, "source", spec.Source, "error", fetchErr)
 			continue
 		}
 		ruleOf := make(map[string]EffectiveRule, len(targets))
@@ -425,25 +501,77 @@ func (s *Service) evaluateOnce(ctx context.Context) error {
 			ruleOf[item.agentID] = item.rule
 			coresOf[item.agentID] = float64(item.snapshot.LogicalCPUCores)
 		}
+		querySpec := QuerySpec{MetricKey: metricKey, AgentIDs: agentIDs, Window: window, Step: step}
 		for _, window := range windows {
 			rule, ok := ruleOf[window.AgentID]
 			if !ok {
 				continue
 			}
-			if metricKey == MetricDiskUsage && !diskTargetAllowed(rule, window) {
+			// 按挂载点判定的指标（磁盘容量 / inode）需要先过规则里的挂载点与文件系统过滤。
+			if spec.PerMount && !mountTargetAllowed(rule, window) {
 				continue
 			}
-			verdicts = append(verdicts, Judge(window, rule, coresOf[window.AgentID], spec))
+			verdicts = append(verdicts, Judge(window, rule, coresOf[window.AgentID], querySpec))
+		}
+	}
+
+	// 平台不支持的组合：主动关闭在挂告警，并在历史里写明原因。
+	for metricKey, items := range unsupported {
+		for _, item := range items {
+			s.resolveUnsupported(metricKey, item.agentID, item.rule, item.snapshot, now)
 		}
 	}
 
 	// 不需要在这里判断「已确认则跳过」：人工确认（Service.Acknowledge）已经把状态机复位为
 	// 「正常 + 冷却中」，该去重键此后要么在冷却期内静默，要么在冷却期后输出 fired
 	// ——一条首次触发时间与重申计数都重新计算的全新告警。
+	// 虚拟主机（中心侧业务事实）不在 snapshots 里，取兜底快照。
 	for _, verdict := range verdicts {
-		s.applyVerdict(ctx, verdict, snapshots[verdict.AgentID], verdicts, now)
+		snapshot, ok := snapshots[verdict.AgentID]
+		if !ok {
+			snapshot = centerSnapshot()
+		}
+		s.applyVerdict(ctx, verdict, snapshot, verdicts, now)
 	}
 	return nil
+}
+
+// resolveUnsupported 关闭「本平台采不到该指标」的在挂告警。
+//
+// 与「指标恢复」刻意区分：恢复消息说「已恢复：X 89.9%（阈值 90.0%）」，
+// 这里写「已关闭：本平台无法采集「X」」——运维看到后者应当去检查平台支持情况，
+// 而不是以为指标自己好了。
+//
+// 参数 Parameters:
+//   - metricKey (string): 指标标识。
+//   - agentID (string): 主机标识。
+//   - rule (EffectiveRule): 生效规则。
+//   - snapshot (AgentSnapshot): 主机快照。
+//   - now (time.Time): 当前时间。
+func (s *Service) resolveUnsupported(metricKey, agentID string, rule EffectiveRule, snapshot AgentSnapshot, now time.Time) {
+	dedupKey := BuildDedupKey(metricKey, agentID, "")
+	// 状态机不认为它在告警时无需处理：绝大多数轮次都属于这种情况。
+	if s.machine.Level(dedupKey) == LevelOK {
+		return
+	}
+	spec, _ := MetricSpecOf(metricKey)
+	message := "已关闭：本平台无法采集「" + spec.Name + "」，该规则不再参与判定"
+	closed := now
+	verdict := Verdict{
+		AgentID: agentID, MetricKey: metricKey, Rule: rule,
+		Level: LevelOK, Unit: spec.Unit, Explain: spec.Explain,
+	}
+	report := buildReport(reportInput{
+		Verdict: verdict, Event: EventRecovered, Since: now,
+		Snapshot: snapshot, Now: now, MessageOverride: message,
+	})
+	if _, err := s.persist(report, verdict, now, now, &closed, CloseReasonUnavailable); err != nil {
+		s.logger.Error("关闭平台不支持的告警失败", "agent_id", agentID, "metric", metricKey, "error", err)
+		return
+	}
+	s.machine.Reset(dedupKey, now)
+	s.logger.Info("已关闭平台不支持的告警",
+		"agent_id", agentID, "metric", metricKey, "os", snapshot.OS)
 }
 
 // applyVerdict 对单个判定推进状态机并输出告警。
@@ -491,8 +619,13 @@ func (s *Service) applyVerdict(ctx context.Context, verdict Verdict, snapshot Ag
 	if err := s.writer.Write(report); err != nil {
 		s.logger.Error("写入资源告警日志失败", "agent_id", verdict.AgentID, "metric", verdict.MetricKey, "error", err)
 	}
-	if err := s.persist(report, verdict, since, now); err != nil {
+	alertID, err := s.persist(report, verdict, since, now, nil, "")
+	if err != nil {
 		s.logger.Error("保存资源告警失败", "agent_id", verdict.AgentID, "metric", verdict.MetricKey, "error", err)
+	} else {
+		// 通知在落库之后：抑制窗口锚定在 alerts.notified_at 上，
+		// 先落库才能拿到告警主键、也才能把「已推送」写回同一行。
+		s.notify(report, verdict, alertID, now)
 	}
 	if s.events != nil {
 		s.events.Publish(alertSSETopic, report)
@@ -502,6 +635,84 @@ func (s *Service) applyVerdict(ctx context.Context, verdict Verdict, snapshot Ag
 		"level", verdict.Level, "value", verdict.Value, "source", verdict.Rule.Source)
 }
 
+// notify 按通知抑制窗口分发告警通知。
+//
+// 抑制语义照搬 OpsMini：同一告警在窗口内已推送过，则**仍然记录事件**（时间线保持完整），
+// 只是不再打扰人。窗口锚定在「真正推送成功」的时间上，推送失败不占用窗口。
+//
+// 参数 Parameters:
+//   - report (Report): 告警报告。
+//   - verdict (Verdict): 判定结果。
+//   - alertID (uint): 告警主键。
+//   - now (time.Time): 当前时间。
+func (s *Service) notify(report Report, verdict Verdict, alertID uint, now time.Time) {
+	if s.notifier == nil || alertID == 0 {
+		return
+	}
+	// 只有「触发 / 升级 / 恢复」值得打扰人；降级与重申只在面板留痕。
+	switch report.Event {
+	case EventFired, EventUpgraded, EventRecovered:
+	default:
+		return
+	}
+	window := time.Duration(verdict.Rule.NotifyWindowSeconds) * time.Second
+	if window > 0 && report.Event != EventRecovered {
+		last, err := s.store.LastNotifiedAt(verdict.DedupKey(), now.Add(-window))
+		if err != nil {
+			s.logger.Warn("查询通知抑制窗口失败", "dedup_key", verdict.DedupKey(), "error", err)
+		} else if last != nil {
+			s.logger.Info("告警已记录但抑制通知",
+				"dedup_key", verdict.DedupKey(), "last_notified_at", last.Format(time.RFC3339))
+			return
+		}
+	}
+	// 标题按事件类型区分：恢复通知若也写「告警触发」，会在群里制造「刚说触发又说触发」
+	// 的错觉，值班人员需要一眼分辨这是「又出事了」还是「已经好了」。
+	title := "告警触发：" + ruleDisplayName(verdict.Rule, verdict.MetricKey)
+	switch report.Event {
+	case EventRecovered:
+		title = "告警恢复：" + ruleDisplayName(verdict.Rule, verdict.MetricKey)
+	case EventUpgraded:
+		title = "告警升级：" + ruleDisplayName(verdict.Rule, verdict.MetricKey)
+	}
+	result := s.notifier.Send(NotifyMessage{
+		RuleID:  verdict.Rule.ID,
+		AlertID: alertID,
+		Level:   verdict.Level,
+		Title:   title,
+		Body:    report.Message,
+		Text:    report.Message,
+		Event:   report.Event,
+		Agent:   report.Agent.Hostname,
+	})
+	if !result.Delivered {
+		// 一条渠道都没成功（未配置渠道 / 全部失败）时不写 notified_at，
+		// 这样下一条同类告警仍会尝试推送，而不是被一次失败永久静音。
+		return
+	}
+	if err := s.store.MarkNotified(alertID, now); err != nil {
+		s.logger.Warn("记录告警通知时间失败", "alert_id", alertID, "error", err)
+	}
+}
+
+// ruleDisplayName 返回规则的展示名；规则未命名时回退到指标名。
+//
+// 参数 Parameters:
+//   - rule (EffectiveRule): 生效规则。
+//   - metricKey (string): 指标标识。
+//
+// 返回 Returns:
+//   - name (string): 展示名。
+func ruleDisplayName(rule EffectiveRule, metricKey string) string {
+	if name := strings.TrimSpace(rule.Name); name != "" {
+		return name
+	}
+	if spec, ok := MetricSpecOf(metricKey); ok {
+		return spec.Name
+	}
+	return metricKey
+}
+
 // persist 把告警写入 alerts 表并追加流转事件。
 //
 // 参数 Parameters:
@@ -509,10 +720,13 @@ func (s *Service) applyVerdict(ctx context.Context, verdict Verdict, snapshot Ag
 //   - verdict (Verdict): 判定结果。
 //   - since (time.Time): 进入当前级别的时间。
 //   - now (time.Time): 当前时间。
+//   - forcedClose (*time.Time): 强制结束时间（平台不支持时由调用方指定）；nil 表示按事件推导。
+//   - forcedReason (string): 强制结束原因；空表示按事件推导。
 //
 // 返回 Returns:
+//   - alertID (uint): 告警主键（供通知回写 notified_at）。
 //   - err (error): 写入失败时返回非 nil。
-func (s *Service) persist(report Report, verdict Verdict, since, now time.Time) error {
+func (s *Service) persist(report Report, verdict Verdict, since, now time.Time, forcedClose *time.Time, forcedReason string) (uint, error) {
 	details, err := json.Marshal(report)
 	if err != nil {
 		details = []byte("{}")
@@ -532,8 +746,14 @@ func (s *Service) persist(report Report, verdict Verdict, since, now time.Time) 
 		closedAt = &recovered
 		closeReason = CloseReasonRecovered
 	}
+	if forcedClose != nil {
+		state = LevelOK
+		recoveredAt = forcedClose
+		closedAt = forcedClose
+		closeReason = forcedReason
+	}
 	seen := now
-	_, err = s.store.UpsertAlert(AlertStateUpdate{
+	alertID, err := s.store.UpsertAlert(AlertStateUpdate{
 		Alert: Alert{
 			RuleID:       verdict.Rule.ID,
 			AgentID:      verdict.AgentID,
@@ -542,6 +762,8 @@ func (s *Service) persist(report Report, verdict Verdict, since, now time.Time) 
 			State:        state,
 			Level:        verdict.Level,
 			MetricKey:    verdict.MetricKey,
+			RuleName:     ruleDisplayName(verdict.Rule, verdict.MetricKey),
+			Message:      report.Message,
 			CurrentValue: verdict.Value,
 			FirstFiredAt: since,
 			RecoveredAt:  recoveredAt,
@@ -553,7 +775,15 @@ func (s *Service) persist(report Report, verdict Verdict, since, now time.Time) 
 		Event:   report.Event,
 		Message: report.Text(),
 	})
-	return err
+	if err != nil {
+		return 0, err
+	}
+	// 旁路事件回调（fired / recovered）：自动 AI 分析等能力在装配层挂接。
+	if s.onAlertEvent != nil &&
+		(report.Event == EventFired || report.Event == EventRecovered) {
+		s.onAlertEvent(report.Event, verdict.DedupKey(), alertID)
+	}
+	return alertID, nil
 }
 
 // reportInput 是告警报告的组装输入。
@@ -576,9 +806,14 @@ type reportInput struct {
 	Correlated []string
 	// Now 事件时间。
 	Now time.Time
+	// MessageOverride 覆盖默认的人读摘要（平台不支持等特殊场景使用）。
+	MessageOverride string
 }
 
 // buildReport 组装告警报告。
+//
+// Message 采用「指标 + 当前值 + 方向 + 阈值」的紧凑写法（与 OpsMini 告警内容列一致），
+// 供告警中心列表直接展示；更详细的多行上下文由 Report.Text() 渲染进事件时间线与日志。
 //
 // 参数 Parameters:
 //   - in (reportInput): 组装输入。
@@ -597,12 +832,14 @@ func buildReport(in reportInput) Report {
 		},
 		Metric: MetricPart{
 			Key: spec.Key, Name: spec.Name, Unit: spec.Unit, Explain: spec.Explain,
-			Value: in.Verdict.Value, Warning: in.Verdict.Rule.WarningThreshold,
+			Operator: spec.OperatorOrDefault(),
+			Value:    in.Verdict.Value, Warning: in.Verdict.Rule.WarningThreshold,
 			Critical: in.Verdict.Rule.CriticalThreshold, Threshold: in.Verdict.Threshold,
 			Target: in.Verdict.Target, WindowSeconds: int64(in.Verdict.Window.Seconds()),
 			SustainedSeconds: in.Verdict.SustainedSeconds, BreachPoints: in.Verdict.BreachPoints,
 			TotalPoints: in.Verdict.TotalPoints, BreachRatio: in.Verdict.BreachRatio,
 		},
+		RuleName:    ruleDisplayName(in.Verdict.Rule, in.Verdict.MetricKey),
 		RuleSource:  in.Verdict.Rule.Source,
 		DedupKey:    in.Verdict.DedupKey(),
 		CPUDetail:   in.CPUDetail,
@@ -610,9 +847,21 @@ func buildReport(in reportInput) Report {
 		Context:     in.Context,
 		Correlated:  in.Correlated,
 	}
-	report.Message = fmt.Sprintf("%s %s %.1f%s（%s，已持续 %s）",
-		report.hostLabel(), spec.Name, in.Verdict.Value, spec.Unit,
-		report.eventLabel(), formatDuration(time.Duration(in.Verdict.SustainedSeconds)*time.Second))
+	if in.MessageOverride != "" {
+		report.Message = in.MessageOverride
+		return report
+	}
+	label := spec.Name
+	if in.Verdict.Target != "" {
+		label += " " + in.Verdict.Target
+	}
+	value := FormatValue(spec, in.Verdict.Value)
+	threshold := FormatValue(spec, in.Verdict.Threshold)
+	if in.Event == EventRecovered {
+		report.Message = fmt.Sprintf("已恢复：%s %s（阈值 %s）", label, value, threshold)
+	} else {
+		report.Message = fmt.Sprintf("%s %s %s 阈值 %s", label, value, spec.OperatorOrDefault(), threshold)
+	}
 	return report
 }
 
@@ -650,7 +899,7 @@ func correlatedFor(verdict Verdict, all []Verdict) []string {
 	return items
 }
 
-// diskTargetAllowed 判断某个磁盘挂载点是否参与判定。
+// mountTargetAllowed 判断某个挂载点是否参与判定（磁盘容量 / inode 等按挂载点的指标）。
 //
 // 参数 Parameters:
 //   - rule (EffectiveRule): 生效规则（含扩展参数）。
@@ -658,7 +907,7 @@ func correlatedFor(verdict Verdict, all []Verdict) []string {
 //
 // 返回 Returns:
 //   - allowed (bool): 是否参与判定。
-func diskTargetAllowed(rule EffectiveRule, window MetricWindow) bool {
+func mountTargetAllowed(rule EffectiveRule, window MetricWindow) bool {
 	params := ParseParams(rule.ParamsJSON)
 	if len(params.IncludeMounts) > 0 {
 		matched := false

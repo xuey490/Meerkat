@@ -26,6 +26,8 @@ type MetricPart struct {
 	Name string `json:"name"`
 	// Unit 单位。
 	Unit string `json:"unit"`
+	// Operator 比较方向：>= / > / < / <=。
+	Operator string `json:"operator"`
 	// Explain 口径说明。
 	Explain string `json:"explain"`
 	// Value 当前值。
@@ -62,6 +64,8 @@ type Report struct {
 	Agent AgentRef `json:"agent"`
 	// Metric 指标信息。
 	Metric MetricPart `json:"metric"`
+	// RuleName 命中的规则名称。
+	RuleName string `json:"ruleName"`
 	// RuleSource 规则来源层级：global / role / agent。
 	RuleSource string `json:"ruleSource"`
 	// DedupKey 去重键。
@@ -149,12 +153,12 @@ func (r Report) Text() string {
 	}
 	fmt.Fprintf(&builder, "[%s] %s %s%s · %s（%s）\n",
 		r.Time.Local().Format("2006-01-02 15:04:05"), r.levelLabel(), metric.Name, target, r.hostLabel(), r.eventLabel())
-	fmt.Fprintf(&builder, "  指标: %s %.1f%s（命中阈值 %.1f%s，窗口 %s 内 %d/%d 点超标，已持续 %s）\n",
-		metric.Name, metric.Value, metric.Unit, metric.Threshold, metric.Unit,
+	fmt.Fprintf(&builder, "  指标: %s %s（命中阈值 %s，窗口 %s 内 %d/%d 点超标，已持续 %s）\n",
+		metric.Name, formatUnit(metric.Unit, metric.Value), formatUnit(metric.Unit, metric.Threshold),
 		formatDuration(time.Duration(metric.WindowSeconds)*time.Second),
 		metric.BreachPoints, metric.TotalPoints, formatDuration(time.Duration(metric.SustainedSeconds)*time.Second))
-	fmt.Fprintf(&builder, "  生效: 警告 %.1f%s / 严重 %.1f%s（来源：%s）\n",
-		metric.Warning, metric.Unit, metric.Critical, metric.Unit, r.SourceLabel())
+	fmt.Fprintf(&builder, "  生效: 警告 %s / 严重 %s（来源：%s）\n",
+		formatUnit(metric.Unit, metric.Warning), formatUnit(metric.Unit, metric.Critical), r.SourceLabel())
 	if r.CPUDetail != nil {
 		fmt.Fprintf(&builder, "  明细: user=%.1f%%  system=%.1f%%  iowait=%.1f%%\n",
 			r.CPUDetail.User, r.CPUDetail.System, r.CPUDetail.IOWait)
@@ -189,6 +193,10 @@ func (r Report) Text() string {
 // 返回 Returns:
 //   - label (string): 主机标签。
 func (r Report) hostLabel() string {
+	// 中心侧业务事实挂在虚拟主机上：展示成「中心服务器」而不是裸的 "center"。
+	if r.Agent.ID == CenterAgentID {
+		return CenterHostname
+	}
 	host := r.Agent.Hostname
 	if host == "" {
 		host = r.Agent.ID
@@ -218,6 +226,18 @@ func attributionName(item Attribution) string {
 		return fmt.Sprintf("%s(pid %d)", item.Process, item.PID)
 	}
 	return item.Process
+}
+
+// formatUnit 按单位格式化数值（供人读文本使用）。
+//
+// 参数 Parameters:
+//   - unit (string): 单位。
+//   - v (float64): 数值。
+//
+// 返回 Returns:
+//   - text (string): 带单位的文本。
+func formatUnit(unit string, v float64) string {
+	return FormatValue(MetricSpec{Unit: unit}, v)
 }
 
 // formatDuration 把时长格式化为「7m20s」这类紧凑形式。

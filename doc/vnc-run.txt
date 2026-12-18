@@ -1,0 +1,247 @@
+cat > /root/.vnc/xstartup << 'EOF'
+#!/bin/sh
+unset SESSION_MANAGER
+unset DBUS_SESSION_BUS_ADDRESS
+xsetroot -solid grey
+exec /usr/bin/xterm -ls -geometry 140x40+40+40 -fg black -bg white
+EOF
+chmod +x /root/.vnc/xstartup
+
+vncserver -kill :2 2>/dev/null
+rm -f /tmp/.X2-lock /tmp/.X11-unix/X2 /root/.vnc/*.pid
+
+vncserver :2 -geometry 1920x1080 -localhost no
+ss -lntp | grep 5902
+
+
+-------------------------------------
+
+# 有桌面环境就用它，没有的话至少保证 twm + xterm
+sudo apt-get install -y xterm twm x11-xserver-utils xfce4 2>/dev/null || true
+
+cat > ~/.vnc/xstartup << 'EOF'
+#!/bin/sh
+unset SESSION_MANAGER
+unset DBUS_SESSION_BUS_ADDRESS
+[ -r "$HOME/.Xresources" ] && xrdb "$HOME/.Xresources"
+if command -v startxfce4 >/dev/null; then
+  exec startxfce4
+fi
+xsetroot -solid grey
+xterm -geometry 80x24+10+10 -ls &
+exec twm
+EOF
+chmod +x ~/.vnc/xstartup
+
+vncserver -kill :2
+vncserver :2 -localhost no -geometry 1920x1080 -depth 24
+
+-------------------------------------------------
+
+
+rm -f /etc/apt/sources.list.d/guacamole*.list    # focal 的 guacamole PPA 已 404，是它卡住了整个 apt
+apt update
+apt install -y xfce4 xfce4-goodies dbus-x11
+which startxfce4                                  # 这次要能输出 /usr/bin/startxfce4
+
+xsetroot -solid grey
+xterm -geometry 80x24+10+10 -ls &
+exec twm
+EOF
+chmod +x ~/.vnc/xstartup
+
+vncserver -kill :2
+vncserver :2 -localhost no -geometry 1920x1080 -depth 24
+
+
+---------------------
+
+cat > /etc/systemd/system/vncserver-2.service <<'EOF'
+[Unit]
+Description=TigerVNC display :2 (port 5902)
+After=network.target
+
+[Service]
+Type=forking
+User=root
+Environment=HOME=/root
+Environment=USER=root
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStartPre=-/usr/bin/vncserver -kill :2
+ExecStartPre=-/bin/rm -f /tmp/.X2-lock /tmp/.X11-unix/X2
+ExecStart=/usr/bin/vncserver :2 -localhost no
+ExecStop=/usr/bin/vncserver -kill :2
+Restart=on-failure
+RestartSec=3
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl disable --now vncserver-1 2>/dev/null    # 那个 :1 的 unit 留着没用，禁掉
+rm -f /etc/systemd/system/vncserver-1.service
+systemctl daemon-reload
+
+systemctl enable --now vncserver-2
+systemctl status vncserver-2
+ss -lntp | grep 5902
+
+
+-----------------------
+
+root@vm3-virtual-machine:~# ss -lntp | grep 5902
+LISTEN    0         5                127.0.0.1:5902             0.0.0.0:*        users:(("Xtigervnc",pid=20085,fd=7))
+LISTEN    0         5                    [::1]:5902                [::]:*        users:(("Xtigervnc",pid=20085,fd=8))
+
+
+`ss` 输出的两个 `127.0.0.1:5902` / `[::1]:5902` 正好证实了判断。改法有两种：
+
+## 方式 A（推荐，最直接）：在 systemd 的启动参数里加 `-localhost no`
+
+编辑 `/etc/systemd/system/vncserver-2.service`，把 `ExecStart` 那行改成：
+
+```ini
+ExecStart=/usr/bin/vncserver :2 -localhost no
+```
+
+然后：
+
+```bash
+systemctl daemon-reload
+systemctl restart vncserver-2
+ss -lntp | grep 5902
+```
+
+预期变成 `0.0.0.0:5902`（和 `[::]:5902`）。这个方式不依赖配置文件是否存在，最可控。
+
+## 方式 B：改 TigerVNC 的配置文件
+
+|| 文件 | 作用范围 |
+| --- | --- | --- |
+| 全局 | `/etc/tigervnc/vncserver-config-defaults` | 本机所有 VNC 实例 |
+| 用户级 | `~/.vnc/config` | 仅当前用户（你现在是 root） |
+
+在文件里加一行（**如果原本已有 `localhost=yes` 要先删掉，两行会冲突**）：
+
+```bash
+# 全局方式
+mkdir -p /etc/tigervnc
+sed -i '/^localhost=/d' /etc/tigervnc/vncserver-config-defaults 2>/dev/null
+echo 'localhost=no' >> /etc/tigervnc/vncserver-config-defaults
+
+systemctl restart vncserver-2
+ss -lntp | grep 5902
+```
+
+配置文件的语法是 `option=value`（不带前导 `-`），等价于命令行的 `-localhost no`。
+
+## 改完就能连了
+
+`0.0.0.0:5902` 之后，endpoint 保持 `192.168.1.18:5902` 就能连上——**界面不用动，也不用重启 webserver**。
+
+## 一个安全提醒（你自己权衡）
+
+`0.0.0.0` 意味着 **5902 对整个局域网开放**。能访问到这台机器的人都能尝试连接，只靠一个 VNC 密码（VncAuth）防着——这类密码是出了名的容易被暴力破解。
+
+而如果目的只是「让 guacd 连上」，**把 endpoint 的连接地址改成 `127.0.0.1`** 是等效的，且 5902 完全不对外暴露、不用重启 VNC 服务、改一次界面就完事：
+
+| 方案 | 5902 暴露面 | 操作量 |
+| --- | --- | --- |
+| 改成 `0.0.0.0`（你要做的） | 对局域网开放 | 改 unit/配置 + 重启 VNC |
+| 改 endpoint 为 `127.0.0.1` | 仅本机回环 | 界面改一个字 |
+
+两种都能连通，选哪个看你——如果这台 vm3 的 5902 你还有别的用途（比如别的工具直连），那就用方式 A/B；纯粹为 guacd 服务的话，第二种更省事也更安全。
+
+
+###############################
+
+`:2` 起来了，这就**证实了 `:1` 是专属的资源残留**（`/tmp/.X11-unix` 目录本身没问题，否则 `:2` 也起不来）。注意那句 `Cleaning stale pidfile`——`:2` 也有残留，但 `vncserver` 自己清掉了，`:1` 的那种残留它清不掉。
+
+## ⚠️ 但先别急着配 endpoint，确认桌面真的起来了
+
+你上一步的 `apt install xfce4` 因为 `apt update` 报 404 **被短路跳过了**。如果 `startxfce4` 还不存在，X 起来了但会话是空的——**连上去会黑屏**。先验证：
+
+```bash
+which startxfce4                      # 无输出 = 没装，必须先装
+ss -lntp | grep 5902                  # 应有 127.0.0.1:5902
+ps -ef | grep -E '[X]tigervnc|[x]fwm4|[s]tartxfce4'
+tail -20 ~/.vnc/vm3-virtual-machine:2.log
+```
+
+**如果 `which startxfce4` 是空的**，先修 apt 装桌面：
+
+```bash
+rm -f /etc/apt/sources.list.d/guacamole*.list    # focal 的 guacamole PPA 已 404，是它卡住了整个 apt
+apt update
+apt install -y xfce4 xfce4-goodies dbus-x11
+which startxfce4                                  # 这次要能输出 /usr/bin/startxfce4
+
+vncserver -kill :2
+vncserver :2                                      # 用新桌面重启会话
+```
+
+## 配成开机自启（`:2` 版）
+
+手动 `vncserver :2` 重启机器就没了，换成 systemd：
+
+```bash
+cat > /etc/systemd/system/vncserver-2.service <<'EOF'
+[Unit]
+Description=TigerVNC display :2 (port 5902)
+After=network.target
+
+[Service]
+Type=forking
+User=root
+Environment=HOME=/root
+Environment=USER=root
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStartPre=-/usr/bin/vncserver -kill :2
+ExecStartPre=-/bin/rm -f /tmp/.X2-lock /tmp/.X11-unix/X2
+ExecStart=/usr/bin/vncserver :2
+ExecStop=/usr/bin/vncserver -kill :2
+Restart=on-failure
+RestartSec=3
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl disable --now vncserver-1 2>/dev/null    # 那个 :1 的 unit 留着没用，禁掉
+rm -f /etc/systemd/system/vncserver-1.service
+systemctl daemon-reload
+
+systemctl enable --now vncserver-2
+systemctl status vncserver-2
+ss -lntp | grep 5902
+```
+
+## endpoint 配置要跟着改
+
+display 号 + 5900 = 端口，所以**用 `:2` 就是 5902**：
+
+| 字段 | 值 |
+| --- | --- |
+| 协议 | VNC |
+| 连接地址 | `127.0.0.1`（guacd 与 VNC 同机，走回环，不用对外开放） |
+| **端口** | **`5902`** ← 别填成 5900 |
+| 密码 | `vncpasswd` 设的那个（`/root/.vnc/passwd`） |
+
+配好后在服务器列表点「VNC 远程桌面」，guacd 会连本机 `5902`。
+
+## 顺带清掉 `:1` 的残留（可选，免得以后又踩）
+
+```bash
+vncserver -kill :1 2>/dev/null
+pkill -f 'Xtigervnc :1'
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+ls -la /tmp/.X11-unix/     # 确认 X1 已消失
+```
+
+先跑上面那 4 条验证命令，把 `which startxfce4` 的结果告诉我——如果它是空的，你连上去一定是黑屏，得先把桌面装上。

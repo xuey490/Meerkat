@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"monitor-client/internal/eventcount"
 )
 
 type Process struct {
@@ -47,12 +49,20 @@ type Snapshot struct {
 	Processes          []Process     `json:"processes,omitempty"`
 	Temperatures       []Temperature `json:"temperatures,omitempty"`
 	ListeningPorts     []Port        `json:"listening_ports,omitempty"`
-	LastError          string        `json:"last_error,omitempty"`
+	// EventMetrics 事件型指标（窗口内发生次数），由 eventcount 采集。
+	//
+	// 键为指标标识（oom_count / fs_error_count / hw_error_count / readonly_fs /
+	// docker_down / container_crash / ntp_offset）。**采集失败的项不会出现**，
+	// 下游必须把「缺键」当作未知，不能补 0。
+	EventMetrics map[string]float64 `json:"event_metrics,omitempty"`
+	LastError    string             `json:"last_error,omitempty"`
 }
 
 type Monitor struct {
 	mu    sync.RWMutex
 	state Snapshot
+	// events 事件型指标采集器（与指标刷新分开：内核日志与容器状态的变化粒度更粗）。
+	events *eventcount.Collector
 }
 
 // PrimaryIPv4 returns the most suitable active non-loopback IPv4 address.
@@ -108,10 +118,16 @@ func PrimaryIPv4() string {
 }
 
 func New() *Monitor {
-	return &Monitor{state: Snapshot{SystemTime: time.Now().UTC()}}
+	return &Monitor{
+		state:  Snapshot{SystemTime: time.Now().UTC()},
+		events: eventcount.New(),
+	}
 }
 
 func (m *Monitor) Run(ctx context.Context) {
+	// 事件型指标单独一条协程：它的采集命令（dmesg / docker / chronyc）比读 /proc 慢，
+	// 混在同一轮里会拖长快照间隔，让 CPU/内存曲线出现规律性空洞。
+	go m.events.Run(ctx)
 	m.Refresh(ctx)
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
@@ -134,10 +150,20 @@ func (m *Monitor) Refresh(ctx context.Context) {
 
 func (m *Monitor) Snapshot() Snapshot {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
 	snapshot := m.state
+	m.mu.RUnlock()
 	snapshot.Processes = append([]Process(nil), snapshot.Processes...)
 	snapshot.ListeningPorts = append([]Port(nil), snapshot.ListeningPorts...)
+	// 事件型指标直接从采集器取实时值，而不是读 m.state 里的副本。
+	//
+	// 踩过的坑（实测）：如果在 Refresh 里把 m.events.Snapshot() 合并进 m.state，
+	// 首轮 Refresh 会早于 eventcount 的第一轮采集完成（dmesg + docker + ntp 要几百毫秒），
+	// 于是合并到的是空 map；要等 30 秒后的下一轮才有值。
+	// 表现是「agent 刚启动的 30 秒内，healthz 与心跳里都没有 event_metrics」，
+	// 排查时极易误判成「采集器没工作」。这里改成每次读快照都现取，消除这个窗口。
+	if metrics := m.events.Snapshot(); len(metrics) > 0 {
+		snapshot.EventMetrics = metrics
+	}
 	return snapshot
 }
 

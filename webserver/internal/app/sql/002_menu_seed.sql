@@ -25,12 +25,11 @@ VALUES
   (102, 100, '服务器列表', 'MonitorAgents',    'monitor:agent:list',  2, 'agents',             'monitor/agent/index',       '', 'table',    12, '', 2, 2, 2, 2, 2, 2, '', '[]', 0, NULL, 1, '', localtimestamp, localtimestamp),
   (103, 100, '服务器详情', 'MonitorAgentDetail', 'monitor:agent:detail', 2, 'agents/:id',      'monitor/agent-detail/index', '', 'document', 13, '', 2, 2, 1, 2, 2, 2, '', '[]', 0, NULL, 1, '参数路由，菜单中隐藏', localtimestamp, localtimestamp),
   (104, 100, '告警中心', 'MonitorAlerts',      'monitor:alert:list',  2, 'alerts',             'monitor/alert/index',       '', 'shield',   14, '', 2, 2, 2, 2, 2, 2, '', '[]', 0, NULL, 1, '', localtimestamp, localtimestamp),
-  (105, 100, '会话审计', 'MonitorAudit',       'monitor:audit:view',  2, 'audit',              'monitor/audit/index',       '', 'history',  15, '', 2, 2, 2, 2, 2, 2, '', '[]', 0, NULL, 1, 'SSH/RDP 会话记录与录像回放', localtimestamp, localtimestamp),
+  (105, 100, '会话审计', 'MonitorAudit',       'monitor:audit:view',  2, 'audit',              'monitor/audit/index',       '', 'history',  15, '', 2, 2, 2, 2, 2, 2, '', '[]', 0, NULL, 1, '统一会话审计：SSH / RDP / VNC 会话记录、命令流与录像回放', localtimestamp, localtimestamp),
   (106, 100, '高危命令', 'MonitorDangerousCommand', 'monitor:dangerous-command:list', 2, 'dangerous-command', 'monitor/dangerous-command/index', '', 'warning', 16, '', 2, 2, 2, 2, 2, 2, '', '[]', 0, NULL, 1, 'SSH 高危命令拦截规则管理', localtimestamp, localtimestamp),
   (107, 100, '计划任务', 'MonitorJob', 'monitor:job:list', 2, 'job', 'monitor/job/index', '', 'time', 17, '', 2, 2, 2, 2, 2, 2, '', '[]', 0, NULL, 1, '定时任务调度与管理', localtimestamp, localtimestamp),
   (108, 100, '任务日志', 'MonitorJobLog', 'monitor:job-log:list', 2, 'job-log', 'monitor/job/log', '', 'document', 18, '', 2, 2, 2, 2, 2, 2, '', '[]', 0, NULL, 1, '计划任务执行日志', localtimestamp, localtimestamp),
-  (109, 100, '告警规则', 'MonitorAlertRule', 'monitor:alert:rule:list', 2, 'alert-rule', 'monitor/alert-rule/index', '', 'bell', 19, '', 2, 2, 2, 2, 2, 2, '', '[]', 0, NULL, 1, '资源告警阈值：全局默认与按角色配置', localtimestamp, localtimestamp),
-  (110, 100, '远程桌面会话', 'MonitorRdpSession', 'monitor:rdp:view', 2, 'rdp-sessions', 'monitor/remote-session/index', '', 'monitor', 20, '', 2, 2, 2, 2, 2, 2, '', '[]', 0, NULL, 1, 'RDP / VNC 远程会话记录与录像回放', localtimestamp, localtimestamp) ON CONFLICT DO NOTHING;
+  (109, 100, '告警规则', 'MonitorAlertRule', 'monitor:alert:rule:list', 2, 'alert-rule', 'monitor/alert-rule/index', '', 'bell', 19, '', 2, 2, 2, 2, 2, 2, '', '[]', 0, NULL, 1, '资源告警阈值：全局默认与按角色配置', localtimestamp, localtimestamp) ON CONFLICT DO NOTHING;
 
 -- ---------------------------------------------------------------------------
 -- 系统管理
@@ -138,7 +137,11 @@ VALUES
   (1029, 102, '服务操作', 'MonitorSSHServiceManage', 'monitor:ssh:service:manage', 3, '', '', '', '', 9, '', 2, 2, 2, 2, 2, 2, '', '', 0, NULL, 1, 'SSH 控制台系统服务面板的启停/重启/开机自启（高危）', localtimestamp, localtimestamp),
   -- 清理采集数据：删除该主机在时序库中的全部指标与 PostgreSQL 的采集回执（metric_receipts）。
   -- 不可逆且影响历史曲线，因此不复用任何查看类标识。
-  (1030, 102, '清理数据', 'MonitorMetricsClean', 'monitor:metrics:clean', 3, '', '', '', '', 10, '', 2, 2, 2, 2, 2, 2, '', '', 0, NULL, 1, '清理该服务器在时序库中的采集指标与采集回执（不可逆）', localtimestamp, localtimestamp) ON CONFLICT DO NOTHING;
+  (1030, 102, '清理数据', 'MonitorMetricsClean', 'monitor:metrics:clean', 3, '', '', '', '', 10, '', 2, 2, 2, 2, 2, 2, '', '', 0, NULL, 1, '清理该服务器在时序库中的采集指标与采集回执（不可逆）', localtimestamp, localtimestamp),
+  -- 删除服务器：连同告警/事件中心/变更/安全/AI/远程运维/指标与服务器记录本身一并清理（不可逆）。
+  (1031, 102, '删除服务器', 'MonitorAgentDelete', 'monitor:agent:delete', 3, '', '', '', '', 11, '', 2, 2, 2, 2, 2, 2, '', '', 0, NULL, 1, '删除该服务器及其全部关联数据（事件、告警、规则、变更、序列化数据与指标，不可逆）', localtimestamp, localtimestamp),
+  -- 系统管理：查看服务器进程/网络/端口/磁盘/用户/用户组（SSH 或 Agent 控制通道实时采集）。
+  (1032, 102, '系统管理', 'MonitorAgentSystem', 'monitor:agent:system', 3, '', '', '', '', 12, '', 2, 2, 2, 2, 2, 2, '', '', 0, NULL, 1, '查看服务器进程/网络/端口/磁盘/用户/用户组（SSH 或 Agent 控制通道实时采集）', localtimestamp, localtimestamp) ON CONFLICT DO NOTHING;
 
 -- ---------------------------------------------------------------------------
 -- 列表权限（type=3，只读授权入口）
@@ -185,9 +188,8 @@ INSERT INTO sa_system_menu
    generate_id, generate_key, status, remark, create_time, update_time)
 VALUES
   (1041, 104, '清理告警', 'MonitorAlertDelete', 'monitor:alert:delete', 3, '', '', '', '', 1, '', 2, 2, 2, 2, 2, 2, '', '', 0, NULL, 1, '批量清理告警记录（仍在活动的告警会被同时结束）', localtimestamp, localtimestamp),
-  (1051, 105, '清理会话', 'MonitorAuditDelete', 'monitor:audit:delete', 3, '', '', '', '', 1, '', 2, 2, 2, 2, 2, 2, '', '', 0, NULL, 1, '批量清理 SSH 会话审计记录（含命令流与录像）', localtimestamp, localtimestamp),
-  (1082, 108, '清理日志', 'JobLogDelete', 'monitor:job-log:delete', 3, '', '', '', '', 2, '', 2, 2, 2, 2, 2, 2, '', '', 0, NULL, 1, '批量清理选中的任务执行日志', localtimestamp, localtimestamp),
-  (1101, 110, '清理会话', 'MonitorRdpSessionDelete', 'monitor:rdp:delete', 3, '', '', '', '', 1, '', 2, 2, 2, 2, 2, 2, '', '', 0, NULL, 1, '批量清理远程桌面会话记录（含录像）', localtimestamp, localtimestamp) ON CONFLICT DO NOTHING;
+  (1051, 105, '清理会话', 'MonitorAuditDelete', 'monitor:audit:delete', 3, '', '', '', '', 1, '', 2, 2, 2, 2, 2, 2, '', '', 0, NULL, 1, '批量清理会话审计记录（SSH / RDP / VNC，含命令流与录像）', localtimestamp, localtimestamp),
+  (1082, 108, '清理日志', 'JobLogDelete', 'monitor:job-log:delete', 3, '', '', '', '', 2, '', 2, 2, 2, 2, 2, 2, '', '', 0, NULL, 1, '批量清理选中的任务执行日志', localtimestamp, localtimestamp) ON CONFLICT DO NOTHING;
 
 -- ---------------------------------------------------------------------------
 -- 角色菜单授权
@@ -237,7 +239,6 @@ UPDATE sa_system_menu SET slug = 'monitor:sftp:read' WHERE id = 1027 AND (slug I
 UPDATE sa_system_menu SET slug = 'monitor:sftp:write' WHERE id = 1028 AND (slug IS NULL OR slug = '');
 UPDATE sa_system_menu SET slug = 'monitor:ssh:service:manage' WHERE id = 1029 AND (slug IS NULL OR slug = '');
 UPDATE sa_system_menu SET slug = 'monitor:metrics:clean' WHERE id = 1030 AND (slug IS NULL OR slug = '');
-UPDATE sa_system_menu SET slug = 'monitor:rdp:view' WHERE id = 110 AND (slug IS NULL OR slug = '');
 UPDATE sa_system_menu SET slug = 'monitor:dangerous-command:create' WHERE id = 1061 AND (slug IS NULL OR slug = '');
 UPDATE sa_system_menu SET slug = 'monitor:dangerous-command:update' WHERE id = 1062 AND (slug IS NULL OR slug = '');
 UPDATE sa_system_menu SET slug = 'monitor:dangerous-command:delete' WHERE id = 1063 AND (slug IS NULL OR slug = '');
@@ -304,4 +305,3 @@ UPDATE sa_system_menu SET slug = 'sys:online:kick' WHERE id = 2131 AND (slug IS 
 UPDATE sa_system_menu SET slug = 'monitor:alert:delete' WHERE id = 1041 AND (slug IS NULL OR slug = '');
 UPDATE sa_system_menu SET slug = 'monitor:audit:delete' WHERE id = 1051 AND (slug IS NULL OR slug = '');
 UPDATE sa_system_menu SET slug = 'monitor:job-log:delete' WHERE id = 1082 AND (slug IS NULL OR slug = '');
-UPDATE sa_system_menu SET slug = 'monitor:rdp:delete' WHERE id = 1101 AND (slug IS NULL OR slug = '');

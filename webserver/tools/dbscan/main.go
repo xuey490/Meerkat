@@ -156,12 +156,12 @@ type tableInfo struct {
 
 // report 是最终产物（Markdown + JSON 共用同一份数据）。
 type report struct {
-	GeneratedAt   time.Time   `json:"generatedAt"`
-	DataSource    string      `json:"dataSource"`
-	Workspace     string      `json:"workspace"`
-	ScannedFiles  int         `json:"scannedFiles"`
-	SkippedDirs   []string    `json:"skippedDirs"`
-	Tables        []tableInfo `json:"tables"`
+	GeneratedAt  time.Time   `json:"generatedAt"`
+	DataSource   string      `json:"dataSource"`
+	Workspace    string      `json:"workspace"`
+	ScannedFiles int         `json:"scannedFiles"`
+	SkippedDirs  []string    `json:"skippedDirs"`
+	Tables       []tableInfo `json:"tables"`
 	// PlannedOnlyTables 建表脚本里 CREATE TABLE 过、但当前库里不存在的表
 	//（规划过没创建，或后来被删了；对照 database/init.sql 与各服务的建表语句）。
 	PlannedOnlyTables []string `json:"plannedOnlyTables"`
@@ -172,8 +172,8 @@ type report struct {
 
 // serverVersion、dbName 用于报告抬头。
 type connInfo struct {
-	DSN     string
-	Version string
+	DSN      string
+	Version  string
 	Database string
 }
 
@@ -376,9 +376,9 @@ func loadColumns(ctx context.Context, db *sql.DB, tables []tableInfo, index map[
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var (
-			schema, table  string
-			column         columnInfo
-			nullable       string
+			schema, table string
+			column        columnInfo
+			nullable      string
 		)
 		if err := rows.Scan(&schema, &table, &column.Name, &column.DataType, &nullable,
 			&column.Default, &column.Position); err != nil {

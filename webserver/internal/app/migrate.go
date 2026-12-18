@@ -30,6 +30,13 @@ var seedFiles = []string{
 	"sql/001_schema.sql",
 	"sql/002_menu_seed.sql",
 	"sql/003_system_seed.sql",
+	"sql/004_ai_menu_seed.sql",
+	"sql/005_porting_menu_seed.sql",
+	"sql/006_eventcenter_menu_seed.sql",
+	"sql/007_alert_channel_menu_seed.sql",
+	"sql/008_change_menu_seed.sql",
+	"sql/009_session_audit_merge_seed.sql",
+	"sql/010_batch_menu_seed.sql",
 }
 
 // superAdminRoleCode 是内置超级管理员角色编码，与 003_system_seed.sql 保持一致。

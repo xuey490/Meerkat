@@ -103,6 +103,8 @@ func TestServiceOperationBlocked(t *testing.T) {
 		// 防火墙与审计
 		"ufw.service", "firewalld.service", "nftables.service", "iptables.service",
 		"fail2ban.service", "auditd.service", "apparmor.service", "polkit.service",
+		// systemd 模板单元（@.service）本身不可直接操作，需指定实例名
+		"fssadmin-service@.service", "getty@.service",
 		// 大小写不敏感
 		"SSHD.SERVICE",
 	}
@@ -116,6 +118,8 @@ func TestServiceOperationBlocked(t *testing.T) {
 		"nginx.service", "redis-server.service", "mysqld.service", "docker.service",
 		"containerd.service", "cron.service", "telegraf.service", "monitor-agent.service",
 		"guacd.service", "vncserver-2.service", "unattended-upgrades.service",
+		// 模板的实例单元可正常操作
+		"fssadmin-service@fssadmin-file.service",
 		// D-Bus 的服务激活别名（蓝牙 / WiFi）只是"某服务的别名"，不是系统总线本身，
 		// 不该被 systemd-/dbus 这类族前缀误伤——拦错了理由也是错的。
 		"dbus-org.bluez.service", "dbus-fi.w1.wpa_supplicant1.service",

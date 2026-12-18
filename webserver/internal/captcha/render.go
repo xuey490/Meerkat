@@ -114,8 +114,8 @@ func drawBackground(img *image.RGBA) {
 func drawGlyph(img *image.RGBA, glyph []string, index, scale, width, height int) {
 	glyphWidth := glyphCols * scale
 	originX := padding + index*(glyphWidth+gap)
-	offsetY := padding + randInt(height-2*padding-glyphRows*scale+1)
-	shear := randInt(3) - 1 // 逐行水平剪切量，取值 -1/0/1，制造倾斜
+	offsetY := padding + noiseRandInt(height-2*padding-glyphRows*scale+1)
+	shear := noiseRandInt(3) - 1 // 逐行水平剪切量，取值 -1/0/1，制造倾斜
 	foreground := foregroundColor()
 	for row, line := range glyph {
 		for col, bit := range line {
@@ -148,7 +148,20 @@ func foregroundColor() color.RGBA {
 		{R: 55, G: 65, B: 81, A: 255},
 		{R: 120, G: 53, B: 15, A: 255},
 	}
-	return palette[randInt(len(palette))]
+	return palette[noiseRandInt(len(palette))]
+}
+
+// noiseRandInt 供图像装饰用的随机整数：随机源异常时静默取 0。
+//
+// 与 store.go 的 randInt（返回错误）不同：这里的随机性只影响干扰线/颜色等
+// 「卖相」，不承载安全语义（安全的验证码文本在 store.go 里生成且失败即报错），
+// 因此降级可接受，不值得为此让整张图渲染失败。
+func noiseRandInt(max int) int {
+	value, err := randInt(max)
+	if err != nil {
+		return 0
+	}
+	return value
 }
 
 // drawNoise 在画布上叠加干扰线与噪点，增加机器识别难度。
@@ -160,11 +173,11 @@ func drawNoise(img *image.RGBA) {
 	width, height := bounds.Max.X, bounds.Max.Y
 	noise := color.RGBA{R: 120, G: 130, B: 150, A: 255}
 	for i := 0; i < 4; i++ {
-		x := randInt(width)
-		y := randInt(height)
-		length := width/4 + randInt(width/3)
+		x := noiseRandInt(width)
+		y := noiseRandInt(height)
+		length := width/4 + noiseRandInt(width/3)
 		step := 1
-		if randInt(2) == 0 {
+		if noiseRandInt(2) == 0 {
 			step = -1
 		}
 		for stepIndex := 0; stepIndex < length; stepIndex++ {
@@ -176,7 +189,7 @@ func drawNoise(img *image.RGBA) {
 		}
 	}
 	for i := 0; i < width*height/40; i++ {
-		img.Set(randInt(width), randInt(height), noise)
+		img.Set(noiseRandInt(width), noiseRandInt(height), noise)
 	}
 }
 

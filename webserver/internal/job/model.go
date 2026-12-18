@@ -23,6 +23,22 @@ type Job struct {
 	Status string `gorm:"column:status;size:1;not null;default:'0'" json:"status"`
 	// Remark 备注。
 	Remark string `gorm:"column:remark;size:500" json:"remark"`
+	// AgentPrompt AI 任务的提示词（invoke_target = aiAgentTask 时必填）。
+	AgentPrompt string `gorm:"column:agent_prompt;type:text" json:"agentPrompt"`
+	// AgentMaxSteps AI 任务最大工具调用步数（0 按助手设置）。
+	AgentMaxSteps int `gorm:"column:agent_max_steps;not null;default:12" json:"agentMaxSteps"`
+	// AgentTimeoutSeconds AI 任务总超时（秒）；0 按 600 秒处理。
+	AgentTimeoutSeconds int `gorm:"column:agent_timeout_seconds;not null;default:600" json:"agentTimeoutSeconds"`
+	// FailCount 连续失败次数（成功即清零；连续 3 次自动停用任务）。
+	FailCount int `gorm:"column:fail_count;not null;default:0" json:"failCount"`
+	// LastReport 最近一次运行的报告相对路径（view/download 端点的 name 参数）。
+	LastReport string `gorm:"column:last_report;size:512;not null;default:''" json:"lastReport"`
+	// LastStatus 最近一次运行状态：success / failed / 空串（从未运行）。
+	LastStatus string `gorm:"column:last_status;size:16;not null;default:''" json:"lastStatus"`
+	// LastRunAt 最近一次运行时间。
+	LastRunAt *time.Time `gorm:"column:last_run_at" json:"lastRunAt"`
+	// SkippedTools 最近一次运行因无人值守被拒绝的工具名（顿号分隔）。
+	SkippedTools string `gorm:"column:skipped_tools;size:512;not null;default:''" json:"skippedTools"`
 	// DelFlag 删除标志（0正常 1删除）。
 	DelFlag string `gorm:"column:del_flag;size:1;not null;default:'0'" json:"delFlag"`
 	// CreatedBy 创建者。

@@ -166,6 +166,45 @@ type RDPSession struct {
 // TableName 返回 rdp_sessions 表名。
 func (RDPSession) TableName() string { return "rdp_sessions" }
 
+// UnifiedSession 统一会话审计条目：把 ssh_sessions 与 rdp_sessions 合并为同一列表视图。
+//
+// 两张表主键会重复，因此用 Key（协议:主键）作为前端行标识；SourceID 保留原表主键，
+// 供命令流 / 录像回放 / 清理等接口回查。Hostname 来自 agents 表，查不到时为空串。
+type UnifiedSession struct {
+	// Key 统一行标识：ssh:12 / rdp:8 / vnc:3。
+	Key string `gorm:"-" json:"key"`
+	// Protocol 协议：ssh / rdp / vnc。
+	Protocol string `json:"protocol"`
+	// SourceID 原表主键。
+	SourceID uint `json:"sourceId"`
+	// AgentID 目标资产主键。
+	AgentID string `json:"agentId"`
+	// Hostname 目标资产主机名（关联 agents 表，可能为空）。
+	Hostname string `json:"hostname"`
+	// Operator 操作人账号。
+	Operator string `json:"operator"`
+	// Username 登录目标机的用户名。
+	Username string `json:"username"`
+	// ClientIP 操作人来源 IP。
+	ClientIP string `json:"clientIp"`
+	// Status 状态：active / closed / failed。
+	Status string `json:"status"`
+	// CloseReason 断开原因。
+	CloseReason string `json:"closeReason"`
+	// RecordingPath 录像相对路径；为空表示没有录像。
+	RecordingPath string `json:"recordingPath"`
+	// BytesIn 从客户端收到的字节数。
+	BytesIn int64 `json:"bytesIn"`
+	// BytesOut 发送给客户端的字节数。
+	BytesOut int64 `json:"bytesOut"`
+	// DurationSec 持续时长（秒）；进行中的会话按当前时间实时计算。
+	DurationSec int64 `json:"durationSec"`
+	// StartedAt 开始时间。
+	StartedAt time.Time `json:"startedAt"`
+	// EndedAt 结束时间（进行中为空）。
+	EndedAt *time.Time `json:"endedAt"`
+}
+
 // DangerousCommand 对应 dangerous_commands 表：高危命令拦截规则。
 type DangerousCommand struct {
 	// ID 主键（自增）。

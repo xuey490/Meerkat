@@ -11,12 +11,12 @@ labels:
   site: local
   role: windows
 listen_address: "127.0.0.1:9510"
-server_address: "156.245.247.3:9500"
-# server_address: "127.0.0.1:9500"
+# 跨机部署示例（请按实际环境填写，勿提交真实公网/内网地址）：server_address: "192.0.2.10:9500"
+server_address: "127.0.0.1:9500"
 insecure_tls: false
 
 # 手动指定上报 IP（用于云服务器公网 IP 场景，不配置则自动探测网卡 IP）
-# report_ip: "1.2.3.4"
+report_ip: ""
 
 # Path convention: like server/webserver, every relative path is resolved against the process
 # working directory, which the one-click scripts set to the package root (the parent of client/).
@@ -30,8 +30,6 @@ heartbeat_interval: 5s
 reconnect_max: 30s
 max_spool_bytes: 1073741824
 max_spool_age: 24h
-max_backlog_batches: 10
-max_backlog_parallel: 1
 backlog_rate_bytes_per_second: 1048576
 retry_base: 1s
 retry_max: 5m

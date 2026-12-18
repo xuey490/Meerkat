@@ -23,6 +23,8 @@ type Service struct {
 	entries      map[uint]cron.EntryID
 	mu           sync.RWMutex
 	taskRegistry map[string]TaskFunc
+	// agentRunner AI 任务运行器（RegisterAgentRunner 注入；nil 时 AI 任务不可执行）。
+	agentRunner  AgentRunner
 	influxURL    string
 	influxToken  string
 	influxOrg    string
@@ -43,6 +45,37 @@ type PostgresConfig struct {
 
 // TaskFunc 是任务执行函数签名。
 type TaskFunc func(ctx context.Context, svc *Service) (string, error)
+
+// AgentTaskTarget 是 AI 巡检任务在 sa_job.invoke_target 里的固定值。
+// 每条任务的实际执行闭包按「<target>#<jobID>」注册（多条 AI 任务互不覆盖）。
+const AgentTaskTarget = "aiAgentTask"
+
+// AgentTaskSpec 描述一次 AI 任务的入参。
+type AgentTaskSpec struct {
+	// Name 任务名（报告归档目录名）。
+	Name string
+	// Prompt 巡检提示词。
+	Prompt string
+	// MaxSteps 最大工具调用步数；0 按助手设置。
+	MaxSteps int
+}
+
+// AgentTaskResult 是一次 AI 任务的产物。
+type AgentTaskResult struct {
+	// ReportPath 报告相对路径（相对归档目录）。
+	ReportPath string
+	// Skipped 因无人值守被拒绝的工具名。
+	Skipped []string
+	// Summary 结论摘要（写入任务日志）。
+	Summary string
+}
+
+// AgentRunner 是 AI 任务运行器签名：由应用层把 AI 服务闭包注入，
+// job 包不反向依赖 ai 包。
+type AgentRunner func(ctx context.Context, spec AgentTaskSpec) (AgentTaskResult, error)
+
+// agentAutoDisableAfter 连续失败自动停用的阈值（避免「每天失败每天告警」）。
+const agentAutoDisableAfter = 3
 
 // New 创建计划任务服务。
 //
@@ -123,6 +156,13 @@ func (s *Service) RegisterTask(name string, fn TaskFunc) {
 	s.taskRegistry[name] = fn
 }
 
+// RegisterAgentRunner 注入 AI 任务运行器（应用装配阶段调用一次）。
+func (s *Service) RegisterAgentRunner(fn AgentRunner) {
+	if fn != nil {
+		s.agentRunner = fn
+	}
+}
+
 // ---------------------------------------------------------------------------
 // CRUD
 // ---------------------------------------------------------------------------
@@ -168,18 +208,23 @@ func (s *Service) CreateJob(row *Job) error {
 }
 
 // UpdateJob 更新计划任务（只更新非零值字段，避免覆盖 del_flag/status）。
+// 保存会把 AI 任务的连败计数清零（「手动保存复位」语义，同 OpsMini）。
 func (s *Service) UpdateJob(row *Job) error {
 	row.UpdatedAt = time.Now()
 	if err := s.db.Model(&Job{}).Where("id = ?", row.ID).Updates(map[string]any{
-		"job_name":        row.Name,
-		"job_group":       row.Group,
-		"invoke_target":   row.InvokeTarget,
-		"cron_expression": row.CronExpression,
-		"misfire_policy":  row.MisfirePolicy,
-		"concurrent":      row.Concurrent,
-		"remark":          row.Remark,
-		"update_by":       row.UpdatedBy,
-		"update_time":     row.UpdatedAt,
+		"job_name":              row.Name,
+		"job_group":             row.Group,
+		"invoke_target":         row.InvokeTarget,
+		"cron_expression":       row.CronExpression,
+		"misfire_policy":        row.MisfirePolicy,
+		"concurrent":            row.Concurrent,
+		"remark":                row.Remark,
+		"agent_prompt":          row.AgentPrompt,
+		"agent_max_steps":       row.AgentMaxSteps,
+		"agent_timeout_seconds": row.AgentTimeoutSeconds,
+		"fail_count":            0,
+		"update_by":             row.UpdatedBy,
+		"update_time":           row.UpdatedAt,
 	}).Error; err != nil {
 		return err
 	}
@@ -193,6 +238,8 @@ func (s *Service) UpdateJob(row *Job) error {
 // DeleteJob 删除计划任务（逻辑删除）。
 func (s *Service) DeleteJob(id uint) error {
 	s.unschedule(id)
+	// AI 任务的执行闭包按复合键注册，删除时一并移除，避免注册表泄漏。
+	delete(s.taskRegistry, agentRegistryKey(id))
 	result := s.db.Model(&Job{}).Where("id = ?", id).Update("del_flag", "1")
 	if result.Error != nil {
 		return result.Error
@@ -292,7 +339,23 @@ func (s *Service) schedule(j Job) error {
 	if j.CronExpression == "" {
 		return nil
 	}
-	if _, ok := s.taskRegistry[j.InvokeTarget]; !ok {
+	key := j.InvokeTarget
+	if j.InvokeTarget == AgentTaskTarget {
+		// AI 任务按任务 ID 独立注册闭包：多条 AI 任务各自持有提示词，互不覆盖。
+		if s.agentRunner == nil {
+			return fmt.Errorf("AI 巡检运行器未装配（invoke_target=%s 的任务无法执行）", j.InvokeTarget)
+		}
+		if strings.TrimSpace(j.AgentPrompt) == "" {
+			return fmt.Errorf("AI 任务必须配置提示词")
+		}
+		key = agentRegistryKey(j.ID)
+		runner := s.agentRunner
+		jobRow := j
+		s.taskRegistry[key] = func(ctx context.Context, svc *Service) (string, error) {
+			return svc.runAgentJob(ctx, jobRow, runner)
+		}
+	}
+	if _, ok := s.taskRegistry[key]; !ok {
 		return fmt.Errorf("未知任务目标: %s", j.InvokeTarget)
 	}
 	entryID, err := s.cron.AddFunc(j.CronExpression, func() {
@@ -307,6 +370,54 @@ func (s *Service) schedule(j Job) error {
 	return nil
 }
 
+// agentRegistryKey 生成 AI 任务的注册表键（按任务 ID 隔离）。
+func agentRegistryKey(id uint) string {
+	return fmt.Sprintf("%s#%d", AgentTaskTarget, id)
+}
+
+// taskForLookup 按任务取执行函数：普通任务直接命中；AI 任务按复合键查找。
+func (s *Service) taskForLookup(j Job) (TaskFunc, bool) {
+	if fn, ok := s.taskRegistry[j.InvokeTarget]; ok {
+		return fn, true
+	}
+	fn, ok := s.taskRegistry[agentRegistryKey(j.ID)]
+	return fn, ok
+}
+
+// runAgentJob 执行一次 AI 巡检任务：调用运行器、归档报告并登记运行产物。
+// 无论成败都归档报告（「跑坏了也要留下证据」）；错误向上交给 execute 记入失败计数。
+func (s *Service) runAgentJob(ctx context.Context, j Job, runner AgentRunner) (string, error) {
+	result, runErr := runner(ctx, AgentTaskSpec{Name: j.Name, Prompt: j.AgentPrompt, MaxSteps: j.AgentMaxSteps})
+	svc := s
+	_ = svc.recordAgentOutcome(j.ID, result.ReportPath, strings.Join(result.Skipped, "、"))
+	if runErr != nil {
+		return "", runErr
+	}
+	summary := strings.TrimSpace(result.Summary)
+	if summary == "" {
+		summary = "巡检完成（无结论文本）"
+	}
+	if len(summary) > 300 {
+		summary = summary[:300] + "…"
+	}
+	msg := summary
+	if result.ReportPath != "" {
+		msg += "（报告：" + result.ReportPath + "）"
+	}
+	if len(result.Skipped) > 0 {
+		msg += "（无人值守已拒绝：" + strings.Join(result.Skipped, "、") + "）"
+	}
+	return msg, nil
+}
+
+// recordAgentOutcome 登记一次 AI 任务的运行产物（报告路径 / 被拒绝工具 / 时间）。
+func (s *Service) recordAgentOutcome(jobID uint, reportPath, skipped string) error {
+	now := time.Now()
+	return s.db.Model(&Job{}).Where("id = ?", jobID).Updates(map[string]any{
+		"last_report": reportPath, "skipped_tools": skipped, "last_run_at": now,
+	}).Error
+}
+
 func (s *Service) unschedule(id uint) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -318,16 +429,36 @@ func (s *Service) unschedule(id uint) {
 
 func (s *Service) execute(j Job, triggerBy string) {
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	// AI 任务按任务级超时执行（默认 600 秒，上限 1 小时）；普通任务维持 10 分钟。
+	timeout := 10 * time.Minute
+	if j.InvokeTarget == AgentTaskTarget {
+		if j.AgentTimeoutSeconds > 0 && j.AgentTimeoutSeconds <= 3600 {
+			timeout = time.Duration(j.AgentTimeoutSeconds) * time.Second
+		} else {
+			timeout = 600 * time.Second
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	msg, err := s.taskRegistry[j.InvokeTarget](ctx, s)
+	fn, ok := s.taskForLookup(j)
+	if !ok {
+		fn = func(ctx context.Context, svc *Service) (string, error) {
+			return "", fmt.Errorf("未知任务目标: %s", j.InvokeTarget)
+		}
+	}
+	msg, err := fn(ctx, s)
 	status := "0"
 	exception := ""
 	if err != nil {
 		status = "1"
 		exception = err.Error()
 		msg = "执行失败: " + exception
+	}
+
+	// AI 任务可靠性簿记：连败计数与自动停用（成功清零；连续 3 次失败自动停用任务）。
+	if j.InvokeTarget == AgentTaskTarget {
+		s.bookkeepAgentRun(j, err)
 	}
 
 	duration := time.Since(start)
@@ -343,6 +474,31 @@ func (s *Service) execute(j Job, triggerBy string) {
 		CreatedAt:     time.Now(),
 	}
 	_ = s.db.Create(&log)
+}
+
+// bookkeepAgentRun 更新 AI 任务的连续失败计数；达到阈值自动停用任务并记录原因。
+// 手动保存任务（UpdateJob）不在此复位计数——前端保存时可显式置 fail_count=0。
+//
+// 计数必须以库里当前值为基数：调度闭包捕获的是任务注册时的快照，进程不重启
+// 时它不会随库更新；直接用 j.FailCount 会每次都只写回 1，连败阈值永远到不了。
+func (s *Service) bookkeepAgentRun(j Job, runErr error) {
+	var current Job
+	if err := s.db.Select("id", "fail_count").First(&current, j.ID).Error; err == nil {
+		j.FailCount = current.FailCount
+	}
+	if runErr == nil {
+		_ = s.db.Model(&Job{}).Where("id = ?", j.ID).
+			Updates(map[string]any{"fail_count": 0, "last_status": "success"})
+		return
+	}
+	newCount := j.FailCount + 1
+	updates := map[string]any{"fail_count": newCount, "last_status": "failed"}
+	if newCount >= agentAutoDisableAfter {
+		updates["status"] = "1"
+		updates["remark"] = fmt.Sprintf("连续失败 %d 次已自动停用（%s）", newCount, time.Now().Format("2006-01-02 15:04:05"))
+		s.unschedule(j.ID)
+	}
+	_ = s.db.Model(&Job{}).Where("id = ?", j.ID).Updates(updates)
 }
 
 // ---------------------------------------------------------------------------

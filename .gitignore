@@ -1,6 +1,64 @@
-influxdb2/influxdb2_windows_amd64/influxd.exe
+# ===== 密钥与环境变量（绝不入库）=====
+.env
+**/.env
+!.env.example
+**/*.local.yaml
+# 证书与私钥（中心签发后手工分发到各 Agent，同样不入库）
+*.pem
+*.key
+*.crt
+**/certs/
+deploy-work/
+
+# ===== 二进制 / 构建产物 =====
+*.exe
+*.exe~
+*.exe.bak*
+*.bak-*
+bin/
+dist/
+web/dist/
+*.zip
+*.tar.gz
+*.dump
+
+# ===== 运行时数据 =====
+logs/
+*.log
+*.err.log
+/state/
+data/
+upload/
+*.db
+*.sqlite
+*.cast
+
+# ===== 发行包 / 第三方运行时（体积大，用外部制品库分发）=====
+influxdb2/
+protoc64/
 Telegraf/telegraf.exe
-server/collector.exe
-influxdb2/influxdb2_windows_amd64.zip
-client/monitor-agent.exe
-webserver/webserver.exe
+Telegraf/buffer/
+setup/release/
+setup/third_party/
+
+# ===== 前端 =====
+node_modules/
+web/web.zip
+vite-dev.log
+
+# ===== AI 工具 / 本地工作目录（过程产物，不入库）=====
+.zcode/
+.workbuddy/
+.workbuddy-ai/
+.codebuddy/
+.trae/
+.playwright-cli/
+.specstory/
+.dbg/
+.vscode/
+
+# ===== 参考项目（按需求不纳入扫描与版本管理）=====
+opsmini-main/
+motty-main/
+opsmini-main.zip
+motty-main.zip

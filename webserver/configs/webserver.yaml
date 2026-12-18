@@ -37,13 +37,13 @@ protection:
   enabled: true
 
   # 通用 API 限流：每个客户端 IP 在 api_window_seconds 秒内最多请求次数。
-  # 例如 120/60 表示单 IP 每分钟最多 120 次通用 API 请求。
-  api_requests: 150
+  # 例如 1200/60 表示单 IP 每分钟最多 1200 次通用 API 请求（首页看板并发聚合 + 多标签页 + NAT 共享出口场景）。
+  api_requests: 1200
   api_window_seconds: 60
 
   # 登录接口限流：每个客户端 IP 在 login_window_seconds 秒内最多登录请求次数。
-  # 建议该值低于通用 API，常见配置为每分钟 5~20 次。
-  login_requests: 10
+  # 建议该值低于通用 API，常见配置为每分钟 10~30 次。
+  login_requests: 30
   login_window_seconds: 60
 
   # 登录失败锁定阈值。连续输错密码达到该次数后锁定账户。
@@ -60,9 +60,21 @@ protection:
   lockout_ip: true
 
   # 是否信任反向代理传递的 X-Forwarded-For / X-Real-IP。
-  # 只有当 webserver 前面有可信 Nginx、网关或负载均衡时才建议设为 true；
+  # 只有当 webserver 前面有可信 Nginx、Apache、网关或负载均衡时才建议设为 true；
   # 直接暴露 webserver 时应保持 false，避免客户端伪造来源 IP 绕过限流。
-  trust_proxy_headers: false
+  #
+  # Apache 反向代理（mod_proxy）默认会给后端追加 X-Forwarded-For，因此只需把此项
+  # 设为 true，客户端真实 IP 即可被正确识别（在线用户、登录日志、操作日志与限流
+  # 共用同一来源）。若 Apache 上显式关闭了 ProxyAddHeaders，需自行透传，例如：
+  #   ProxyPass        /  http://127.0.0.1:8090/
+  #   ProxyPassReverse /  http://127.0.0.1:8090/
+  #   RequestHeader set X-Real-IP "%{REMOTE_ADDR}s"
+  #
+  # 重要：设为 true 后，webserver 必须只监听回环或内网地址（例如
+  # http_address: "127.0.0.1:8090"），否则客户端可直连端口伪造该头绕过限流。
+  # 现象对照：反代与 webserver 同机且此处为 false 时，所有访问来源都会被识别为
+  # 127.0.0.1（Apache 自身的地址），「在线用户」页面的 IP 列会全部显示 127.0.0.1。
+  trust_proxy_headers: true
 
   # IP 黑名单：命中后返回 403。
   # 示例：
@@ -88,7 +100,9 @@ postgres:
   host: "localhost"
   port: 5432
   user: "postgres"
-  password: "123456"
+  # 密钥/口令一律放仓库根目录 .env（MONITOR_POSTGRES_PASSWORD），不再写入本文件。
+  # 生成本地 .env：powershell -File scripts/gen-secrets.ps1
+  password: ""
   database: "postgres"
   ssl_mode: "disable"
   # 会话时区：种子 SQL 用 localtimestamp 写本地时间，GORM 写时间也要用同一基准，
@@ -104,10 +118,13 @@ influx:
   url: "http://localhost:8086"
   organization: "hkc"
   bucket: "bucket"
-  token: "hHAFvMnmeOTGOAonL0p3Rq-v_XrSJOS1Yiu_EUbmkJ1ziws3FDJc5Dxof-WPqzkHZadtQPxNbzeMpFgN0QTMSQ=="
+  # InfluxDB token 放仓库根目录 .env（MONITOR_INFLUX_TOKEN），由 InfluxDB 初始化时生成后填入。
+  token: ""
 
 jwt:
-  secret: "312312312312asa@@!!@#!@!!24fffsfsdfsdfdf24fffsfsdfsdfdf24fffsfsdfsdfdf"
+  # JWT 签名密钥放仓库根目录 .env（WEBSERVER_JWT_SECRET）。
+  # 注意：jwt.secret 与 remote.secret_key（凭据加密主密钥）必须相互独立，禁止复用同一值。
+  secret: ""
   access_seconds: 7200
   refresh_days: 30
 
@@ -128,29 +145,52 @@ upload:
   max_size_mb: 50
 
 # 远程运维：SSH 终端 + RDP 远程桌面 + 操作审计。
-#   secret_key：SSH/RDP 密码与私钥的 AES-GCM 加密密钥；留空回退 jwt.secret，
-#               也可用环境变量 WEBSERVER_SECRET_KEY 覆盖（推荐生产环境单独设置）。
+#   secret_key：SSH/RDP 密码与私钥的 AES-GCM 加密主密钥（凭据加密密钥）。
+#               放仓库根目录 .env（WEBSERVER_SECRET_KEY），必须与 jwt.secret 相互独立；
+#               留空将拒绝启动（不再回退 jwt.secret）。
 #   recording_dir：SSH 会话录像（asciinema v2）目录，按日期分子目录存放。
+#   ssh_host_key_policy：SSH 主机密钥校验策略（评审 P1-4）。
+#               tofu（默认）—— 首次连接自动记录主机指纹，之后指纹不符即拒绝连接，
+#               防止中间人（MITM）；主机重装后需删除 pins 文件中对应记录重新建立信任。
+#               insecure —— 不校验主机密钥（旧行为），存在 MITM 风险，仅显式配置才降级，
+#               启动时会打 WARN 留痕。
+#   ssh_host_pins_file：主机指纹信任记录文件路径；留空默认 logs/ssh-host-pins.json。
 remote:
   secret_key: ""
   recording_dir: "logs/ssh-recordings"
+  ssh_host_key_policy: "tofu"
+  # ssh_host_pins_file: "logs/ssh-host-pins.json"
 
-# 远程桌面（Apache Guacamole 的 guacd 网关）：浏览器内直接操作 Windows 3389 / VNC。
+# 远程桌面：浏览器内直接操作 Windows 3389（RDP）/ VNC 桌面。
 #
-# 只需部署 guacd 这一个 C 守护进程，不部署 guacamole-client（Java/Tomcat/MySQL）。
-#   address                 guacd 地址，默认 127.0.0.1:4822。
+# VNC 支持两种承载方式（vnc_mode）：
+#   native —— webserver 内置 RFB 客户端直连目标机，无需部署 guacd；
+#             支持 RealVNC RA2 加密认证（服务器公钥 TOFU 固定）。
+#             只连 VNC 的部署可以彻底去掉 guacd 依赖。
+#   guacd  —— 经 Apache Guacamole 的 guacd 守护进程代理（旧行为）。
+# RDP 始终走 guacd（guacd 只有 Linux 版；只连 VNC 的 Windows 中心机无需部署它）。
+#
+#   vnc_mode                native | guacd，留空默认 native。
+#   vnc_pins_file           RA2 服务器公钥信任记录（首次连接自动记录指纹，
+#                           指纹变化即拒绝连接）；留空默认 logs/vnc-host-pins.json。
+#   address                 guacd 地址，默认 127.0.0.1:4822（仅 guacd 模式/RDP 使用）。
 #   recording_enabled       是否录制会话；输出 .guac 指令流，可在「远程会话」页回放。
-#   recording_dir_in_guacd  传给 guacd 的录像目录（【guacd 所在文件系统】的路径）。
+#                           两种模式格式一致，回放组件通用。
+#   recording_dir_in_guacd  传给 guacd 的录像目录（【guacd 所在文件系统】的路径，
+#                           仅 guacd 模式使用）。
 #   local_recording_dir     webserver 读录像的目录（【本进程所在文件系统】的路径）。
-#   两者指向同一份文件。guacd 与 webserver 同机（当前 vm3）时两个路径相同；
-#   若 guacd 在 WSL2、webserver 在 Windows，则分别是 /mnt/c/... 与 C:\...。
-#   路径在 guacd 上不存在时，开启录像会让握手直接失败。
+#                           native VNC 的录像直接写这里；guacd 模式下两者指向
+#                           同一份文件，只是文件系统视角不同。
+#   路径在 guacd 上不存在时，开启录像会让 guacd 模式握手直接失败；
+#   native VNC 遇到目录创建失败会降级为本次会话不录像。
 #
 # 部署脚本：scripts/guacd/deploy-guacd.ps1（Windows/WSL2）、deploy-guacd.sh（Linux）。
 # 排查工具：scripts/guacd/probe-guacd.py（独立验证 guacd 是否响应握手）。
 # enabled=false 时前端隐藏远程桌面入口，SSH 终端完全不受影响。
 guac:
   enabled: true
+  vnc_mode: "native"
+  # vnc_pins_file: "logs/vnc-host-pins.json"
   address: "192.168.1.18:4822"
   recording_enabled: true
   recording_dir_in_guacd: "/opt/monitor/guac-recordings"
@@ -325,3 +365,18 @@ alert:
 # 建议首次部署填写一次后置空；也可通过环境变量 WEBSERVER_ADMIN_PASSWORD 注入。
 # 留空时仅在库中没有 admin 时创建，密码取内置默认值 Monitor123!。
 bootstrap_admin_password: ""
+
+# ---------------------------------------------------------------------------
+# 运维移植批次（AI 巡检 / MCP 双向 / 主机安全中心）
+# ---------------------------------------------------------------------------
+# AI 巡检报告归档目录（HTML + Markdown 双格式，任务列表页可直接打开/下载）。
+reports_dir: "data/reports"
+# Collector 管理 HTTPS 基地址：配置后可在「安全中心 → 多机体检」向在线 Agent
+# 下发远程安全扫描（结果经 Agent 回传、Collector 落库）。留空禁用远程扫描。
+collector:
+  admin_url: "https://127.0.0.1:18080"
+  insecure_tls: true      # Collector 为自签证书；仅限中心到本机/内网管理面
+  timeout_seconds: 10
+  # Collector 管理 API 访问令牌（请求头 X-Collector-Token）。Collector 配置 admin_token
+  # 后此处必须一致；两边都留空时仅允许同机回环访问控制类端点。
+  admin_token: ""

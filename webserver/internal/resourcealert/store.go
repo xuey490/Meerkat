@@ -41,8 +41,13 @@ type AlertRule struct {
 	Name string `gorm:"column:name;size:255" json:"name"`
 	// Metric 指标标识（兼容 collector 端字段，写入时与 MetricKey 保持一致）。
 	Metric string `gorm:"column:metric;size:128;index" json:"metric"`
-	// MetricKey 指标标识：cpu_usage / mem_usage / load_per_core / disk_usage。
+	// MetricKey 指标标识：cpu_usage / mem_usage / load_per_core / disk_usage …
 	MetricKey string `gorm:"column:metric_key;size:64;index" json:"metricKey"`
+	// Operator 比较方向：>= / > / < / <=；空视为 >=。
+	//
+	// 只有极少数指标「越小越坏」（系统运行时长），把方向做成列而不是硬编码特判，
+	// 是为了让「新增一条反向指标」不需要改判定代码。
+	Operator string `gorm:"column:operator;size:4;default:'>='" json:"operator"`
 	// Scope 作用域：global / role / agent。
 	Scope string `gorm:"column:scope;size:16;index" json:"scope"`
 	// Target 作用域目标：role 为角色名、agent 为 agent_id、global 为空。
@@ -64,6 +69,11 @@ type AlertRule struct {
 	RemindIntervalCriticalSeconds int64 `gorm:"column:remind_interval_critical_seconds;default:0" json:"remindIntervalCriticalSeconds"`
 	// CooldownSeconds 恢复后冷却时长（秒），抑制临界值反复触发。
 	CooldownSeconds int64 `gorm:"column:cooldown_seconds" json:"cooldownSeconds"`
+	// NotifyWindowSeconds 通知抑制窗口（秒）：同一告警在窗口内只推送一次。
+	//
+	// 0 表示不抑制（每次都推）。与「重申间隔」的区别：重申间隔控制**是否产生事件**，
+	// 抑制窗口控制**产生的事件是否打扰人**。时间线始终完整，只有推送被压住。
+	NotifyWindowSeconds int64 `gorm:"column:notify_window_seconds;default:0" json:"notifyWindowSeconds"`
 	// ParamsJSON 扩展参数的 JSON 文本（忽略的文件系统、指定挂载点、归因 TopN 等）。
 	ParamsJSON string `gorm:"column:params_json;type:text" json:"paramsJson"`
 	// TriggerCycles collector 端预留字段；本模块以 ForSeconds 表达持续时长，保持闲置以兼容。
@@ -78,6 +88,27 @@ type AlertRule struct {
 	CreatedAt time.Time `gorm:"column:created_at" json:"createdAt"`
 	// UpdatedAt 更新时间。
 	UpdatedAt time.Time `gorm:"column:updated_at" json:"updatedAt"`
+
+	// 以下字段不落库（gorm:"-"），由 DecorateRules 在查询后填充，供前端直接展示。
+	//
+	// 放在结构体里而不是另起一个 DTO：规则列表、单机视图、详情弹窗三处都要用，
+	// 多一层包装会让「同一个字段在三个接口里叫三个名字」。
+	// MetricName 指标中文名。
+	MetricName string `gorm:"-" json:"metricName,omitempty"`
+	// Unit 单位。
+	Unit string `gorm:"-" json:"unit,omitempty"`
+	// Category 分类（system / disk / net / container / event）。
+	Category string `gorm:"-" json:"category,omitempty"`
+	// Source 取值来源（influx / agent / business）。
+	Source string `gorm:"-" json:"source,omitempty"`
+	// Condition 阈值条件的可读文本，如「>= 80% / >= 90%」。
+	Condition string `gorm:"-" json:"condition,omitempty"`
+	// Duration 判定期可读文本，如「持续 5 分钟」。
+	Duration string `gorm:"-" json:"duration,omitempty"`
+	// NotifyWindow 通知抑制窗口可读文本。
+	NotifyWindow string `gorm:"-" json:"notifyWindow,omitempty"`
+	// ChannelIDs 绑定的通知渠道主键（不含内置面板渠道）。
+	ChannelIDs []uint `gorm:"-" json:"channelIds,omitempty"`
 }
 
 // TableName 返回 alert_rules 表名。
@@ -125,6 +156,21 @@ type Alert struct {
 	SilencedUntil *time.Time `gorm:"column:silenced_until" json:"silencedUntil"`
 	// MetricKey 指标标识（扩展列）。
 	MetricKey string `gorm:"column:metric_key;size:64;index" json:"metricKey"`
+	// RuleName 命中的规则名称（扩展列）。
+	//
+	// 冗余存储而不是查询时 join：告警中心列表要显示「规则名称」列，
+	// 而规则可能随后被改名或删除——告警记录应当保留「当时是哪条规则触发的」。
+	RuleName string `gorm:"column:rule_name;size:255;default:''" json:"ruleName"`
+	// Message 告警内容的人读文本（扩展列）。
+	//
+	// 形如「磁盘 IO 利用率 196.2%（阈值 90.0%）」/「已恢复：…」，
+	// 供告警中心「告警内容」列直接展示，不必再解析 details_json。
+	Message string `gorm:"column:message;type:text;default:''" json:"message"`
+	// NotifiedAt 最近一次真正推送出去的时间（扩展列）。
+	//
+	// 为空表示「记录了但没通知到人」（被抑制窗口静默、或未配置通知渠道）。
+	// 通知抑制窗口以此为基准，语义是「有人真的被告知过」，而不是「我们尝试过」。
+	NotifiedAt *time.Time `gorm:"column:notified_at" json:"notifiedAt"`
 	// Level 告警级别：warning / critical（扩展列）。
 	Level string `gorm:"column:level;size:16" json:"level"`
 	// DetailsJSON 归因与系统上下文的 JSON 快照（扩展列），供告警中心详情展示。
@@ -206,6 +252,11 @@ const (
 	CloseReasonAcknowledged = "acknowledged"
 	// CloseReasonRecovered 指标自动回落正常导致告警结束。
 	CloseReasonRecovered = "recovered"
+	// CloseReasonUnavailable 本平台无法采集该指标，告警被主动关闭。
+	//
+	// 与 recovered 刻意区分：recovered 意味着「指标自己好了」，
+	// unavailable 意味着「这条规则在本机上根本不成立」——两者的处置动作完全不同。
+	CloseReasonUnavailable = "unavailable"
 )
 
 // Migrate 幂等创建/扩展告警相关表，并把去重约束升级为「仅活动告警唯一」。
@@ -222,7 +273,26 @@ func (s *Store) Migrate() error {
 	if err := s.backfillNewColumns(); err != nil {
 		return err
 	}
+	if err := s.ensureAgentEventMetricsColumn(); err != nil {
+		return err
+	}
 	return s.ensureActiveAlertIndex()
+}
+
+// ensureAgentEventMetricsColumn 确保 agents.event_metrics_json 列存在。
+//
+// agents 表归 Collector 所有（由它的 AutoMigrate 建列），webserver 只读。
+// 但这里必须兜一层：告警评估每轮都要 SELECT 这一列，若先升级 webserver、
+// 后升级 Collector，整轮评估会因「列不存在」直接报错——表现是「所有告警都不工作了」，
+// 而错误日志里只有一句 Postgres 的 column does not exist，很难和升级顺序联系起来。
+//
+// ADD COLUMN IF NOT EXISTS 是幂等的，与 Collector 的 AutoMigrate 不冲突。
+//
+// 返回 Returns:
+//   - err (error): 执行失败时返回非 nil。
+func (s *Store) ensureAgentEventMetricsColumn() error {
+	return s.db.Exec(`
+ALTER TABLE agents ADD COLUMN IF NOT EXISTS event_metrics_json jsonb`).Error
 }
 
 // ensureActiveAlertIndex 把 alerts 的去重约束从「dedup_key 全局唯一」
@@ -304,6 +374,20 @@ func (s *Store) backfillNewColumns() error {
 		return err
 	}
 	if err := s.db.Exec(`update alerts set repeat_count = 0 where repeat_count is null`).Error; err != nil {
+		return err
+	}
+	if err := s.db.Exec(`update alert_rules set notify_window_seconds = 0 where notify_window_seconds is null`).Error; err != nil {
+		return err
+	}
+	// 比较方向列是随 23 条指标一起引入的：存量规则在加列时是 NULL，
+	// 而 Go 侧 Operator 是 string，读到 NULL 会直接报错，让整个规则查询失败。
+	// 存量规则全部是「越大越坏」的指标，统一补 >=。
+	if err := s.db.Exec(`update alert_rules set operator = ? where operator is null or operator = ''`, OperatorGTE).Error; err != nil {
+		return err
+	}
+	// 存量告警的规则名与内容为空：用 metric_key 对应的指标名兜底回填一次，
+	// 让升级后的告警中心列表不至于整列空白（更早的历史无法还原当时规则名，只能尽力而为）。
+	if err := s.db.Exec(`update alerts set rule_name = coalesce(nullif(rule_name, ''), metric_key) where coalesce(rule_name, '') = '' and coalesce(metric_key, '') <> ''`).Error; err != nil {
 		return err
 	}
 	// 已恢复的存量行补上「结束时间/原因」：否则改造后它们的 closed_at 为空，
@@ -404,7 +488,11 @@ func (s *Store) DeleteRule(id uint) error {
 	return s.db.Delete(&AlertRule{}, id).Error
 }
 
-// EnsureDefaults 在某个层级完全没有规则时写入内置默认值（开箱可用）。
+// EnsureDefaults 补齐某个层级缺失的内置默认规则（开箱可用，且可增量升级）。
+//
+// 语义是「补齐」而不是「没有就全量写入」：老部署里已经有 4 条资源规则，
+// 升级到 23 条指标后必须把新增的 19 条补进去，同时**不能覆盖用户已调过的阈值**。
+// 因此按 metric_key 逐条判断——缺哪条补哪条，已有的原样保留。
 //
 // 参数 Parameters:
 //   - scope (string): 作用域，通常为 global。
@@ -412,17 +500,30 @@ func (s *Store) DeleteRule(id uint) error {
 // 返回 Returns:
 //   - err (error): 写入失败时返回非 nil。
 func (s *Store) EnsureDefaults(scope string) error {
-	var count int64
+	existing := make([]string, 0, len(metricSpecs))
 	if err := s.db.Model(&AlertRule{}).
 		Where("metric_key <> '' AND scope = ? AND target = ''", scope).
-		Count(&count).Error; err != nil {
+		Pluck("metric_key", &existing).Error; err != nil {
 		return err
 	}
-	if count > 0 {
+	known := make(map[string]bool, len(existing))
+	for _, key := range existing {
+		known[key] = true
+	}
+	missing := make([]AlertRule, 0, len(metricSpecs))
+	for _, rule := range DefaultRules() {
+		if known[rule.MetricKey] {
+			continue
+		}
+		rule.Scope = scope
+		rule.Target = ""
+		rule.Metric = rule.MetricKey
+		missing = append(missing, rule)
+	}
+	if len(missing) == 0 {
 		return nil
 	}
-	_, err := s.SaveScopeRules(scope, "", DefaultRules())
-	return err
+	return s.db.Create(&missing).Error
 }
 
 // AgentRuleItem 是指标维度的规则视图，用于「服务器列表 → 告警设置」弹窗展示继承关系。
@@ -518,6 +619,9 @@ type ProcessSnapshot struct {
 }
 
 // AgentSnapshot 是主机的最新状态快照（来自 agents 表的心跳字段）。
+//
+// 它同时承担两件事：负载归一化所需的核数，以及「运维事实」类指标
+// （温度 / 运行时长 / 事件计数）的取值来源——后者不查 InfluxDB，直接读这里的快照。
 type AgentSnapshot struct {
 	// AgentID 主机标识。
 	AgentID string
@@ -525,6 +629,8 @@ type AgentSnapshot struct {
 	Hostname string
 	// Role 角色标签（角色级规则解析用）。
 	Role string
+	// OS 操作系统标识（平台能力探测用：Windows 上没有 inode / dmesg）。
+	OS string
 	// CurrentIP 上报 IP。
 	CurrentIP string
 	// Load1 最近一次心跳的 1 分钟负载（绝对值）。
@@ -537,19 +643,59 @@ type AgentSnapshot struct {
 	MemoryUsedBytes uint64
 	// ProcessCount 进程总数。
 	ProcessCount uint64
+	// HardwareTemperatureC 硬件温度（CPU 温度指标的取值来源）。
+	HardwareTemperatureC float64
+	// SystemUptimeSeconds 系统运行时长（秒）。
+	SystemUptimeSeconds uint64
+	// EventMetricsJSON 主机侧事件计数（JSON 文本）。
+	//
+	// 形如 {"oom_count":0,"fs_error_count":0,"readonly_fs_count":0,"ntp_offset_seconds":0.012}。
+	// **键缺席表示「采不到」而不是「0 次」**——这个区别是整套事件型规则可信的前提。
+	EventMetricsJSON string
+}
+
+// EventMetrics 解析主机侧事件计数；解析失败时返回空映射（等价于全部「未知」）。
+//
+// 返回 Returns:
+//   - metrics (map[string]float64): 指标名到数值的映射。
+func (s AgentSnapshot) EventMetrics() map[string]float64 {
+	return ParseEventMetrics(s.EventMetricsJSON)
+}
+
+// ParseEventMetrics 解析 event_metrics_json 文本。
+//
+// 参数 Parameters:
+//   - raw (string): JSON 文本，可为空或非法。
+//
+// 返回 Returns:
+//   - metrics (map[string]float64): 指标名到数值的映射；解析失败时返回空映射。
+func ParseEventMetrics(raw string) map[string]float64 {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return map[string]float64{}
+	}
+	metrics := make(map[string]float64, 8)
+	if err := json.Unmarshal([]byte(raw), &metrics); err != nil {
+		return map[string]float64{}
+	}
+	return metrics
 }
 
 // agentRow 是 agents 表的轻量查询载体。
 type agentRow struct {
-	ID               string  `gorm:"column:id"`
-	Hostname         string  `gorm:"column:hostname"`
-	Role             string  `gorm:"column:role"`
-	CurrentIP        string  `gorm:"column:current_ip"`
-	Load1            float64 `gorm:"column:load1"`
-	LogicalCPUCores  uint64  `gorm:"column:logical_cpu_cores"`
-	MemoryTotalBytes uint64  `gorm:"column:memory_total_bytes"`
-	MemoryUsedBytes  uint64  `gorm:"column:memory_used_bytes"`
-	ProcessCount     uint64  `gorm:"column:process_count"`
+	ID                   string  `gorm:"column:id"`
+	Hostname             string  `gorm:"column:hostname"`
+	Role                 string  `gorm:"column:role"`
+	OS                   string  `gorm:"column:os"`
+	CurrentIP            string  `gorm:"column:current_ip"`
+	Load1                float64 `gorm:"column:load1"`
+	LogicalCPUCores      uint64  `gorm:"column:logical_cpu_cores"`
+	MemoryTotalBytes     uint64  `gorm:"column:memory_total_bytes"`
+	MemoryUsedBytes      uint64  `gorm:"column:memory_used_bytes"`
+	ProcessCount         uint64  `gorm:"column:process_count"`
+	HardwareTemperatureC float64 `gorm:"column:hardware_temperature_c"`
+	SystemUptimeSeconds  uint64  `gorm:"column:system_uptime_seconds"`
+	EventMetricsJSON     string  `gorm:"column:event_metrics_json"`
 }
 
 // AgentSnapshots 批量返回主机快照。
@@ -563,7 +709,9 @@ type agentRow struct {
 func (s *Store) AgentSnapshots() (map[string]AgentSnapshot, error) {
 	rows := make([]agentRow, 0, 64)
 	err := s.db.Table("agents").
-		Select("id, hostname, role, current_ip, load1, logical_cpu_cores, memory_total_bytes, memory_used_bytes, process_count").
+		Select("id, hostname, role, os, current_ip, load1, logical_cpu_cores, memory_total_bytes, " +
+			"memory_used_bytes, process_count, hardware_temperature_c, system_uptime_seconds, " +
+			"coalesce(event_metrics_json::text, '') as event_metrics_json").
 		Find(&rows).Error
 	if err != nil {
 		return nil, err
@@ -571,10 +719,13 @@ func (s *Store) AgentSnapshots() (map[string]AgentSnapshot, error) {
 	snapshots := make(map[string]AgentSnapshot, len(rows))
 	for _, row := range rows {
 		snapshots[row.ID] = AgentSnapshot{
-			AgentID: row.ID, Hostname: row.Hostname, Role: row.Role, CurrentIP: row.CurrentIP,
+			AgentID: row.ID, Hostname: row.Hostname, Role: row.Role, OS: row.OS, CurrentIP: row.CurrentIP,
 			Load1: row.Load1, LogicalCPUCores: row.LogicalCPUCores,
 			MemoryTotalBytes: row.MemoryTotalBytes, MemoryUsedBytes: row.MemoryUsedBytes,
-			ProcessCount: row.ProcessCount,
+			ProcessCount:         row.ProcessCount,
+			HardwareTemperatureC: row.HardwareTemperatureC,
+			SystemUptimeSeconds:  row.SystemUptimeSeconds,
+			EventMetricsJSON:     row.EventMetricsJSON,
 		}
 	}
 	return snapshots, nil
@@ -654,6 +805,8 @@ func (s *Store) UpsertAlert(update AlertStateUpdate) (uint, error) {
 				"agent_id":      update.Alert.AgentID,
 				"target_id":     update.Alert.TargetID,
 				"metric_key":    update.Alert.MetricKey,
+				"rule_name":     update.Alert.RuleName,
+				"message":       update.Alert.Message,
 				"level":         update.Alert.Level,
 				"state":         update.Alert.State,
 				"current_value": update.Alert.CurrentValue,
@@ -897,4 +1050,72 @@ func (s *Store) IsSilenced(agentID string, now time.Time) (bool, error) {
 		return false, err
 	}
 	return count > 0, nil
+}
+
+// LastNotifiedAt 返回某去重键在 since 之后最近一次真正推送成功的时间。
+//
+// 用途：通知抑制窗口。语义刻意锚定在「有人真的被告知过」（notified_at 非空），
+// 而不是「我们尝试过」——推送失败的通知不该把后续告警一起吞掉。
+//
+// 参数 Parameters:
+//   - dedupKey (string): 去重键。
+//   - since (time.Time): 窗口起点。
+//
+// 返回 Returns:
+//   - at (*time.Time): 最近一次推送时间；窗口内没有推送过时为 nil。
+//   - err (error): 查询失败时返回非 nil。
+func (s *Store) LastNotifiedAt(dedupKey string, since time.Time) (*time.Time, error) {
+	values := make([]time.Time, 0, 1)
+	err := s.db.Model(&Alert{}).
+		Where("dedup_key = ? AND notified_at IS NOT NULL AND notified_at >= ?", dedupKey, since).
+		Order("notified_at DESC").Limit(1).Pluck("notified_at", &values).Error
+	if err != nil {
+		return nil, err
+	}
+	if len(values) == 0 {
+		return nil, nil
+	}
+	return &values[0], nil
+}
+
+// MarkNotified 记录某条告警已完成通知推送。
+//
+// 参数 Parameters:
+//   - id (uint): 告警主键。
+//   - at (time.Time): 推送时间。
+//
+// 返回 Returns:
+//   - err (error): 更新失败时返回非 nil。
+func (s *Store) MarkNotified(id uint, at time.Time) error {
+	if id == 0 {
+		return nil
+	}
+	return s.db.Model(&Alert{}).Where("id = ?", id).Update("notified_at", at).Error
+}
+
+// JobFailCount 统计中心计划任务在窗口内的失败条数。
+//
+// 计划任务失败是**中心侧业务事实**，不是主机指标：它不需要 Agent 参与，
+// 直接查 sa_job_log 即可（AGENT.md §2.1 的 business 来源）。
+//
+// 参数 Parameters:
+//   - since (time.Time): 窗口起点。
+//   - backupOnly (bool): 为 true 时只统计备份类任务（按调用目标与任务名匹配）。
+//
+// 返回 Returns:
+//   - count (int): 失败条数。
+//   - err (error): 查询失败时返回非 nil。
+func (s *Store) JobFailCount(since time.Time, backupOnly bool) (int, error) {
+	query := s.db.Table("sa_job_log").Where("status = ? AND create_time >= ?", "1", since)
+	if backupOnly {
+		// 备份类任务没有独立的类型字段，只能按调用目标/任务名做关键字匹配。
+		// 匹配不到时结果为 0（而非报错）——「没有备份任务」和「备份都成功」在
+		// 告警语义上等价，都不该触发。
+		query = query.Where("invoke_target ILIKE ? OR job_name ILIKE ?", "%backup%", "%备份%")
+	}
+	var count int64
+	if err := query.Count(&count).Error; err != nil {
+		return 0, err
+	}
+	return int(count), nil
 }

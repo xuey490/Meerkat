@@ -80,8 +80,8 @@ func (s permissionCacheSource) Delete(keys []string) int {
 
 // captchaCacheSource 把登录验证码仓储适配为缓存管理模块的数据来源。
 type captchaCacheSource struct {
-	// store 验证码仓储，可为 nil（验证码未启用时）。
-	store *captcha.Store
+	// store 验证码仓储（进程内或 Redis 实现），可为 nil（验证码未启用时）。
+	store captcha.Store
 }
 
 // GroupName 返回分组名。
@@ -193,11 +193,11 @@ func (s businessCacheSource) Delete(keys []string) int { return s.store.DeleteKe
 //
 // 参数 Parameters:
 //   - perms (*permission.Service): 权限服务，可为 nil。
-//   - captchaStore (*captcha.Store): 验证码仓储，可为 nil。
+//   - captchaStore (captcha.Store): 验证码仓储，可为 nil。
 //
 // 返回 Returns:
 //   - sources ([]cache.MemorySource): 缓存来源列表。
-func newCacheSources(perms *permission.Service, captchaStore *captcha.Store) []cache.MemorySource {
+func newCacheSources(perms *permission.Service, captchaStore captcha.Store) []cache.MemorySource {
 	sources := make([]cache.MemorySource, 0, 2)
 	if perms != nil {
 		sources = append(sources, permissionCacheSource{perms: perms})

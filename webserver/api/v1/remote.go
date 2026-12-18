@@ -50,7 +50,9 @@ func NewRemoteAPI(service *remote.Service) *RemoteAPI { return &RemoteAPI{remote
 
 // Register 注册远程运维 REST 路由（全部挂在已登录组）。
 func (h *RemoteAPI) Register(group *gin.RouterGroup, guard Guard) {
-	group.GET("/monitor/agents/:id/endpoint", h.Endpoint)
+	// 连接信息读取（评审 P0）：endpoint 返回各主机 SSH/RDP 的 host/port/username 及
+	// 是否存有凭据，属敏感资产信息，不再对全体登录用户开放，与写入/删除同一权限点。
+	group.GET("/monitor/agents/:id/endpoint", guard("monitor:access:manage"), h.Endpoint)
 	group.PUT("/monitor/agents/:id/endpoint", guard("monitor:access:manage"), h.SaveEndpoint)
 	group.DELETE("/monitor/agents/:id/endpoint", guard("monitor:access:manage"), h.DeleteEndpoint)
 	group.POST("/monitor/ssh/ticket", guard("monitor:ssh:connect"), h.SSHTicket)
@@ -85,6 +87,14 @@ func (h *RemoteAPI) Register(group *gin.RouterGroup, guard Guard) {
 	group.GET("/monitor/agents/:id/services/detail", guard("monitor:ssh:connect"), h.AgentServiceDetail)
 	group.GET("/monitor/agents/:id/services/logs", guard("monitor:ssh:connect"), h.AgentServiceLogs)
 	group.GET("/monitor/agents/:id/processes/detail", guard("monitor:ssh:connect"), h.AgentProcessDetail)
+	// 系统管理（进程 / 网络 / 端口 / 磁盘 / 用户 / 用户组）：实时命令采集，SSH 优先、
+	// 无 SSH 配置时经 Agent 控制通道；独立权限 monitor:agent:system。
+	group.GET("/monitor/agents/:id/sys/processes", guard("monitor:agent:system"), h.AgentSysProcesses)
+	group.GET("/monitor/agents/:id/sys/network", guard("monitor:agent:system"), h.AgentSysNetwork)
+	group.GET("/monitor/agents/:id/sys/ports", guard("monitor:agent:system"), h.AgentSysPorts)
+	group.GET("/monitor/agents/:id/sys/disks", guard("monitor:agent:system"), h.AgentSysDisks)
+	group.GET("/monitor/agents/:id/sys/users", guard("monitor:agent:system"), h.AgentSysUsers)
+	group.GET("/monitor/agents/:id/sys/groups", guard("monitor:agent:system"), h.AgentSysGroups)
 	// 远程桌面（RDP / VNC）会话审计：与 SSH 的会话审计分开成独立端点与权限，
 	// 这样既不触碰既有实现，也能把远程桌面的查看权限单独授予。
 	group.GET("/monitor/rdp/sessions", guard("monitor:rdp:view"), h.RemoteSessions)
@@ -95,6 +105,12 @@ func (h *RemoteAPI) Register(group *gin.RouterGroup, guard Guard) {
 	// 批量清理审计记录：删除不可逆（连同录像与命令流），因此不复用只读的 view 权限。
 	group.DELETE("/monitor/audit/sessions/:ids", guard("monitor:audit:delete"), h.DeleteSessions)
 	group.DELETE("/monitor/rdp/sessions/:ids", guard("monitor:rdp:delete"), h.DeleteRemoteSessions)
+	// 统一会话审计（SSH / RDP / VNC 合并视图）：菜单已合并为「会话审计」，
+	// 列表、录像回放与批量清理统一走 /monitor/sessions 并使用 monitor:audit:* 权限；
+	// 上面的 /audit 与 /rdp 旧端点保留兼容，不破坏既有调用方。
+	group.GET("/monitor/sessions", guard("monitor:audit:view"), h.UnifiedSessions)
+	group.GET("/monitor/sessions/:protocol/:id/recording", guard("monitor:audit:view"), h.UnifiedRecording)
+	group.DELETE("/monitor/sessions/:items", guard("monitor:audit:delete"), h.DeleteUnifiedSessions)
 }
 
 // DeleteSessions 处理 DELETE /api/v1/monitor/audit/sessions/:ids：批量清理 SSH 会话审计记录。
@@ -327,7 +343,12 @@ func (h *RemoteAPI) RDPRecording(c *gin.Context) {
 		BadRequest(c, "会话 ID 无效")
 		return
 	}
-	session, err := h.remote.GetRemoteSession(uint(id))
+	h.serveRDPRecording(c, uint(id))
+}
+
+// serveRDPRecording 返回远程桌面（RDP / VNC）会话录像，供旧端点与统一端点共用。
+func (h *RemoteAPI) serveRDPRecording(c *gin.Context, id uint) {
+	session, err := h.remote.GetRemoteSession(id)
 	if err != nil {
 		Fail(c, err, "查询会话失败")
 		return
@@ -379,6 +400,117 @@ func (h *RemoteAPI) ListSessions(c *gin.Context) {
 	OK(c, gin.H{"list": rows, "total": total})
 }
 
+// UnifiedSessions 处理 GET /api/v1/monitor/sessions：统一会话审计列表（SSH / RDP / VNC）。
+//
+// 默认返回全部协议，按开始时间倒序；支持协议、关键字、操作人、登录用户、主机、状态与时间范围筛选。
+func (h *RemoteAPI) UnifiedSessions(c *gin.Context) {
+	page, size := PageParams(c)
+	status, err := remote.ParseSessionStatus(c.Query("status"))
+	if err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
+	startFrom, startTo := util.ParseTimePair(c.QueryArray("startedAt"))
+	rows, total, err := h.remote.ListUnifiedSessions(remote.UnifiedSessionQuery{
+		Protocol:  c.Query("protocol"),
+		Keyword:   c.Query("keyword"),
+		Operator:  c.Query("operator"),
+		Username:  c.Query("username"),
+		AgentID:   c.Query("agentId"),
+		ClientIP:  c.Query("clientIp"),
+		Status:    status,
+		StartFrom: startFrom,
+		StartTo:   startTo,
+		Page:      page,
+		Size:      size,
+	})
+	if err != nil {
+		Fail(c, err, "查询会话记录失败")
+		return
+	}
+	OK(c, gin.H{"list": rows, "total": total})
+}
+
+// UnifiedRecording 处理 GET /api/v1/monitor/sessions/:protocol/:id/recording：统一录像回放地址。
+//
+// SSH 返回 asciinema 录像，RDP / VNC 返回 guacamole 指令流。
+func (h *RemoteAPI) UnifiedRecording(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		BadRequest(c, "会话 ID 无效")
+		return
+	}
+	switch strings.ToLower(c.Param("protocol")) {
+	case "ssh":
+		h.serveSSHRecording(c, uint(id))
+	case "rdp", "vnc":
+		h.serveRDPRecording(c, uint(id))
+	default:
+		BadRequest(c, "不支持的会话协议")
+	}
+}
+
+// DeleteUnifiedSessions 处理 DELETE /api/v1/monitor/sessions/:items：统一批量清理会话。
+//
+// items 为逗号分隔的「协议:原表主键」（如 ssh:66,rdp:8）；SSH 会连同命令流与录像清理，
+// RDP / VNC 连同桌面录像清理。
+func (h *RemoteAPI) DeleteUnifiedSessions(c *gin.Context) {
+	raw := strings.TrimSpace(c.Param("items"))
+	if raw == "" {
+		BadRequest(c, "会话标识无效")
+		return
+	}
+	var sshIDs, rdpIDs []uint
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		parts := strings.SplitN(item, ":", 2)
+		if len(parts) != 2 {
+			BadRequest(c, "会话标识格式无效")
+			return
+		}
+		id, err := strconv.ParseUint(parts[1], 10, 64)
+		if err != nil || id == 0 {
+			BadRequest(c, "会话 ID 无效")
+			return
+		}
+		switch strings.ToLower(parts[0]) {
+		case "ssh":
+			sshIDs = append(sshIDs, uint(id))
+		case "rdp", "vnc":
+			rdpIDs = append(rdpIDs, uint(id))
+		default:
+			BadRequest(c, "不支持的会话协议")
+			return
+		}
+	}
+	if len(sshIDs) == 0 && len(rdpIDs) == 0 {
+		BadRequest(c, "会话标识无效")
+		return
+	}
+
+	removed := 0
+	if len(sshIDs) > 0 {
+		n, err := h.remote.DeleteSessions(sshIDs)
+		if err != nil {
+			Fail(c, err, "清理会话记录失败")
+			return
+		}
+		removed += n
+	}
+	if len(rdpIDs) > 0 {
+		n, err := h.remote.DeleteRemoteSessions(rdpIDs)
+		if err != nil {
+			Fail(c, err, "清理远程会话失败")
+			return
+		}
+		removed += n
+	}
+	OK(c, gin.H{"removed": removed})
+}
+
 // SessionCommands 处理 GET /api/v1/monitor/audit/sessions/:id/commands：命令流。
 func (h *RemoteAPI) SessionCommands(c *gin.Context) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
@@ -401,8 +533,13 @@ func (h *RemoteAPI) Recording(c *gin.Context) {
 		BadRequest(c, "会话 ID 无效")
 		return
 	}
+	h.serveSSHRecording(c, uint(id))
+}
+
+// serveSSHRecording 返回 SSH 会话的 asciinema 录像内容，供旧端点与统一端点共用。
+func (h *RemoteAPI) serveSSHRecording(c *gin.Context, id uint) {
 	var session remote.SSHSession
-	if err := h.remote.GetSession(uint(id), &session); err != nil {
+	if err := h.remote.GetSession(id, &session); err != nil {
 		Fail(c, err, "查询会话记录失败")
 		return
 	}
@@ -447,12 +584,20 @@ func (h *RemoteAPI) SSHWebSocket(c *gin.Context) {
 		return
 	}
 	clientIP := ClientIP(c)
-	host, port, username, authType, secret, passphrase, err := h.remote.SSHCredentials(ticket.AgentID)
-	if err != nil {
-		slog.Error("ssh 终端读取连接凭据失败",
-			"agent_id", ticket.AgentID, "operator", ticket.Operator, "client_ip", clientIP, "err", err)
-		Fail(c, err, "读取连接凭据失败")
-		return
+	// 路由策略：存在启用的 SSH 配置时一律 SSH 优先；没有配置才降级到 Agent 本机 pty。
+	useSSH := h.remote.HasEnabledSSHEndpoint(ticket.AgentID)
+	username := "root@agent"
+	var host, authType, secret, passphrase string
+	var port int
+	var err error
+	if useSSH {
+		host, port, username, authType, secret, passphrase, err = h.remote.SSHCredentials(ticket.AgentID)
+		if err != nil {
+			slog.Error("ssh 终端读取连接凭据失败",
+				"agent_id", ticket.AgentID, "operator", ticket.Operator, "client_ip", clientIP, "err", err)
+			Fail(c, err, "读取连接凭据失败")
+			return
+		}
 	}
 
 	session := &remote.SSHSession{
@@ -481,16 +626,31 @@ func (h *RemoteAPI) SSHWebSocket(c *gin.Context) {
 	}
 	defer conn.Close()
 
-	terminal, err := h.remote.OpenTerminal(session.ID, host, port, username, authType, secret, passphrase, 80, 24)
+	var terminal *remote.Terminal
+	if useSSH {
+		terminal, err = h.remote.OpenTerminal(session.ID, host, port, username, authType, secret, passphrase, 80, 24)
+	} else {
+		terminal, err = h.remote.OpenAgentTerminal(session.ID, ticket.AgentID, 80, 24)
+	}
 	if err != nil {
 		_ = h.remote.FinishSession(session.ID, remote.SessionFailed, err.Error(), 0, 0)
-		slog.Error("ssh 终端会话建立失败",
+		slog.Error("终端会话建立失败",
 			"session_id", session.ID, "agent_id", ticket.AgentID, "operator", ticket.Operator,
+			"mode", map[bool]string{true: "ssh", false: "agent"}[useSSH],
 			"host", host, "port", port, "username", username, "auth_type", authType, "err", err)
-		writeTerminalFailure(conn, err.Error())
+		writeTerminalFailure(conn, err.Error(), useSSH)
 		return
 	}
 	_ = h.remote.SetSessionRecording(session.ID, h.remote.RecordingPath(session.ID))
+	// 注册为 AI 助手可见的活跃终端（读屏 / 命令执行），断开时注销。
+	h.remote.RegisterTerminal(terminal, *session)
+	defer h.remote.UnregisterTerminal(session.ID)
+
+	// 首帧下发会话标识：前端据此把 AI 助手面板默认绑定到当前终端。
+	if payload, err := json.Marshal(gin.H{"type": "session", "id": session.ID, "agentId": ticket.AgentID,
+		"username": username}); err == nil {
+		_ = conn.WriteMessage(websocket.TextMessage, payload)
+	}
 
 	var bytesIn, bytesOut int64
 	outDone := make(chan struct{})
@@ -504,6 +664,7 @@ func (h *RemoteAPI) SSHWebSocket(c *gin.Context) {
 					return
 				}
 				terminal.RecordOutput(buf[:n])
+				terminal.CaptureOutput(buf[:n])
 				bytesOut += int64(n)
 			}
 			if readErr != nil {
@@ -532,8 +693,11 @@ func (h *RemoteAPI) SSHWebSocket(c *gin.Context) {
 		}
 
 		// 高危命令拦截：对文本输入做行缓冲检测。
+		// 二进制帧同样纳入检测（评审 P0）：浏览器 xterm 只发文本帧，攻击者可用
+		// 自研 WebSocket 客户端把命令整段放进 BinaryMessage 绕过过滤器——因此
+		// 文本/二进制走同一行缓冲与规则匹配，不再只认 TextMessage。
 		var blocked bool
-		if messageType == websocket.TextMessage {
+		if messageType == websocket.TextMessage || messageType == websocket.BinaryMessage {
 			inputBuf = append(inputBuf, data...)
 			for {
 				idx := bytes.IndexAny(inputBuf, "\r\n")
@@ -584,14 +748,21 @@ func (h *RemoteAPI) SSHWebSocket(c *gin.Context) {
 // 参数 Parameters:
 //   - conn (*websocket.Conn): 已升级的 WebSocket 连接。
 //   - reason (string): 失败原因（底层错误信息）。
-func writeTerminalFailure(conn *websocket.Conn, reason string) {
+func writeTerminalFailure(conn *websocket.Conn, reason string, useSSH bool) {
 	if len(reason) > terminalFailureMaxReasonLength {
 		reason = reason[:terminalFailureMaxReasonLength] + "..."
 	}
-	text := "\r\n\x1b[31m[连接失败] " + reason + "\x1b[0m\r\n" +
-		"\x1b[33m排查方向：1) 目标机 sshd 是否可连（地址与端口是否正确、防火墙是否放行）；" +
+	hint := "\x1b[33m排查方向：1) 目标机 sshd 是否可连（地址与端口是否正确、防火墙是否放行）；" +
 		"2) 账号密码或私钥是否正确（私钥需为 PEM 或 OpenSSH 格式，加密私钥要填口令）；" +
-		"3) 后端 logs/app.log 中搜「ssh 终端会话建立失败」查看完整错误。\x1b[0m\r\n"
+		"3) 后端 logs/app.log 中搜「终端会话建立失败」查看完整错误。\x1b[0m\r\n"
+	if !useSSH {
+		hint = "\x1b[33m当前未配置 SSH 连接，已尝试 Agent 本机控制通道。排查方向：" +
+			"1) 目标 Agent 是否在线且已升级到支持本机 pty 的版本；" +
+			"2) Agent 配置 host_control.enabled 是否开启；" +
+			"3) webserver 到 Collector 管理 API 是否连通（collector.admin_url / admin_token）；" +
+			"4) 后端 logs/app.log 中搜「终端会话建立失败」查看完整错误。\x1b[0m\r\n"
+	}
+	text := "\r\n\x1b[31m[连接失败] " + reason + "\x1b[0m\r\n" + hint
 	_ = conn.WriteMessage(websocket.TextMessage, []byte(text))
 }
 
@@ -876,22 +1047,9 @@ func (h *RemoteAPI) SFTPUpload(c *gin.Context) {
 	}
 	defer file.Close()
 
-	host, port, username, authType, secret, passphrase, err := h.remote.SSHCredentials(agentID)
-	if err != nil {
-		slog.Error("sftp upload read credentials failed", "agent_id", agentID, "path", remotePath, "err", err)
-		Fail(c, err, "读取连接凭据失败")
-		return
-	}
-	client, err := remote.DialSFTP(host, port, username, authType, secret, passphrase)
-	if err != nil {
-		slog.Error("sftp upload dial failed", "agent_id", agentID, "path", remotePath, "err", err)
-		Fail(c, err, "SFTP 连接失败")
-		return
-	}
-	defer client.Close()
-	if err := client.UploadFile(remotePath, file); err != nil {
+	if err := h.remote.SFTPUpload(agentID, remotePath, file); err != nil {
 		slog.Error("sftp upload failed", "agent_id", agentID, "path", remotePath, "err", err)
-		Fail(c, err, "文件上传失败")
+		Fail(c, err, "文件上传失败: "+err.Error())
 		return
 	}
 	OK(c, nil)
@@ -914,23 +1072,9 @@ func (h *RemoteAPI) SFTPDownload(c *gin.Context) {
 		return
 	}
 
-	host, port, username, authType, secret, passphrase, err := h.remote.SSHCredentials(agentID)
-	if err != nil {
-		slog.Error("sftp download read credentials failed", "agent_id", agentID, "path", remotePath, "err", err)
-		Fail(c, err, "读取连接凭据失败")
-		return
-	}
-	client, err := remote.DialSFTP(host, port, username, authType, secret, passphrase)
-	if err != nil {
-		slog.Error("sftp download dial failed", "agent_id", agentID, "path", remotePath, "err", err)
-		Fail(c, err, "SFTP 连接失败")
-		return
-	}
-	defer client.Close()
-
 	c.Header("Content-Disposition", "attachment; filename=\""+filepath.Base(remotePath)+"\"")
 	c.Header("Content-Type", "application/octet-stream")
-	if err := client.DownloadFile(remotePath, c.Writer); err != nil {
+	if err := h.remote.SFTPDownload(agentID, remotePath, c.Writer); err != nil {
 		// gin 已写入部分数据时无法改状态码，只能记录日志。
 		slog.Error("sftp download failed", "agent_id", agentID, "path", remotePath, "err", err)
 		return

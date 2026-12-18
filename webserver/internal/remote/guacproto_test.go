@@ -147,7 +147,9 @@ func TestBuildConnectPlanRDP(t *testing.T) {
 	if plan.Authority["hostname"] != "192.168.1.20" || plan.Authority["port"] != "3389" {
 		t.Errorf("地址与端口注入错误: %v", plan.Authority)
 	}
-	if plan.Authority["security"] != "nla" || plan.Authority["ignore-cert"] != "true" {
+	// BuildConnectPlan 有意使用 security=rdp（目标环境未开 NLA 时 nla 会直接断开，
+	// 见 BuildConnectPlan 的注释）；这里断言当前实现。
+	if plan.Authority["security"] != "rdp" || plan.Authority["ignore-cert"] != "true" {
 		t.Errorf("RDP 安全参数缺失: %v", plan.Authority)
 	}
 	if plan.Authority["domain"] != "DESKTOP-TEST" || plan.Authority["username"] != "administrator" {

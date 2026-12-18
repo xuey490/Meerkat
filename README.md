@@ -1,8 +1,10 @@
 # Meerkat服务器集群实时监控平台
 
+
 <div align="center">
 
   <img  src="./logo.png" width="600" alt="Logo">
+
   “meerkat”在中文中通常翻译为猫鼬或狐獴，属于獴科的一种小型食肉哺乳动物，原产于非洲南部,它们喜欢群居生活，跟小伙伴在一起的时候，总有一个专职“站岗放哨”的哨兵，发现危险后，通过不同频率组合的叫声传递超过20种信息，精准指示天敌类型(如鹰隼、狐狸)和方位，让其它小伙伴及时警觉危险。Meerkat服务器集群实时监控平台的寓意也是像狐獴一样，及早发现服务器的状态异常，及时预警。
 </div>
 
@@ -298,9 +300,9 @@ pnpm dev            # 开发 :3000
 
 | 文件 | 改什么 |
 | --- | --- |
-| `server/configs/server.local.yaml` | `postgres.*`、`influx.url/token/org/bucket`、`tls` 证书路径、`grpc_address` |
-| `webserver/configs/webserver.yaml` | 同上 PG/Influx；`jwt.secret`；`http_address`（默认 `:8090`） |
-| 环境变量（推荐生产） | `MONITOR_INFLUX_TOKEN`、`WEBSERVER_JWT_SECRET`、`WEBSERVER_ADMIN_PASSWORD`、`MONITOR_POSTGRES_PASSWORD` |
+| `server/configs/server.local.yaml` | `postgres.*`、`influx.url/token/org/bucket`、`tls` 证书路径、`grpc_address`；跨机部署 webserver 时配置 `admin_token` |
+| `webserver/configs/webserver.yaml` | 同上 PG/Influx；`jwt.secret`；`http_address`（默认 `:8090`）；`collector.admin_url` / `collector.admin_token` |
+| 环境变量（推荐生产） | `MONITOR_INFLUX_TOKEN`、`WEBSERVER_JWT_SECRET`、`WEBSERVER_ADMIN_PASSWORD`、`MONITOR_POSTGRES_PASSWORD`、`MONITOR_COLLECTOR_ADMIN_TOKEN` |
 
 Influx 首次初始化：浏览器打开 `http://<中心>:8086`，**org=`hkc`**，**bucket=`bucket`**，创建 **write** Token 写入 yaml 或环境变量。
 
@@ -308,7 +310,7 @@ Influx 首次初始化：浏览器打开 `http://<中心>:8086`，**org=`hkc`**�
 
 | 文件 | 改什么 |
 | --- | --- |
-| `client/configs/agent.yaml`（或 `/etc/monitor-agent/agent.yaml`） | **`agent_id` 全局唯一**；`server_address` 为中心 `IP:9500`；`ca_file` / `cert_file` / `key_file` |
+| `client/configs/agent.yaml`（或 `/etc/monitor-agent/agent.yaml`） | **`agent_id` 全局唯一**；`server_address` 为中心 `IP:9500`；`ca_file` / `cert_file` / `key_file`；Linux 可选 `host_control`（默认启用，免配置终端/主机事实通道） |
 | `Telegraf/telegraf.conf` | 输出 URL 保持 `http://127.0.0.1:9510/v1/telegraf/metrics`；标签环境变量与 Agent 一致 |
 | 证书 | 各机复制同一套 **`ca.pem` + `client.pem` + `client-key.pem`**（测试环境共用一张 client 证即可） |
 
@@ -352,6 +354,10 @@ sudo install -Dm600 ca.pem client.pem client-key.pem /etc/monitor-agent/certs/
 | `scripts/linux/server/stop.sh` | Linux | 停中心进程；`INFRA=1` 停 PostgreSQL |
 | `scripts/linux/agent/start.sh` | Linux | agent + telegraf（用 `Telegraf/telegraf-linux.conf`；发现系统自带 telegraf 服务用默认配置时会自动停用并接管，`MONITOR_TELEGRAF_TAKEOVER=0` 可关闭接管） |
 | `scripts/linux/agent/stop.sh` | Linux | agent + telegraf |
+
+> **生产部署 / 升级（Windows）用 [setup/](setup/README.md)**：与上面的开发脚本不同，`setup\` 提供
+> 发布包打包（`build-release.ps1`）、服务端与 Agent 的一键安装、升级与自动回滚、`monitor.cmd`
+> 运维命令与完整文档，按"全新机器 → 打包 → 安装 → 升级"的交付流程设计，详见 **[setup/README.md](setup/README.md)**。
 
 ---
 
@@ -433,7 +439,7 @@ cd web && pnpm install && pnpm dev
 | 5432 | PostgreSQL | 中心 |
 | 8086 | InfluxDB | 中心 |
 | 9500 | Collector gRPC | 中心 |
-| 8080 | Collector 管理 HTTPS | 中心 |
+| 18080 | Collector 管理 HTTPS（代码默认；旧文档写作 8080） | 中心 |
 | 8090 | webserver | 中心 |
 | 3000 | Vite 开发 / 静态站 | 中心（开发） |
 | 4822 | guacd（远程桌面网关，见第 12 节） | 网关机（开发机在 WSL2） |
@@ -494,26 +500,41 @@ curl -sS http://127.0.0.1:9511/healthz
 
 ## 12. 远程桌面（RDP / VNC）部署
 
-### 12.1 三个角色装在三台不同的机器上
+### 12.1 两种承载方式：native VNC（默认，无需 guacd）与 guacd 模式
 
-远程桌面要三样东西，**它们通常不在同一台机器上**，这是配置出错的最大来源：
+远程桌面的角色取决于协议。**VNC 默认走 native 模式——webserver 内置 RFB 客户端直连目标机，完全不需要 guacd**；RDP 始终经 guacd 代理：
 
 ```
-浏览器 ──HTTP/WS──> webserver(:8090) ──Guacamole 协议──> guacd(:4822) ──RDP/VNC──> 目标机
-                    (中心机)                             (网关机，任意 Linux)     (被控机器本身)
+浏览器 ──HTTP/WS──> webserver(:8090)
+                    (中心机)
+                      │  VNC（native，guac.vnc_mode=native，默认）
+                      ├──────RFB 直连────────> 目标机 VNC Server(:5900/5902…)   ← 无需 guacd
+                      │  RDP（以及 vnc_mode=guacd 时的 VNC）
+                      └──────Guacamole 协议──> guacd(:4822) ──RDP/VNC──> 目标机
+                                               (网关机，任意 Linux)
 ```
 
 | 角色 | 装在哪 | 说明 |
 | --- | --- | --- |
-| **guacd** | 任意 Linux（开发机可放 WSL2，也可独立虚拟机 / 容器） | 唯一的协议网关，只监听 4822 |
-| **VNC / RDP Server** | **被控的目标机自己** | Windows 装 TightVNC；Linux 装 TigerVNC；Windows 也可直接用系统 RDP |
-| **webserver** | 中心机 | `guac.address` 指向 guacd |
+| **webserver** | 中心机 | `guac.vnc_mode` 选 VNC 承载方式：`native`（默认）/ `guacd` |
+| **guacd** | 任意 Linux（开发机可放 WSL2，也可独立虚拟机 / 容器） | **只有 RDP 需要**（native VNC 不经过它）；只连 VNC 的部署可以不装 |
+| **VNC / RDP Server** | **被控的目标机自己** | Windows 装 TightVNC（native 模式也能连 RealVNC，走 RA2 加密认证）；Linux 装 TigerVNC；Windows 也可直接用系统 RDP |
 
-**关键认知**：guacd 只是「代理」，它去连的是**目标机自己的** VNC/RDP 服务。目标机上必须真的有一个在跑的 VNC Server，否则怎么配都连不上。
+**关键认知**：无论哪种模式，连接的都是**目标机自己的** VNC/RDP 服务。目标机上必须真的有一个在跑的 VNC Server，否则怎么配都连不上。
 
-### 12.2 guacd 部署
+native VNC 模式的额外能力：
+
+- **RealVNC 原生支持**：内置 RFB 客户端实现了 RealVNC RA2（RSA-AES，security type 5）加密认证——这是 guacd 的 libvncclient 做不到的（旧版经 guacd 连 RealVNC 会报 `519`，见 12.3）。RA2 服务器公钥按「首次使用即信任（TOFU）」固定在 `logs/vnc-host-pins.json`，公钥变化会拒绝连接并在日志告警。
+- **Windows 中心机可用**：guacd 只有 Linux 版，native 模式让 Windows 中心机也能开 VNC 远程桌面。
+- **会话中实时切换画质**：工具栏「画质」菜单可选色深（32/16/8 位）与编码偏好（自动/ZRLE/Hextile/Raw），即时生效无需重连；重连后自动重放已选偏好。
+- **录像与审计完全一致**：两种模式产出同格式 `.guac` 录像（native 由 webserver 本地落盘），「远程会话」页回放通用。
+
+协议层实现移植自 Apache-2.0 开源项目 [Motty](https://github.com/t8y2/motty) 的纯 Go RFB 客户端（`webserver/internal/rfb`，含 fuzz 测试），版权声明见 `webserver/NOTICE`。
+
+### 12.2 guacd 部署（仅 RDP / guacd 模式需要）
 
 只部署 guacd 一个 C 守护进程，**不装 guacamole-client**（省掉 Java / Tomcat / MySQL，也不再占用 8080）。官方没有 Windows 原生二进制，Windows 开发机装在 WSL2 内即可。
+**只连 VNC 的部署（vnc_mode=native）可以跳过本节**——不需要 guacd。
 
 ```powershell
 # Windows 开发机（WSL2）
@@ -684,8 +705,8 @@ ss -lntp | grep 5902
 | 环节 | 填在哪里 | 值 |
 | --- | --- | --- |
 | 浏览器 → webserver | 浏览器地址栏 | webserver 所在机 IP:8090 |
-| webserver → guacd | `webserver.yaml` 的 `guac.address` | guacd 所在机 IP:4822 |
-| **guacd → VNC/RDP** | **界面的「连接信息」** | **以 guacd 的视角**：同机填 `127.0.0.1`，不同机填目标机可达 IP |
+| webserver → guacd | `webserver.yaml` 的 `guac.address` | guacd 所在机 IP:4822（仅 RDP / guacd 模式） |
+| **谁去连目标机** | **界面的「连接信息」** | **以连接发起方的视角**：native VNC 是 webserver 自己连（填 webserver 可达的 IP）；guacd 模式是 guacd 连（同机填 `127.0.0.1`，不同机填目标机可达 IP） |
 
 | 协议 | 默认端口 | 用户名 |
 | --- | --- | --- |
@@ -699,16 +720,18 @@ ss -lntp | grep 5902
 
 | 现象 | 含义 | 处理 |
 | --- | --- | --- |
-| `519` / `Aborted. See logs. 519` | UPSTREAM_NOT_FOUND：guacd 连不上目标 VNC/RDP（含协议不兼容） | 核对「连接信息」的地址视角与端口；确认目标机 VNC 在监听 |
-| 目标端口 `nc` 通、guacd 却连不上 | 协议 / 认证不兼容（典型是 RealVNC） | 换 TightVNC / TigerVNC，见 12.3 |
+| `519` / `Aborted. See logs. 519` | UPSTREAM_NOT_FOUND：guacd 连不上目标 VNC/RDP（含协议不兼容） | 核对「连接信息」的地址视角与端口；确认目标机 VNC 在监听；**RealVNC 目标可改用 native VNC 模式**（RA2 原生支持） |
+| 目标端口 `nc` 通、guacd 却连不上 | 协议 / 认证不兼容（典型是 RealVNC） | 换 TightVNC / TigerVNC（12.3），或对 RealVNC 使用 native VNC 模式 |
+| native VNC 报「服务器公钥与上次记录不一致」 | RealVNC RA2 主机的公钥变了（重装或中间人） | 确认主机确实重装后，删除 `vnc-host-pins.json` 中该主机的条目再连 |
 | `WebSocket is closed before the connection is established` | WS 握手失败（票据无效或后端提前拒绝） | 查 `webserver.run.log` 里的远程桌面日志 |
 | guacd 在监听、握手无应答、日志无连接记录 | guacd 自行 daemonize 的半死状态 | `-f` 前台 + systemd，见 12.2 |
 | 录像能生成、回放 404 | `local_recording_dir` 填成了 guacd 视角的路径 | 见 12.7 |
+| **native VNC 黑屏，只剩最后一次更新的小块；拖动时画面闪现又消失** | 绘制指令用了通道掩码 `0xC`（canvas `copy` 合成会把整块画布清成透明） | 已修复为 `0xE`（source-over），见 `vncnative/encode.go` 的 `channelMaskOpaque` 注释；自行改渲染代码时勿回退 |
 | 画面里出现「自己」并无限嵌套 | VNC 目标就是本机，且本机桌面正显示这个页面 | 换一台机器访问；不要在画面里操作（键鼠会真实作用到目标机） |
 
-### 12.7 分机部署时录像目录的两个视角
+### 12.7 分机部署时录像目录的两个视角（仅 guacd 模式）
 
-录像是**两个字段**，指同一份文件的两个视角，填错只会表现为「回放 404」：
+guacd 模式的录像是**两个字段**，指同一份文件的两个视角，填错只会表现为「回放 404」：
 
 ```yaml
 guac:
@@ -722,7 +745,32 @@ guac:
 - **分机**：必须让 webserver 读到 guacd 写出的文件（SMB / NFS 共享），否则录像正常生成但**回放 404**
 - 该目录在 guacd 侧必须存在且 `guacd` 用户可写，否则**开启录像会让握手直接失败**
 
+**native VNC 模式没有这个问题**：录像由 webserver 直接写 `local_recording_dir`，读写的都是本进程视角，`recording_dir_in_guacd` 不参与。
+
+### 12.8 忘记 VNC 密码 / 批量重置
+
+测试机的 VNC 密码可用现成脚本一键重置（同时同步 webserver 连接信息里加密存储的密码）：
+
+```bash
+python scripts/vnc/reset-vnc-password.py --target vm3 --password 123456
+python scripts/vnc/reset-vnc-password.py --target windows --password 123456   # 本机 TightVNC，需管理员
+python scripts/vnc/reset-vnc-password.py --target all --password 123456
+```
+
+细节见 `scripts/vnc/README.md`。注意经典 VNC 认证（VncAuth）密码最长 8 字符。
+
 ---
+
+### 12.9 免配置 Agent 控制台（SSH 优先，无 SSH 配置降级）
+
+Linux 上部署 `monitor-agent` 后，无需在「连接信息」填写 SSH 账号/密码即可使用终端与主机信息页面：
+
+- **路由规则**：该主机存在「已启用」的 SSH 配置 → 一律走现有 SSH/SFTP（行为不变，连接失败如实报错）；**没有 SSH 配置** → 自动降级到 Agent 本机控制通道（本机 pty root shell + exec + 文件操作）；两者都不可用则明确提示。
+- **Agent 侧**：Agent 以 mTLS 主动连接 Collector `HostControl.Session`（复用 `:9500`，独立于遥测流），在目标机本机用 `/dev/ptmx` 启动 pty，或执行一次性命令 / 文件操作。配置项 `host_control.enabled`（默认 true，仅 Linux）、`shell`、`max_sessions`。
+- **覆盖范围**：终端（含录像/命令审计/AI 助手）、进程/服务/端口/时钟/服务日志、SFTP 文件管理（列表/读/写/上传/下载/重命名/删除）全部走同一路由。
+- **审计与权限**：Agent 终端复用 `ssh_sessions` / `ssh_commands` / asciinema 录像与现有 RBAC；危险命令拦截与 AI 审批门不变。
+- **安全**：webserver 经 Collector 管理 API `:18080` 桥接控制流；Collector `admin_token` 为空时控制端点仅允许回环访问，跨机部署需两端配置相同 `admin_token`（或 `MONITOR_COLLECTOR_ADMIN_TOKEN`）。
+- **限制**：Agent 文件单次读/写/上传上限 24MB；Windows Agent 暂不提供本机 pty（保持现有 SSH/RDP/VNC）；VNC 连接与控制保持原链路不变（仍走 `remote_endpoints` 的 VNC 配置与 native RFB/guacd）。
 
 ## 13. 证书（mTLS）
 
@@ -764,7 +812,7 @@ go run .\cmd\certgen -out ..\client\certs
 | `Telegraf/telegraf-linux.conf` | Linux 一键脚本使用的 Telegraf 配置（配合 `Telegraf/run-linux.sh` 注入 `MONITOR_*` 环境变量） |
 | `client/telegraf/telegraf.conf.template` | Linux Telegraf 模板（systemd 方式用） |
 
-环境变量覆盖（webserver）：`WEBSERVER_JWT_SECRET`、`WEBSERVER_ADMIN_PASSWORD`、`MONITOR_POSTGRES_PASSWORD`、`MONITOR_INFLUX_TOKEN` — 详见 `webserver/README.md`。
+环境变量覆盖（webserver）：`WEBSERVER_JWT_SECRET`、`WEBSERVER_ADMIN_PASSWORD`、`MONITOR_POSTGRES_PASSWORD`、`MONITOR_INFLUX_TOKEN`、`MONITOR_COLLECTOR_ADMIN_TOKEN` — 详见 `webserver/README.md`。
 
 ---
 

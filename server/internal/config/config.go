@@ -14,10 +14,18 @@ type Config struct {
 	//
 	// 默认 :18080 而不是 :8080：8080 在开发机上会被其它服务占用（本机实际发生过冲突），
 	// 且该端口原本是硬编码在 collector 的 main 里、无法按环境调整。
-	HTTPAddress string         `yaml:"http_address"`
-	Postgres    PostgresConfig `yaml:"postgres"`
-	Influx      InfluxConfig   `yaml:"influx"`
-	TLS         TLSConfig      `yaml:"tls"`
+	HTTPAddress string `yaml:"http_address"`
+	// AdminToken 管理 API 访问令牌（请求头 X-Collector-Token）。
+	// 为空时管理 API（/api/v1/*）仅允许回环地址访问；webserver 与 Collector
+	// 不同机部署时必须配置。可用环境变量 MONITOR_COLLECTOR_ADMIN_TOKEN 覆盖
+	// （建议放仓库根目录 .env，启动时由 config.LoadDotEnv 自动加载）。
+	// 校验说明：不强制非空——为空时管理 API 退化为仅回环可访问（401 提示
+	// 设置 admin_token），不会以未认证状态暴露给远程调用方。
+	AdminToken string         `yaml:"admin_token"`
+	Postgres   PostgresConfig `yaml:"postgres"`
+	Outbox     OutboxConfig   `yaml:"outbox"`
+	Influx     InfluxConfig   `yaml:"influx"`
+	TLS        TLSConfig      `yaml:"tls"`
 }
 
 type PostgresConfig struct {
@@ -27,6 +35,20 @@ type PostgresConfig struct {
 	Password string `yaml:"password"`
 	Database string `yaml:"database"`
 	SSLMode  string `yaml:"ssl_mode"`
+	// MaxOpenConns 连接池最大打开连接数（0 走默认 20）。
+	MaxOpenConns int `yaml:"max_open_conns"`
+	// MaxIdleConns 连接池最大空闲连接数（0 走默认 5）。
+	MaxIdleConns int `yaml:"max_idle_conns"`
+	// ConnMaxLifetimeSeconds 连接最长复用时长（秒，0 走默认 1800 = 30 分钟）。
+	ConnMaxLifetimeSeconds int `yaml:"conn_max_lifetime_seconds"`
+}
+
+// OutboxConfig 是 outbox_events 可靠投递的可调参数。
+type OutboxConfig struct {
+	// ClaimTimeoutSeconds 认领超时回收（秒，默认 300 = 5 分钟）：
+	// claimed_at 超过该时长的 outbox 事件视为上次 worker 已死，
+	// 可被重新认领，避免 worker 崩溃后事件永久卡在 claimed 状态。
+	ClaimTimeoutSeconds int `yaml:"claim_timeout_seconds"`
 }
 
 type InfluxConfig struct {
@@ -40,6 +62,13 @@ type TLSConfig struct {
 	CAFile   string `yaml:"ca_file"`
 	CertFile string `yaml:"cert_file"`
 	KeyFile  string `yaml:"key_file"`
+	// EnforceAgentIdentity 是否强制 mTLS 证书身份与 agent_id 绑定（默认 false）。
+	//
+	// 开启后，gRPC Connect 的 Register 帧与主机控制流的 Hello 帧中声明的
+	// agent_id 必须与对端 client 证书的 CN 完全一致，否则拒绝注册——防止
+	// 任何持有合法 client 证书的主机冒充任意 agent_id。开启前需为每台 Agent
+	// 签发 CN=agent_id 的独立证书。
+	EnforceAgentIdentity bool `yaml:"enforce_agent_identity"`
 }
 
 func Load(path string) (Config, error) {
@@ -68,6 +97,7 @@ func (c *Config) applyEnvironment() {
 	}
 	set("MONITOR_POSTGRES_PASSWORD", &c.Postgres.Password)
 	set("MONITOR_INFLUX_TOKEN", &c.Influx.Token)
+	set("MONITOR_COLLECTOR_ADMIN_TOKEN", &c.AdminToken)
 }
 
 func (c *Config) setDefaults() {
@@ -85,6 +115,18 @@ func (c *Config) setDefaults() {
 	}
 	if c.Postgres.Database == "" {
 		c.Postgres.Database = "postgres"
+	}
+	if c.Postgres.MaxOpenConns == 0 {
+		c.Postgres.MaxOpenConns = 20
+	}
+	if c.Postgres.MaxIdleConns == 0 {
+		c.Postgres.MaxIdleConns = 5
+	}
+	if c.Postgres.ConnMaxLifetimeSeconds == 0 {
+		c.Postgres.ConnMaxLifetimeSeconds = 1800
+	}
+	if c.Outbox.ClaimTimeoutSeconds == 0 {
+		c.Outbox.ClaimTimeoutSeconds = 300
 	}
 }
 

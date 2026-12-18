@@ -152,6 +152,7 @@ log:
 | `MONITOR_POSTGRES_PASSWORD` | `postgres.password` |
 | `MONITOR_INFLUX_TOKEN` | `influx.token` |
 | `WEBSERVER_DEMO_ENABLED` | `demo_enabled`（`true` / `1` 开启，`false` / 其它值关闭） |
+| `MONITOR_COLLECTOR_ADMIN_TOKEN` | `collector.admin_token`（与 Collector `admin_token` 一致） |
 
 生产把口令和 token 放环境变量，不要把真实 token 提交进仓库。
 
@@ -452,6 +453,16 @@ gin.Recovery → SecurityHeaders → RequestID → CORS → XSS → XSRF → 演
 * **SSH 操作审计**：pty 输出流旁路录制为 **asciinema v2** 格式（可在会话审计页回放），同时按回车聚合**命令流**落库；会话日志记录操作人 / 时间 / 目标机 / 来源 IP / 时长 / 断开原因。
 * **RDP 远程桌面**（Windows 3389）：经 **Apache Guacamole** 嵌入（iframe），后端调 Guacamole REST API 生成一次性 token，浏览器内直接操作。Guacamole 未启用时 RDP 入口隐藏、SSH 不受影响。
 * **凭据安全**：SSH/RDP 的密码与私钥以 **AES-256-GCM** 加密入库（密钥来自 `remote.secret_key` / `WEBSERVER_SECRET_KEY`，留空回退 `jwt.secret`）；明文永不下发前端——编辑回显「已设置」，留空表示不修改。
+* **SSH 优先 / Agent 降级**：主机存在已启用 SSH 配置时一律走 SSH（连接失败如实报错，不静默切换）；**没有 SSH 配置** 且 Agent 在线并支持主机控制时，终端自动降级为 Agent 本机 pty（root shell），进程/服务/端口/时钟/日志与 SFTP 文件操作经 Collector 控制桥接走 Agent 本机 exec/fs。Agent 终端同样复用 `ssh_sessions` / `ssh_commands` / asciinema 录像 / AI 助手 / 危险命令拦截。
+* **Agent 控制桥接配置**（`webserver.yaml`）：
+  ```yaml
+  collector:
+    admin_url: "https://127.0.0.1:18080"   # Collector 管理 API
+    insecure_tls: true
+    timeout_seconds: 10
+    admin_token: ""                         # 与 Collector admin_token 一致；同机留空仅允许回环
+  ```
+  限制：Agent 文件单次读/写/上传上限 24MB；Windows Agent 暂不支持本机 pty；VNC/RDP 链路保持原状（仍按连接信息中的 VNC/RDP 配置连接）。
 
 #### 配置（webserver.yaml）
 
@@ -461,14 +472,17 @@ remote:
   secret_key: ""                 # 凭据加密密钥；留空回退 jwt.secret，建议 WEBSERVER_SECRET_KEY 覆盖
   recording_dir: "data/ssh-recordings"  # asciinema 会话录像目录（按日期分子目录）
 
-# 远程桌面（Apache Guacamole 的 guacd 网关）：RDP / VNC。
-# 只部署 guacd 一个 C 守护进程，不需要 guacamole-client（Java/Tomcat/MySQL）。
+# 远程桌面：VNC 走 native（webserver 内置 RFB 直连，无需 guacd，默认）或 guacd；
+# RDP 始终经 guacd（不需要 guacamole-client 的 Java/Tomcat/MySQL）。
 guac:
   enabled: true
-  address: "127.0.0.1:4822"
+  vnc_mode: "native"             # native（默认）| guacd
+  # vnc_pins_file: "logs/vnc-host-pins.json"   # RealVNC RA2 服务器公钥 TOFU 记录
+  address: "127.0.0.1:4822"      # 仅 RDP / guacd 模式使用；只连 VNC 可不部署 guacd
   recording_enabled: true
-  # 录像目录的两个视角：guacd 侧路径（开发机 guacd 跑在 WSL2 内，故为 /mnt/c/...）
+  # guacd 模式的录像目录两个视角：guacd 侧路径（开发机 guacd 跑在 WSL2 内，故为 /mnt/c/...）
   # 与 webserver 本地读取路径。两者指向同一份文件，迁移 Linux 时按实际挂载点改这两个值即可。
+  # native VNC 的录像由 webserver 直接写 local_recording_dir，不涉及 guacd 侧路径。
   recording_dir_in_guacd: "/mnt/c/monitor/guac-recordings/sessions"
   local_recording_dir: 'C:\monitor\guac-recordings\sessions'
   connect_timeout_seconds: 5
@@ -500,9 +514,11 @@ guac:
 
 连接配置与审计数据存 PostgreSQL 监控库（`remote_endpoints` / `ssh_sessions` / `ssh_commands` / `rdp_sessions`，启动时 `AutoMigrate` 幂等建表）。
 
-#### guacd 部署（远程桌面前置依赖）
+#### VNC 的两种承载模式与 guacd 部署
 
-远程桌面只需要 **guacd** 一个 C 守护进程，**不部署 guacamole-client**（即不需要 Java / Tomcat / MySQL）。这样既省掉三个重型组件，也不再占用 8080 端口（该端口已被 collector 使用）。
+**VNC 默认走 native 模式**（`guac.vnc_mode: native`）：webserver 内置纯 Go RFB 客户端（移植自 Apache-2.0 项目 [Motty](https://github.com/t8y2/motty)，见仓库 `NOTICE`）直连目标机 VNC Server，把 RFB 像素实时转成 Guacamole 指令推给浏览器——**无需部署 guacd**，且原生支持 RealVNC 的 RA2 加密认证（guacd 的 libvncclient 不支持，旧版经 guacd 连 RealVNC 报 `519`）。RA2 服务器公钥按「首次使用即信任」记录在 `vnc_pins_file`（默认 `logs/vnc-host-pins.json`），公钥变化即拒绝连接。
+
+**RDP 始终经 guacd**，`vnc_mode: guacd` 时 VNC 也回到经 guacd 代理的旧行为。guacd 只需要部署一个 C 守护进程，**不部署 guacamole-client**（即不需要 Java / Tomcat / MySQL）。这样既省掉三个重型组件，也不再占用 8080 端口（该端口已被 collector 使用）。
 
 Apache Guacamole 官方**没有 Windows 原生二进制**，开发机上直接装在 WSL2 里即可，生产用系统包或容器。项目内置了幂等的部署脚本：
 

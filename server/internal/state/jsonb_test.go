@@ -10,15 +10,20 @@ func TestAgentBeforeCreateFillsJSON(t *testing.T) {
 	if err := agent.BeforeCreate(nil); err != nil {
 		t.Fatal(err)
 	}
-	if agent.LabelsJSON != "{}" || agent.ProcessesJSON != "[]" || agent.TemperaturesJSON != "[]" {
-		t.Fatalf("got labels=%q processes=%q temps=%q", agent.LabelsJSON, agent.ProcessesJSON, agent.TemperaturesJSON)
+	if agent.LabelsJSON != "{}" || agent.ProcessesJSON != "[]" || agent.TemperaturesJSON != "[]" ||
+		agent.EventMetricsJSON != "null" || agent.ChangeSourcesJSON != "null" {
+		t.Fatalf("got labels=%q processes=%q temps=%q event=%q change=%q",
+			agent.LabelsJSON, agent.ProcessesJSON, agent.TemperaturesJSON, agent.EventMetricsJSON, agent.ChangeSourcesJSON)
 	}
 	agent.LabelsJSON = `{"role":"web"}`
 	agent.ProcessesJSON = `[{"pid":1}]`
+	agent.EventMetricsJSON = `{"oom_count":0}`
+	agent.ChangeSourcesJSON = `{"config":true}`
 	if err := agent.BeforeCreate(nil); err != nil {
 		t.Fatal(err)
 	}
-	if agent.LabelsJSON != `{"role":"web"}` || agent.ProcessesJSON != `[{"pid":1}]` {
+	if agent.LabelsJSON != `{"role":"web"}` || agent.ProcessesJSON != `[{"pid":1}]` ||
+		agent.EventMetricsJSON != `{"oom_count":0}` || agent.ChangeSourcesJSON != `{"config":true}` {
 		t.Fatal("overwrote existing json")
 	}
 }

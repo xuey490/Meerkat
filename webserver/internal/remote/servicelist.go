@@ -143,6 +143,12 @@ func ServiceOperationBlocked(unit string) string {
 	if name == "" {
 		return "服务名不能为空"
 	}
+	// systemd 模板单元（形如 name@.service）本身不可启停：必须指定实例名
+	// （name@instance.service）。systemctl 对模板名执行操作会直接报
+	// "Unit name ... is missing the instance name"，因此在前端就标记为受保护。
+	if strings.HasSuffix(name, "@.service") {
+		return "systemd 模板单元（@.service），不能直接操作；请操作对应的实例单元（如 name@instance.service）"
+	}
 	for _, blocked := range blockedServicePrefixes {
 		if strings.HasPrefix(name, blocked.prefix) {
 			return blocked.reason

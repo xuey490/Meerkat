@@ -30,13 +30,19 @@ func main() {
 	configPath := flag.String("config", "configs/server.local.yaml", "path to server YAML configuration")
 	flag.Parse()
 
+	// 先加载 .env（MONITOR_POSTGRES_PASSWORD / MONITOR_INFLUX_TOKEN 等）再读 YAML，
+	// 使 server.local.yaml 中留空的密钥能由环境变量补齐，且不落入版本库。
+	if envFile := config.LoadDotEnv(); envFile != "" {
+		slog.Info("loaded .env", "path", envFile)
+	}
+
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		slog.Error("load configuration", "error", err)
 		os.Exit(1)
 	}
 	printServerSummary(systeminfo.Collect(context.Background()))
-	store, err := state.Open(cfg.Postgres)
+	store, err := state.Open(cfg.Postgres, cfg.Outbox)
 	if err != nil {
 		slog.Error("open PostgreSQL", "error", err)
 		os.Exit(1)
@@ -60,8 +66,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsConfig)))
-	collector.New(store, slog.Default()).Register(server)
+	// 控制流允许单帧最大 32MB（文件读写/长日志），与 Agent 侧保持一致。
+	server := grpc.NewServer(grpc.Creds(credentials.NewTLS(tlsConfig)), grpc.MaxRecvMsgSize(32<<20), grpc.MaxSendMsgSize(32<<20))
+	collectorSvc := collector.New(store, slog.Default())
+	collectorSvc.SetEnforceAgentIdentity(cfg.TLS.EnforceAgentIdentity)
+	collectorSvc.Register(server)
 
 	go func() {
 		colorLog("\x1b[36m", "gRPC Collector listening address="+cfg.GRPCAddress)
@@ -69,7 +78,20 @@ func main() {
 			slog.Error("gRPC Collector stopped", "error", err)
 		}
 	}()
-	httpServer := &http.Server{Addr: cfg.HTTPAddress, Handler: api.New(store).Handler()}
+	adminAPI := api.New(store, collectorSvc)
+	adminAPI.SetAdminToken(cfg.AdminToken)
+	// P1-9：HTTPS 管理 API 的超时防御。
+	//   - ReadHeaderTimeout 限制慢客户端（slowloris）发送请求头的时间，
+	//     防止连接被无限占用；
+	//   - IdleTimeout 回收 keep-alive 空闲连接；
+	//   - 不设置 WriteTimeout：/control/stream（NDJSON）与 /api/v1 control stream
+	//     都是长连接（文件读写/长输出），WriteTimeout 会中途掐断它们。
+	httpServer := &http.Server{
+		Addr:              cfg.HTTPAddress,
+		Handler:           adminAPI.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
 	go func() {
 		colorLog("\x1b[35m", "HTTPS management API listening address="+httpServer.Addr)
 		if err := httpServer.ListenAndServeTLS(cfg.TLS.CertFile, cfg.TLS.KeyFile); err != nil && err != http.ErrServerClosed {

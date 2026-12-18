@@ -1,6 +1,9 @@
 # Local development configuration. Copy this file to server.local.yaml and
 # change paths/secrets for the local machine; server.local.yaml is gitignored.
 grpc_address: ":9500"
+http_address: ":18080"
+# 管理 API 访问令牌（X-Collector-Token）；留空时控制类端点仅允许回环访问。
+admin_token: ""
 
 postgres:
   host: "localhost"
@@ -9,6 +12,17 @@ postgres:
   password: "postgres"
   database: "postgres"
   ssl_mode: "disable"
+  # 连接池上限（不配置时的默认值）。
+  max_open_conns: 20
+  max_idle_conns: 5
+  # 连接最长复用时长（秒）。
+  conn_max_lifetime_seconds: 1800
+
+# outbox_events 可靠投递参数。
+outbox:
+  # 认领超时回收（秒）：claimed_at 超过该时长的 outbox 事件视为上次
+  # worker 已死，可被重新认领（默认 300 = 5 分钟）。
+  claim_timeout_seconds: 300
 
 influx:
   url: "http://localhost:8086"
@@ -20,3 +34,9 @@ tls:
   ca_file: "client/certs/ca.pem"
   cert_file: "client/certs/server.pem"
   key_file: "client/certs/server-key.pem"
+  # 是否强制 mTLS 证书身份绑定（默认关闭）。
+  # 开启后，Agent 在 gRPC 注册（Connect 的 Register 帧 / 主机控制流的 Hello 帧）
+  # 中声明的 agent_id 必须与其 client 证书的 CN 完全一致，否则拒绝注册——防止
+  # 持有任意合法 client 证书的主机冒充其他 agent_id。
+  # 开启前需为每台 Agent 签发 CN=agent_id 的独立证书。
+  enforce_agent_identity: false

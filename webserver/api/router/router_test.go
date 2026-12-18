@@ -44,6 +44,7 @@ func TestMonitorAdminRoutesRegisteredWithoutDB(t *testing.T) {
 	// 四个列表的批量清理接口与服务器采集数据清理接口都落在这几个控制器里。
 	v1.NewAlertRuleAPI(nil).Register(group, guard)
 	v1.NewRemoteAPI(nil).Register(group, guard)
+	v1.NewBatchAPI(nil).Register(group, guard)
 	v1.NewJobLogAPI(nil).Register(group, guard)
 	v1.NewMonitorAPI(nil, nil).Register(group, guard)
 
@@ -57,6 +58,17 @@ func TestMonitorAdminRoutesRegisteredWithoutDB(t *testing.T) {
 		"DELETE /api/v1/monitor/job-logs/:ids",
 		"DELETE /api/v1/monitor/rdp/sessions/:ids",
 		"DELETE /api/v1/monitor/agents/:id/metrics",
+		// 批量管理：Linux / Windows 上传与执行分开注册，记录查询与批量删除齐全。
+		"POST /api/v1/monitor/batch/linux/upload",
+		"POST /api/v1/monitor/batch/windows/upload",
+		"POST /api/v1/monitor/batch/linux/exec",
+		"POST /api/v1/monitor/batch/windows/exec",
+		"GET /api/v1/monitor/batch/uploads",
+		"GET /api/v1/monitor/batch/uploads/:id",
+		"DELETE /api/v1/monitor/batch/uploads/:ids",
+		"GET /api/v1/monitor/batch/executions",
+		"GET /api/v1/monitor/batch/executions/:id",
+		"DELETE /api/v1/monitor/batch/executions/:ids",
 	}
 	for _, route := range expected {
 		if !registered[route] {

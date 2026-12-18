@@ -95,15 +95,17 @@ type windowStats struct {
 	sustainedSeconds int64
 }
 
-// ConvertValue 把 Influx 中的原始字段均值换算为指标口径的值。
+// ConvertValue 把数据源中的原始值换算为指标口径的值。
 //
 //   - cpu / mem：字段是「空闲/可用」百分比，利用率 = 100 - 该值；
-//   - load：load1 是绝对值，除以逻辑核数归一化后才能跨机器比较；
-//   - disk：used_percent 即利用率，无需换算。
+//   - load：load5 是绝对值，除以逻辑核数归一化后才能跨机器比较；
+//   - disk_io_util：io_time 的每秒增量单位是「毫秒/秒」，1 秒满打满算 1000ms = 100%，
+//     所以除以 10 得到百分比；单设备最多 100%，超出部分截断（并发 IO 会让 io_time 略超真实时长）；
+//   - 其余指标（used_percent / 计数器速率 / 事件计数）：无需换算。
 //
 // 参数 Parameters:
 //   - metricKey (string): 指标标识。
-//   - raw (float64): 原始字段均值。
+//   - raw (float64): 原始值。
 //   - cores (float64): 逻辑 CPU 核数（仅负载使用）。
 //
 // 返回 Returns:
@@ -117,8 +119,43 @@ func ConvertValue(metricKey string, raw, cores float64) float64 {
 			cores = 1
 		}
 		return raw / cores
+	case MetricDiskIOUtil:
+		// raw 是 io_time 的每秒增量（毫秒/秒）。除以 10 得到百分比，并封顶 100。
+		util := raw / 10
+		if util > 100 {
+			return 100
+		}
+		if util < 0 {
+			return 0
+		}
+		return util
 	default:
 		return raw
+	}
+}
+
+// Breach 判断某值在给定比较方向下是否越过阈值。
+//
+// 绝大多数指标「越大越坏」（>= / >），但系统运行时长相反：刚重启时数值很小才是问题（< / <=）。
+// 把方向做成指标属性而不是全局约定，是为了避免为一条「运行时长」规则引入特判分支。
+//
+// 参数 Parameters:
+//   - value (float64): 指标值。
+//   - threshold (float64): 阈值。
+//   - operator (string): 比较方向；空视为 >=。
+//
+// 返回 Returns:
+//   - breached (bool): 是否越线。
+func Breach(value, threshold float64, operator string) bool {
+	switch operator {
+	case OperatorGT:
+		return value > threshold
+	case OperatorLT:
+		return value < threshold
+	case OperatorLTE:
+		return value <= threshold
+	default:
+		return value >= threshold
 	}
 }
 
@@ -137,6 +174,7 @@ func ConvertValue(metricKey string, raw, cores float64) float64 {
 //   - verdict (Verdict): 判定结果；窗口无数据时级别为 ok。
 func Judge(window MetricWindow, rule EffectiveRule, cores float64, spec QuerySpec) Verdict {
 	specMeta, _ := MetricSpecOf(spec.MetricKey)
+	operator := specMeta.OperatorOrDefault()
 	verdict := Verdict{
 		AgentID:   window.AgentID,
 		Target:    window.Target,
@@ -161,8 +199,8 @@ func Judge(window MetricWindow, rule EffectiveRule, cores float64, spec QuerySpe
 	}
 	verdict.Value = values[len(values)-1].Value
 
-	warn := analyze(values, rule.WarningThreshold)
-	critical := analyze(values, rule.CriticalThreshold)
+	warn := analyze(values, rule.WarningThreshold, operator)
+	critical := analyze(values, rule.CriticalThreshold, operator)
 	switch {
 	case critical.lastBreached && critical.ratio >= rule.BreachRatio:
 		verdict.Level = LevelCritical
@@ -190,13 +228,14 @@ func Judge(window MetricWindow, rule EffectiveRule, cores float64, spec QuerySpe
 // 参数 Parameters:
 //   - values ([]TimedValue): 换算后的序列（时间升序）。
 //   - threshold (float64): 阈值。
+//   - operator (string): 比较方向。
 //
 // 返回 Returns:
 //   - stats (windowStats): 统计结果。
-func analyze(values []TimedValue, threshold float64) windowStats {
+func analyze(values []TimedValue, threshold float64, operator string) windowStats {
 	stats := windowStats{}
 	for _, value := range values {
-		if value.Value >= threshold {
+		if Breach(value.Value, threshold, operator) {
 			stats.breaches++
 		}
 	}
@@ -204,11 +243,11 @@ func analyze(values []TimedValue, threshold float64) windowStats {
 		return stats
 	}
 	stats.ratio = float64(stats.breaches) / float64(len(values))
-	stats.lastBreached = values[len(values)-1].Value >= threshold
+	stats.lastBreached = Breach(values[len(values)-1].Value, threshold, operator)
 	// 自末尾向前找连续超标段：起点越早，说明「已经持续多久」。
 	start := -1
 	for i := len(values) - 1; i >= 0; i-- {
-		if values[i].Value < threshold {
+		if !Breach(values[i].Value, threshold, operator) {
 			break
 		}
 		start = i

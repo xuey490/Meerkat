@@ -4,12 +4,16 @@ package app
 
 import (
 	"errors"
+	"log/slog"
+	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/company/monitor-webserver/internal/remote"
 	"github.com/company/monitor-webserver/internal/resourcealert"
 	"github.com/company/monitor-webserver/pkg/logger"
 	pkgmiddleware "github.com/company/monitor-webserver/pkg/middleware"
@@ -123,6 +127,10 @@ type Config struct {
 		URLPrefix string `yaml:"url_prefix"`
 		// MaxSizeMB 单文件大小上限（MB）；0 取默认 50，负数表示不限制。
 		MaxSizeMB int `yaml:"max_size_mb"`
+		// BlockedExtensions 禁止上传的文件后缀（小写、不带点）。为空时套用
+		// defaultBlockedUploadSuffixes 内置黑名单（可执行/脚本/可内联渲染的主动内容，
+		// 防止上传目录被当作存储型 XSS/钓鱼托管面，评审 P0）；显式配置则整体覆盖默认。
+		BlockedExtensions []string `yaml:"blocked_extensions"`
 	} `yaml:"upload"`
 	// Redis 缓存配置；缓存管理模块据此展示与清理 Redis 缓存。
 	Redis struct {
@@ -210,6 +218,12 @@ type Config struct {
 		SecretKey string `yaml:"secret_key"`
 		// RecordingDir 会话录像目录（相对进程工作目录，默认 data/ssh-recordings）。
 		RecordingDir string `yaml:"recording_dir"`
+		// SSHHostKeyPolicy SSH 主机密钥校验策略：tofu（默认，首次记录指纹、变更拒绝）
+		// | insecure（不校验，保留旧行为，须显式配置且启动打 WARN）。
+		SSHHostKeyPolicy string `yaml:"ssh_host_key_policy"`
+		// SSHHostPinsFile SSH 主机指纹信任记录（TOFU）的存放路径；
+		// 留空默认与录像目录同级：logs/ssh-host-pins.json。
+		SSHHostPinsFile string `yaml:"ssh_host_pins_file"`
 	} `yaml:"remote"`
 	// Guac Apache Guacamole 网关配置：浏览器内 RDP / VNC 远程桌面。
 	//
@@ -218,7 +232,18 @@ type Config struct {
 	Guac struct {
 		// Enabled 是否启用远程桌面；未启用时前端隐藏入口。
 		Enabled bool `yaml:"enabled"`
+		// VNCMode VNC 会话的承载方式：
+		//   native —— webserver 内置 RFB 客户端直连目标机（无需 guacd，支持 RealVNC RA2）；
+		//   guacd  —— 经 guacd 代理（旧行为，RDP 也走这条路）。
+		// 留空默认 native。RDP 不受该值影响，始终走 guacd。
+		VNCMode string `yaml:"vnc_mode"`
+		// VncPinsFile RealVNC RA2 服务器公钥信任记录（TOFU）的存放路径。
+		// 留空默认放在录像目录的父目录下 vnc-host-pins.json。
+		VncPinsFile string `yaml:"vnc_pins_file"`
 		// Address guacd 地址（host:port），默认 127.0.0.1:4822。
+		//
+		// native VNC 模式下 guacd 仅在 RDP 会话时被用到；只连 VNC 的部署
+		// 可以不再部署 guacd（该地址保留占位即可）。
 		Address string `yaml:"address"`
 		// RecordingEnabled 是否录制会话（输出 .guac 指令流，可在审计页回放）。
 		RecordingEnabled bool `yaml:"recording_enabled"`
@@ -243,6 +268,20 @@ type Config struct {
 	} `yaml:"guac"`
 	// Alert 资源告警配置（CPU / 内存 / 系统负载 / 磁盘持续超阈值 → 写日志 + 告警中心）。
 	Alert AlertConfig `yaml:"alert"`
+	// Collector Collector 管理 HTTPS 基地址（用于向在线 Agent 下发远程安全扫描）。
+	Collector struct {
+		// AdminURL Collector 管理 HTTPS 基地址；空串表示不启用远程扫描通道。
+		AdminURL string `yaml:"admin_url"`
+		// InsecureTLS 是否跳过自签证书校验（仅限中心到本机/内网 Collector）。
+		InsecureTLS bool `yaml:"insecure_tls"`
+		// TimeoutSeconds 请求超时（秒），默认 10。
+		TimeoutSeconds int `yaml:"timeout_seconds"`
+		// AdminToken Collector 管理 API 访问令牌（X-Collector-Token）；
+		// Collector 未配置 admin_token 且与 webserver 同机时可留空。
+		AdminToken string `yaml:"admin_token"`
+	} `yaml:"collector"`
+	// ReportsDir AI 报告归档目录；空值用默认 data/reports。
+	ReportsDir string `yaml:"reports_dir"`
 	// BootstrapAdminPassword 非空时每次启动都会把 admin 密码重置为该值。
 	BootstrapAdminPassword string `yaml:"bootstrap_admin_password"`
 }
@@ -395,6 +434,9 @@ func LoadConfig(path string) (Config, error) {
 	if value := strings.TrimSpace(os.Getenv("WEBSERVER_SECRET_KEY")); value != "" {
 		cfg.Remote.SecretKey = value
 	}
+	if value := strings.TrimSpace(os.Getenv("MONITOR_COLLECTOR_ADMIN_TOKEN")); value != "" {
+		cfg.Collector.AdminToken = value
+	}
 	if cfg.HTTPAddress == "" {
 		cfg.HTTPAddress = ":8090"
 	}
@@ -418,6 +460,12 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if cfg.BackupDir == "" {
 		cfg.BackupDir = "data/backup"
+	}
+	if cfg.ReportsDir == "" {
+		cfg.ReportsDir = "data/reports"
+	}
+	if cfg.Collector.TimeoutSeconds <= 0 {
+		cfg.Collector.TimeoutSeconds = 10
 	}
 	if cfg.Postgres.TimeZone == "" {
 		cfg.Postgres.TimeZone = "Asia/Shanghai"
@@ -464,6 +512,9 @@ func LoadConfig(path string) (Config, error) {
 	}
 	if cfg.Upload.MaxSizeMB == 0 {
 		cfg.Upload.MaxSizeMB = 50
+	}
+	if len(cfg.Upload.BlockedExtensions) == 0 {
+		cfg.Upload.BlockedExtensions = defaultBlockedUploadSuffixes
 	}
 	if cfg.Redis.Addr == "" {
 		cfg.Redis.Addr = "127.0.0.1:6379"
@@ -555,7 +606,35 @@ func LoadConfig(path string) (Config, error) {
 	if cfg.Remote.RecordingDir == "" {
 		cfg.Remote.RecordingDir = "logs/ssh-recordings"
 	}
+	// SSH 主机密钥校验策略（评审 P1-4）：默认 TOFU；只有显式写 insecure 才降级为
+	// 不校验（保留旧行为），并打 WARN 留痕。非法取值回退 tofu 并告警。
+	cfg.Remote.SSHHostKeyPolicy = strings.ToLower(strings.TrimSpace(cfg.Remote.SSHHostKeyPolicy))
+	switch cfg.Remote.SSHHostKeyPolicy {
+	case "":
+		cfg.Remote.SSHHostKeyPolicy = remote.SSHHostKeyPolicyTOFU
+	case remote.SSHHostKeyPolicyInsecure:
+		slog.Warn("remote.ssh_host_key_policy=insecure：SSH 连接不校验主机指纹，存在中间人（MITM）风险；" +
+			"如非有意降级请改回 tofu（默认）")
+	case remote.SSHHostKeyPolicyTOFU:
+		// 默认策略，无需处理。
+	default:
+		slog.Warn("remote.ssh_host_key_policy 取值非法，回退为 tofu", "value", cfg.Remote.SSHHostKeyPolicy)
+		cfg.Remote.SSHHostKeyPolicy = remote.SSHHostKeyPolicyTOFU
+	}
+	// SSH 主机指纹信任记录：默认与 SSH 录像目录同级（logs/ 下），
+	// 与 VNC pins（logs/vnc-host-pins.json）同一思路。
+	if cfg.Remote.SSHHostPinsFile == "" {
+		cfg.Remote.SSHHostPinsFile = filepath.Join(filepath.Dir(cfg.Remote.RecordingDir), "ssh-host-pins.json")
+	}
 	// 远程桌面（guacd）：地址与各类超时给默认值。
+	if cfg.Guac.VNCMode == "" {
+		cfg.Guac.VNCMode = "native"
+	}
+	cfg.Guac.VNCMode = strings.ToLower(strings.TrimSpace(cfg.Guac.VNCMode))
+	if cfg.Guac.VNCMode != "native" && cfg.Guac.VNCMode != "guacd" {
+		slog.Warn("guac.vnc_mode 取值非法，回退为 native", "value", cfg.Guac.VNCMode)
+		cfg.Guac.VNCMode = "native"
+	}
 	if cfg.Guac.Address == "" {
 		cfg.Guac.Address = "127.0.0.1:4822"
 	}
@@ -580,14 +659,64 @@ func LoadConfig(path string) (Config, error) {
 	if cfg.Guac.LocalRecordingDir == "" {
 		cfg.Guac.LocalRecordingDir = `C:\monitor\guac-recordings\sessions`
 	}
-	// 凭据加密密钥：优先 remote.secret_key / 环境变量，否则回退 jwt.secret。
-	if cfg.Remote.SecretKey == "" {
-		cfg.Remote.SecretKey = cfg.JWT.Secret
+	// native VNC 的 RA2 公钥信任记录：默认与 SSH 录像目录同级（logs/ 下），
+	// webserver 进程可写、备份策略一致。
+	if cfg.Guac.VncPinsFile == "" {
+		cfg.Guac.VncPinsFile = filepath.Join(filepath.Dir(cfg.Remote.RecordingDir), "vnc-host-pins.json")
 	}
+	// 密钥分家（评审 P0）：凭据加密主密钥（SSH/RDP/通知/AI 凭据的 AES-GCM key 派生源）
+	// 必须显式配置且与 jwt.secret 相互独立。历史版本在 remote.secret_key 留空时回退
+	// jwt.secret——一旦 JWT 密钥泄露即可同时伪造超管令牌并解密全部受管主机凭据，
+	// 因此这里不再回退，缺配置直接拒绝启动并给出修复路径。
 	if cfg.JWT.Secret == "" {
-		return Config{}, errors.New("jwt.secret or WEBSERVER_JWT_SECRET is required")
+		return Config{}, errors.New("jwt.secret 或 WEBSERVER_JWT_SECRET 不能为空：请运行 scripts/gen-secrets.ps1（或 bash scripts/gen-secrets.sh）生成仓库根目录 .env")
+	}
+	if cfg.JWT.Secret == legacyDefaultJWTSecret {
+		return Config{}, errors.New("jwt.secret 为已泄露的历史默认值，必须更换：请运行 scripts/gen-secrets.ps1 重新生成 .env 并重启")
+	}
+	if strings.TrimSpace(cfg.Remote.SecretKey) == "" {
+		return Config{}, errors.New("remote.secret_key 或 WEBSERVER_SECRET_KEY 不能为空（凭据加密主密钥，不再回退 jwt.secret）：请运行 scripts/gen-secrets.ps1 生成 .env 并重启")
+	}
+	if cfg.Remote.SecretKey == cfg.JWT.Secret {
+		return Config{}, errors.New("remote.secret_key 与 jwt.secret 不得相同：凭据加密主密钥必须与 JWT 签名密钥相互独立")
+	}
+	// trust_proxy_headers 与监听地址的组合风险（评审 P0-9）：非回环监听 + 信任代理头时，
+	// 能直连端口的客户端可伪造 X-Forwarded-For，绕过限流/登录锁定并污染审计归属。
+	if cfg.Protection.TrustProxyHeaders && !isLoopbackListenAddress(cfg.HTTPAddress) {
+		slog.Warn("trust_proxy_headers=true 且 http_address 非仅回环监听：直连端口的客户端可伪造 X-Forwarded-For，" +
+			"绕过限流/登录锁定并污染审计归属；请确保该端口仅内网可信网段可达或置于可信反向代理之后")
 	}
 	return cfg, nil
+}
+
+// defaultBlockedUploadSuffixes 上传黑名单默认值：可执行文件、服务端脚本与可被浏览器
+// 内联渲染的主动内容（html/svg 等，配合 /upload 静态直出会形成存储型 XSS/钓鱼托管面）。
+var defaultBlockedUploadSuffixes = []string{
+	"html", "htm", "xhtml", "svg", "xml", "xsl", "js", "mjs", "vbs", "wsf", "sct",
+	"exe", "dll", "com", "scr", "pif", "lnk", "msi", "msu", "bat", "cmd", "ps1",
+	"psm1", "sh", "bash", "py", "pl", "rb", "php", "jsp", "jspx", "asp", "aspx",
+	"asmx", "cfm", "jar", "war", "vbscript", "reg",
+}
+
+// legacyDefaultJWTSecret 历史版本硬编码在 webserver.yaml 的默认 JWT 密钥（本次整改已作废）。
+// 保留该值仅用于启动时拒绝沿用，防止从旧备份恢复配置后带着已泄露密钥上线。
+const legacyDefaultJWTSecret = "312312312312asa@@!!@#!@!!24fffsfsdfsdfdf24fffsfsdfsdfdf24fffsfsdfsdfdf"
+
+// isLoopbackListenAddress 判断监听地址是否仅回环可达。
+// 空主机段（":8090"）或 0.0.0.0/:: 表示监听全部网卡，视为非回环。
+func isLoopbackListenAddress(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "" {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // XSSEnabled 判断是否启用 XSS 清洗（未配置时默认启用）。

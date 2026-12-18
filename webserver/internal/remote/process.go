@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"context"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -74,6 +75,10 @@ var processLinePattern = regexp.MustCompile(`^[ \t]*(\d+)[ \t]+(\S+)[ \t]+([\d.]
 //   - output (string): 命令的合并输出（stdout + stderr），失败时也返回已产生的输出。
 //   - err (error): 取凭据、连接或执行失败时返回非 nil。
 func (s *Service) RunCommand(agentID, command string, timeout time.Duration) (string, error) {
+	// 路由策略：有启用的 SSH 配置一律走 SSH；没有配置才降级到 Agent 本机 exec。
+	if !s.HasEnabledSSHEndpoint(agentID) {
+		return s.runAgentCommand(agentID, command, timeout)
+	}
 	host, port, username, authType, secret, passphrase, err := s.SSHCredentials(agentID)
 	if err != nil {
 		return "", err
@@ -83,9 +88,10 @@ func (s *Service) RunCommand(agentID, command string, timeout time.Duration) (st
 		return "", err
 	}
 	config := &ssh.ClientConfig{
-		User:            username,
-		Auth:            auth,
-		HostKeyCallback: ssh.InsecureIgnoreHostKey(),
+		User: username,
+		Auth: auth,
+		// 主机密钥 TOFU 校验（评审 P1-4）：与终端模块共用同一份指纹记录。
+		HostKeyCallback: s.sshHostKeyCallback(),
 		Timeout:         commandDialTimeout,
 	}
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
@@ -607,4 +613,25 @@ func processName(command string) string {
 		name = name[index+1:]
 	}
 	return name
+}
+
+// runAgentCommand 经 Collector 控制通道在 Agent 本机执行一次性命令。
+//
+// 返回语义与 SSH 的 RunCommand 保持一致：命令非零退出时仍返回已产生的合并输出，
+// 同时返回非 nil 错误；控制通道不可用或超时时只返回错误。
+func (s *Service) runAgentCommand(agentID, command string, timeout time.Duration) (string, error) {
+	if s.agentCtl == nil {
+		return "", errors.New("未配置 Collector 管理地址，且该主机未配置 SSH 连接，无法执行命令")
+	}
+	result, err := s.agentCtl.Exec(context.Background(), agentID, command, timeout)
+	if err != nil {
+		return "", err
+	}
+	if result.Error != "" {
+		return result.Output, errors.New(result.Error)
+	}
+	if result.ExitCode != 0 {
+		return result.Output, fmt.Errorf("执行命令失败: exit status %d", result.ExitCode)
+	}
+	return result.Output, nil
 }
