@@ -2,7 +2,8 @@
 # Stop agent host only: telegraf + monitor-agent.
 #
 # 说明：agent/start.sh 会停用发行版自带的 telegraf.service（它跑的是默认配置
-# /etc/telegraf/telegraf.conf），改用 Telegraf/telegraf-linux.conf 由 run-linux.sh 拉起。
+# /etc/telegraf/telegraf.conf），改用 Telegraf/telegraf-linux.conf 由
+# start.sh --telegraf-only 拉起。
 # 本脚本只负责停止进程，不恢复 systemd 的自启设置。
 set -euo pipefail
 
@@ -11,7 +12,7 @@ if command -v systemctl >/dev/null 2>&1; then
   sudo systemctl stop telegraf 2>/dev/null || true
   sudo systemctl stop monitor-agent 2>/dev/null || true
 fi
-# Processes started via run-linux.sh hold flock on /tmp/monitor-telegraf-*.lock
+# Processes started via start.sh --telegraf-only hold flock on /tmp/monitor-telegraf-*.lock
 pkill -x telegraf 2>/dev/null || true
 rm -f /tmp/monitor-telegraf-*.lock 2>/dev/null || true
 pkill -x monitor-agent 2>/dev/null || true
