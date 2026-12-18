@@ -27,6 +27,7 @@ logs/
 *.log
 *.err.log
 /state/
+client/state/
 data/
 upload/
 *.db
