@@ -1,0 +1,17 @@
+Meerkat Monitor
+Copyright 2026 Meerkat Monitor contributors
+
+This product is licensed under the Apache License, Version 2.0
+(see the LICENSE file in the repository root).
+
+This product includes third-party components used under their own
+licenses; see the NOTICE files in the respective subdirectories,
+in particular:
+
+- webserver/NOTICE
+- webserver/internal/rdpcore/NOTICE.md
+- webserver/third_party/github.com/refraction-networking/utls/MOTTY.md
+
+The web console (web/) is built on the Vue3 Element-Admin template
+(https://gitee.com/youlaiorg/vue3-element-admin), which is licensed
+under the MIT License.

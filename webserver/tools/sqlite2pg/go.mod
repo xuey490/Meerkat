@@ -1,3 +1,5 @@
+// Licensed under the Apache License, Version 2.0. See the LICENSE file at the repository root.
+
 module github.com/company/monitor-webserver/tools/sqlite2pg
 
 go 1.27.1
