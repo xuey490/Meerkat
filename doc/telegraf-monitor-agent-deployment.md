@@ -108,27 +108,28 @@ New-Item -ItemType Directory -Force `
 accepting Telegraf metrics on 127.0.0.1:9510
 ```
 
-6. 启动 Telegraf。推荐执行 `Telegraf\run.txt`，因为该脚本会设置
-Agent ID、环境、站点、角色等标签，并在当前 PowerShell 会话中注入数据库连接
-环境变量，然后再启动 Telegraf：
+6. 启动 Telegraf。推荐执行 `scripts\windows\agent\start.ps1 -TelegrafOnly`（或直接运行
+`scripts\windows\agent\start.ps1`，它会先拉起 Agent 再在新控制台窗口启动 Telegraf）。该脚本会设置
+Agent ID、环境、站点、角色等标签，注入数据库连接环境变量、准备独立 buffer 目录并加单实例锁，
+然后再启动 Telegraf：
 
 ```powershell
 Set-Location "C:\Users\Administrator\Desktop\monitor"
 $env:MONITOR_POSTGRES_ADDRESS = "host=localhost port=5432 user=postgres password=<password> sslmode=disable dbname=postgres connect_timeout=5"
 $env:MONITOR_MYSQL_DSN = "<user>:<password>@tcp(127.0.0.1:3306)/?tls=false&timeout=5s"
 $env:MONITOR_REDIS_URL = "tcp://127.0.0.1:6379"
-$script = Get-Content ".\Telegraf\run.txt" -Raw
-Invoke-Expression $script
+& ".\scripts\windows\agent\start.ps1" -TelegrafOnly
 ```
 
 上面四行的执行顺序不能颠倒：
 
 ```text
-Set-Location → 设置连接环境变量 → Get-Content → Invoke-Expression
+Set-Location → 设置连接环境变量 → start.ps1 -TelegrafOnly
 ```
 
-`Invoke-Expression $script` 本身不是独立的 Telegraf 启动命令；它负责执行
-前面通过 `Get-Content` 读取的 `run.txt` 内容。
+`-TelegrafOnly` 表示跳过 monitor-agent，只在当前 PowerShell 会话中完成环境准备并前台运行
+Telegraf（等价于旧版 `run.txt` 的行为）。不加 `-TelegrafOnly` 时会先确保 Agent 监听 9510，
+再在新控制台窗口以 `-TelegrafOnly` 启动 Telegraf。
 
 也可以直接启动 Telegraf：
 

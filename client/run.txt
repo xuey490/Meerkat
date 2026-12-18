@@ -10,7 +10,7 @@ Invoke-WebRequest `
   -Body "test,agent_id=test value=1"
 
 $env:MONITOR_ROOT = (Get-Location).Path
-Invoke-Expression (Get-Content -LiteralPath '.\Telegraf\run.txt' -Raw)
+& ".\scripts\windows\agent\start.ps1" -TelegrafOnly
 
 $env:MONITOR_INFLUX_TOKEN = "<write-token>"
 & ".\server\collector.exe" -config ".\server\configs\server.local.yaml"

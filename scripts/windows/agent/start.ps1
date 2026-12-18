@@ -1,6 +1,24 @@
 ﻿#Requires -Version 5.1
-# Start agent host only: monitor-agent + Telegraf.
-# Encoding: UTF-8 with BOM (required by Windows PowerShell 5.1).
+<#
+.SYNOPSIS
+  Start the agent host: monitor-agent + Telegraf (Windows).
+
+.DESCRIPTION
+  Default: make sure monitor-agent is listening on :9510, then start Telegraf in
+  its own visible "Monitor Telegraf" console window.
+
+  -TelegrafOnly: skip monitor-agent and run Telegraf in the CURRENT console.
+  This is what the spawned "Monitor Telegraf" window runs. It keeps the
+  Telegraf launcher logic (env vars, agent identity, single-instance mutex,
+  buffer repair) in one file instead of a separate Telegraf\run.txt. The
+  spawned window adds powershell.exe's own -NoExit so it stays open.
+
+.ENCODING
+  UTF-8 with BOM (required by Windows PowerShell 5.1).
+#>
+param(
+  [switch]$TelegrafOnly
+)
 $ErrorActionPreference = "Stop"
 # Package root = this file, up 3 levels (scripts/windows/agent -> package).
 $Root = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "..\..\.."))
@@ -40,11 +58,15 @@ function Wait-Proc([string]$Name, [int]$Seconds = 15) {
 }
 
 function Stop-TelegrafConsoles {
+  # Match the console window started by this script (-TelegrafOnly) as well as
+  # the old Telegraf\run.txt window, so upgrades clean up leftover windows.
   $hits = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
     $_.Name -match '^(powershell|pwsh)\.exe$' -and
     $_.ProcessId -ne $PID -and
     $_.CommandLine -and
-    ($_.CommandLine -match 'Telegraf\\run\.txt' -or $_.CommandLine -match "WindowTitle = 'Monitor Telegraf'")
+    ($_.CommandLine -match 'Telegraf\\run\.txt' -or
+     $_.CommandLine -match '-TelegrafOnly' -or
+     $_.CommandLine -match "WindowTitle = 'Monitor Telegraf'")
   }
   if (-not $hits) { return }
   $hits | ForEach-Object {
@@ -107,9 +129,172 @@ function Ensure-Built([string]$Exe, [string]$PackageDir, [string]$PackagePath) {
   if (-not (Test-WindowsExe $Exe)) { throw "built $Exe is not a Windows executable" }
 }
 
+# ---------------------------------------------------------------------------
+# Telegraf launcher (merged from the former Telegraf\run.txt).
+# Sets MONITOR_* env, per-agent buffer dir, single-instance mutex, then runs
+# telegraf.exe in the current console.
+# ---------------------------------------------------------------------------
+
+function Test-PlaceholderAgentId([string]$Id) {
+  $Id = if ($null -eq $Id) { "" } else { $Id.Trim() }
+  return ($Id -eq "" -or $Id -eq "replace-with-stable-ulid" -or $Id -eq "local-windows-002" -or $Id -eq "local-linux-001")
+}
+
+function Read-AgentIdentity([string]$Path) {
+  $result = @{ agent_id = ""; environment = ""; site = ""; role = "" }
+  if (-not (Test-Path -LiteralPath $Path)) { return $result }
+  $inLabels = $false
+  foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
+    $trim = $line.Trim()
+    if ($trim -eq "" -or $trim.StartsWith("#")) { continue }
+    if ($line -match '^agent_id:\s*"?([^"#]+)"?\s*$') {
+      $result.agent_id = $Matches[1].Trim()
+      $inLabels = $false
+      continue
+    }
+    if ($line -match '^labels:\s*$') { $inLabels = $true; continue }
+    if ($inLabels -and $line -match '^  (environment|site|role):\s*"?([^"#]*)"?\s*$') {
+      $result[$Matches[1]] = $Matches[2].Trim()
+      continue
+    }
+    if ($inLabels -and $line -match '^\S') { $inLabels = $false }
+  }
+  return $result
+}
+
+function Resolve-AgentYaml {
+  $candidates = @(
+    (Join-Path $Root "client\configs\agent.yaml"),
+    (Join-Path $Root "client\configs\agent.windows.yaml"),
+    (Join-Path $Root "client\configs\agent.example.yaml")
+  )
+  foreach ($c in $candidates) {
+    if (Test-Path -LiteralPath $c) { return $c }
+  }
+  return $candidates[0]
+}
+
+function Initialize-TelegrafEnv {
+  # TOML double-quoted paths treat \U as a unicode escape. Keep the env value slash-safe.
+  $env:MONITOR_ROOT = $Root.Replace('\', '/')
+  $agentYaml = Resolve-AgentYaml
+  $ident = Read-AgentIdentity $agentYaml
+  if (Test-PlaceholderAgentId $env:MONITOR_AGENT_ID) {
+    if (-not (Test-PlaceholderAgentId $ident.agent_id)) { $env:MONITOR_AGENT_ID = $ident.agent_id }
+  }
+  if (-not $env:MONITOR_ENVIRONMENT) {
+    if ($ident.environment) { $env:MONITOR_ENVIRONMENT = $ident.environment } else { $env:MONITOR_ENVIRONMENT = "test" }
+  }
+  if (-not $env:MONITOR_SITE) {
+    if ($ident.site) { $env:MONITOR_SITE = $ident.site } else { $env:MONITOR_SITE = "local" }
+  }
+  if (-not $env:MONITOR_ROLE) {
+    if ($ident.role) { $env:MONITOR_ROLE = $ident.role } else { $env:MONITOR_ROLE = "windows" }
+  }
+  if (Test-PlaceholderAgentId $env:MONITOR_AGENT_ID) {
+    throw "agent_id missing in $agentYaml. Start monitor-agent once so it writes a stable id."
+  }
+  $env:MONITOR_MYSQL_DSN = "root:root@tcp(127.0.0.1:3306)/?parseTime=true"
+  $env:MONITOR_REDIS_URL = "tcp://127.0.0.1:6379"
+  $env:MONITOR_POSTGRES_ADDRESS = "postgres://postgres:123456@127.0.0.1:5432/postgres?sslmode=disable"
+  return $agentYaml
+}
+
+function Repair-TelegrafBuffer([string]$path) {
+  # Detect corrupted WAL/disk buffer segments and rotate them away BEFORE starting
+  # Telegraf, otherwise Telegraf 1.40 can panic in wal.(*Log).Read with
+  # "index out of range [0] with length 0" on Windows experimental disk buffer.
+  if (-not (Test-Path -LiteralPath $path)) { return $false }
+  $items = Get-ChildItem -LiteralPath $path -Force -Recurse -ErrorAction SilentlyContinue
+  $damaged = $false
+  if ($items) {
+    $damaged = $false
+    $suspicious = $items | Where-Object { $_.PSIsContainer -and $_.Name -match '^[a-f0-9]{64}$' }
+    $damaged = [bool]$suspicious
+    if (-not $damaged) {
+      foreach ($file in ($items | Where-Object { -not $_.PSIsContainer })) {
+        try {
+          if ($file.Length -eq 0) { $damaged = $true; break }
+          $name = $file.Name
+          if ($name -match '^0+$') { $damaged = $true; break }
+        } catch {
+          $damaged = $true; break
+        }
+      }
+    }
+  }
+  if ($damaged) {
+    $rotated = "$path.corrupted-$(Get-Date -Format yyyyMMdd-HHmmss)"
+    Rename-Item -LiteralPath $path -NewName ([System.IO.Path]::GetFileName($rotated)) -ErrorAction Stop
+    Write-Host "[Telegraf] Rotated damaged buffer directory to $rotated"
+    return $true
+  }
+  return $false
+}
+
+function Start-TelegrafHost {
+  $telegrafExe = Join-Path $Root "Telegraf\telegraf.exe"
+  $telegrafCfg = Join-Path $Root "Telegraf\telegraf.conf"
+  if (-not (Test-Path -LiteralPath $telegrafExe)) { throw "missing $telegrafExe" }
+  if (-not (Test-Path -LiteralPath $telegrafCfg)) { throw "missing $telegrafCfg" }
+
+  $agentYaml = Initialize-TelegrafEnv
+
+  $mutex = New-Object System.Threading.Mutex($false, "Global\MonitorTelegraf-$($env:MONITOR_AGENT_ID)")
+  $owned = $false
+  try {
+    try {
+      $owned = $mutex.WaitOne(0)
+    } catch [System.Threading.AbandonedMutexException] {
+      $owned = $true
+    }
+    if (-not $owned) {
+      throw "Telegraf is already running for agent $($env:MONITOR_AGENT_ID)"
+    }
+
+    $bufferRoot = Join-Path $Root "Telegraf\buffer"
+    $buffer = Join-Path $bufferRoot $env:MONITOR_AGENT_ID
+    if ((Test-Path $bufferRoot) -and -not (Test-Path $buffer)) {
+      $legacy = Get-ChildItem $bufferRoot -Force -ErrorAction SilentlyContinue
+      if ($legacy.Count -gt 0) {
+        Rename-Item $bufferRoot "$bufferRoot.legacy-$(Get-Date -Format yyyyMMdd-HHmmss)"
+      }
+    }
+    New-Item -ItemType Directory -Force $buffer | Out-Null
+    $null = Repair-TelegrafBuffer $buffer
+    New-Item -ItemType Directory -Force -Path $buffer -ErrorAction SilentlyContinue | Out-Null
+
+    Write-Host ("Telegraf starting: agent_id={0} root={1} config={2}" -f $env:MONITOR_AGENT_ID, $env:MONITOR_ROOT, $agentYaml)
+    & $telegrafExe --config $telegrafCfg --non-strict-env-handling
+  } finally {
+    if ($owned) {
+      try { $mutex.ReleaseMutex() } catch {}
+    }
+    $mutex.Dispose()
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Entry points
+# ---------------------------------------------------------------------------
+
+if ($TelegrafOnly) {
+  # Run Telegraf in this console (the spawned "Monitor Telegraf" window).
+  # The window is kept open by powershell.exe -NoExit; errors are printed here
+  # instead of closing the window.
+  try {
+    Start-TelegrafHost
+  } catch {
+    Write-Host "[Telegraf] $($_.Exception.Message)"
+    if ($Host.Name -eq "ConsoleHost" -and -not [Console]::IsInputRedirected) {
+      Read-Host "Press Enter to close this window" | Out-Null
+    }
+  }
+  return
+}
+
 $agentExe = Join-Path $Root "client\monitor-agent.exe"
 $agentCfg = Join-Path $Root "client\configs\agent.yaml"
-$runTxt = Join-Path $Root "Telegraf\run.txt"
 Ensure-Built $agentExe (Join-Path $Root "client") ".\cmd\monitor-agent"
 if (-not (Test-Path $agentCfg)) { throw "missing $agentCfg" }
 
@@ -130,9 +315,9 @@ if (Test-Proc "telegraf") {
   Write-Host "[SKIP] Telegraf process already running"
 } else {
   Stop-TelegrafConsoles
-  if (-not (Test-Path $runTxt)) { throw "missing $runTxt" }
-  Write-Host "starting Telegraf via Telegraf\run.txt (visible console)"
-  $cmd = "`$Host.UI.RawUI.WindowTitle = 'Monitor Telegraf'; Set-Location -LiteralPath '$Root'; Invoke-Expression (Get-Content -LiteralPath '$runTxt' -Raw)"
+  Write-Host "starting Telegraf (visible console)"
+  $scriptPath = $PSCommandPath
+  $cmd = "`$Host.UI.RawUI.WindowTitle = 'Monitor Telegraf'; & '$scriptPath' -TelegrafOnly"
   Start-Process -FilePath "powershell.exe" -ArgumentList @(
     "-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-Command", $cmd
   ) -WindowStyle Normal

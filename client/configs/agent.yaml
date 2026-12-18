@@ -21,7 +21,7 @@ report_ip: ""
 # Path convention: like server/webserver, every relative path is resolved against the process
 # working directory, which the one-click scripts set to the package root (the parent of client/).
 # The agent binary, certs and state all live under client/, hence the client/ prefix here;
-# Telegraf stays a top-level directory (shared with Telegraf\run.txt).
+# Telegraf stays a top-level directory (its launcher lives in scripts/windows/agent/start.ps1).
 ca_file: "client/certs/ca.pem"
 cert_file: "client/certs/client.pem"
 key_file: "client/certs/client-key.pem"

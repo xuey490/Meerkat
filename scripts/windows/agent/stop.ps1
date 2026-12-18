@@ -15,15 +15,17 @@ function Stop-Named([string[]]$Names) {
   }
 }
 
-# start.ps1 launches powershell -NoExit around Telegraf\run.txt. That window holds
-# a named mutex. Killing only telegraf.exe leaves the console (and mutex) behind,
-# so the next start dies with "Telegraf is already running".
+# start.ps1 launches powershell -NoExit running `start.ps1 -TelegrafOnly`. That
+# window holds a named mutex. Killing only telegraf.exe leaves the console (and
+# mutex) behind, so the next start dies with "Telegraf is already running".
 function Stop-TelegrafConsoles {
   $hits = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
     $_.Name -match '^(powershell|pwsh)\.exe$' -and
     $_.ProcessId -ne $PID -and
     $_.CommandLine -and
-    ($_.CommandLine -match 'Telegraf\\run\.txt' -or $_.CommandLine -match "WindowTitle = 'Monitor Telegraf'")
+    ($_.CommandLine -match '-TelegrafOnly' -or
+     $_.CommandLine -match 'Telegraf\\run\.txt' -or
+     $_.CommandLine -match "WindowTitle = 'Monitor Telegraf'")
   }
   if (-not $hits) { return }
   $hits | ForEach-Object {
