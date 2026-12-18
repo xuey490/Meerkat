@@ -11,6 +11,8 @@
 
 背景痛点：如果你是公司的运维人员，要管理几十上百台裸金属服务器，虚拟机，Docker容器，K8s节点，你必须时刻紧盯上面的服务状态，负载性能等各项指标，时刻24小时stand By。 meerkat-admin就是为解决这个痛点而来的，现在有个狐獴帮你主动报警，及时介入。
 Agent端一旦部署在客户机上，主动采集指标，向中心机汇聚、存储与展示，几分钟后就可以在web dashboard看到各项指标。
+**开源许可证**：本项目以 [Apache License 2.0](LICENSE) 协议开源。
+
 **指标不经 Telegraf 直写 InfluxDB**，经 **monitor-agent** 用 **mTLS gRPC** 上报到 **Collector**。
 
 已完成的功能：
@@ -52,6 +54,7 @@ Agent端一旦部署在客户机上，主动采集指标，向中心机汇聚、
 13. [证书（mTLS）](#13-证书mtls)
 14. [配置文件索引](#14-配置文件索引)
 15. [安全与更多文档](#15-安全与更多文档)
+16. [开源许可证](#16-开源许可证)
 
 ---
 
@@ -855,3 +858,12 @@ go run .\cmd\certgen -out ..\client\certs
 | [server/README_ZH.md](server/README_ZH.md) | Collector |
 | [webserver/README.md](webserver/README.md) | webserver 配置、编译、运行 |
 | [project-idea-v3.md](project-idea-v3.md) | 原始方案与后续规划 |
+
+---
+
+## 16. 开源许可证
+
+本项目以 **Apache License 2.0** 协议开源，许可证全文见仓库根目录的 [LICENSE](LICENSE)。
+
+- 允许商用、修改、再分发与私有使用；再分发时需保留版权与许可声明（含根目录 [NOTICE](NOTICE)）。
+- 第三方组件（如 Motty 的 RFB/RDP 实现、Vue3 Element-Admin 模板等）沿用各自许可证，详见各子目录的 `NOTICE` 与 `LICENSE` 文件。
