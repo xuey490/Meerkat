@@ -462,7 +462,7 @@ gin.Recovery → SecurityHeaders → RequestID → CORS → XSS → XSRF → 演
     timeout_seconds: 10
     admin_token: ""                         # 与 Collector admin_token 一致；同机留空仅允许回环
   ```
-  限制：Agent 文件单次读/写/上传上限 24MB；Windows Agent 暂不支持本机 pty；VNC/RDP 链路保持原状（仍按连接信息中的 VNC/RDP 配置连接）。
+  限制：Agent 文件单次读/写/上传上限 24MB；Windows Agent 暂不支持本机 pty；VNC/RDP 链路保持原状（仍按连接信息中的 VNC/RDP 配置连接，默认 native 直连）。
 
 #### 配置（webserver.yaml）
 
@@ -472,23 +472,24 @@ remote:
   secret_key: ""                 # 凭据加密密钥；留空回退 jwt.secret，建议 WEBSERVER_SECRET_KEY 覆盖
   recording_dir: "data/ssh-recordings"  # asciinema 会话录像目录（按日期分子目录）
 
-# 远程桌面：RDP 与 VNC 各自支持 native（webserver 内置客户端直连，无需 guacd，默认）
-# 或 guacd 代理（不需要 guacamole-client 的 Java/Tomcat/MySQL）。
-# RDP native 由 rdpcore 承载：安全协议按目标机能力协商（TLS+NLA → TLS → 可选
-# 标准 RDP 安全层回落），不依赖 guacd 进程及其 HOME/证书库环境。
+# 远程桌面：RDP 与 VNC 默认均为 native（webserver 内置客户端直连目标机，无需 guacd）。
+# guacd 仅作为可选回退（rdp_mode/vnc_mode 显式配成 guacd 时才需要部署）。
+# - RDP native 由 rdpcore 承载：安全协议按目标机能力协商（TLS+NLA → TLS → 可选
+#   标准 RDP 安全层回落），不依赖 guacd 进程及其 HOME/证书库环境。
+# - VNC native 由内置 RFB 客户端直连（支持 RealVNC RA2）。
 guac:
-  enabled: true
-  vnc_mode: "native"             # native（默认）| guacd
-  rdp_mode: "native"             # native（默认）| guacd
+  enabled: true                  # 远程桌面总开关（前端入口可见性）
+  vnc_mode: "native"             # native（默认）| guacd（回退）
+  rdp_mode: "native"             # native（默认）| guacd（回退）
   # rdp_standard_fallback: true  # native RDP 下目标机只提供标准 RDP 安全层时回落（默认 true）
+  # rdp_tls_fallback: true       # native RDP 下 NLA/CredSSP 被拒时回退为仅 TLS 重连（默认 true）
   # vnc_pins_file: "logs/vnc-host-pins.json"   # RealVNC RA2 服务器公钥 TOFU 记录
-  address: "127.0.0.1:4822"      # 仅 guacd 模式使用；两种协议都配 native 可不部署 guacd
+  # address: "127.0.0.1:4822"    # 仅 guacd 回退模式使用；native 模式不需要 guacd
   recording_enabled: true
-  # guacd 模式的录像目录两个视角：guacd 侧路径（开发机 guacd 跑在 WSL2 内，故为 /mnt/c/...）
-  # 与 webserver 本地读取路径。两者指向同一份文件，迁移 Linux 时按实际挂载点改这两个值即可。
-  # native 模式（RDP/VNC）的录像由 webserver 直接写 local_recording_dir，不涉及 guacd 侧路径。
-  recording_dir_in_guacd: "/mnt/c/monitor/guac-recordings/sessions"
+  # native 模式（RDP/VNC）的录像由 webserver 直接写 local_recording_dir。
   local_recording_dir: 'C:\monitor\guac-recordings\sessions'
+  # 仅 guacd 回退模式才需要下面这个 guacd 侧视角路径（与 local_recording_dir 指向同一份文件）
+  # recording_dir_in_guacd: "/mnt/c/monitor/guac-recordings/sessions"
   connect_timeout_seconds: 5
   handshake_timeout_seconds: 15
   idle_timeout_seconds: 600
@@ -518,13 +519,14 @@ guac:
 
 连接配置与审计数据存 PostgreSQL 监控库（`remote_endpoints` / `ssh_sessions` / `ssh_commands` / `rdp_sessions`，启动时 `AutoMigrate` 幂等建表）。
 
-#### VNC 的两种承载模式与 guacd 部署
+#### 远程桌面的两种承载模式（native 默认 / guacd 回退）
 
-**VNC 默认走 native 模式**（`guac.vnc_mode: native`）：webserver 内置纯 Go RFB 客户端（移植自 Apache-2.0 项目 [Motty](https://github.com/t8y2/motty)，见仓库 `NOTICE`）直连目标机 VNC Server，把 RFB 像素实时转成 Guacamole 指令推给浏览器——**无需部署 guacd**，且原生支持 RealVNC 的 RA2 加密认证（guacd 的 libvncclient 不支持，旧版经 guacd 连 RealVNC 报 `519`）。RA2 服务器公钥按「首次使用即信任」记录在 `vnc_pins_file`（默认 `logs/vnc-host-pins.json`），公钥变化即拒绝连接。
+**RDP 与 VNC 默认都走 native 模式，完全不需要 guacd：**
 
-**RDP 始终经 guacd**，`vnc_mode: guacd` 时 VNC 也回到经 guacd 代理的旧行为。guacd 只需要部署一个 C 守护进程，**不部署 guacamole-client**（即不需要 Java / Tomcat / MySQL）。这样既省掉三个重型组件，也不再占用 8080 端口（该端口已被 collector 使用）。
+- **RDP**（`guac.rdp_mode: native`，默认）：webserver 内置 `rdpcore` 协议核心 + `rdpnative` 会话承载，直连目标机 3389；安全协议按目标机能力协商（TLS+NLA → 仅 TLS → 可选标准 RDP 安全层回落），不依赖 guacd 进程及其 HOME / 证书库环境。
+- **VNC**（`guac.vnc_mode: native`，默认）：webserver 内置纯 Go RFB 客户端（移植自 Apache-2.0 项目 [Motty](https://github.com/t8y2/motty)，见仓库 `NOTICE`）直连目标机 VNC Server，把 RFB 像素实时转成 Guacamole 指令推给浏览器；原生支持 RealVNC 的 RA2 加密认证（guacd 的 libvncclient 不支持，旧版经 guacd 连 RealVNC 报 `519`）。RA2 服务器公钥按「首次使用即信任」记录在 `vnc_pins_file`（默认 `logs/vnc-host-pins.json`），公钥变化即拒绝连接。
 
-Apache Guacamole 官方**没有 Windows 原生二进制**，开发机上直接装在 WSL2 里即可，生产用系统包或容器。项目内置了幂等的部署脚本：
+`guacd` 只是**可选回退**：把 `rdp_mode` 或 `vnc_mode` 显式改成 `guacd` 时，对应协议才经 guacd（Apache Guacamole + FreeRDP）代理。此时才需要部署 guacd——只需一个 C 守护进程，**不部署 guacamole-client**（不需要 Java / Tomcat / MySQL，也不占用 8080 端口），并配置 `guac.address`。Apache Guacamole 官方**没有 Windows 原生二进制**，开发机装在 WSL2 里即可，生产用系统包或容器。项目内置了幂等的部署脚本：
 
 ```bash
 # Windows 开发机（WSL2）
@@ -556,10 +558,9 @@ services:
       # 录像落盘目录：容器内路径与宿主机路径指向同一份文件，
       # 分别对应配置里的 recording_dir_in_guacd 与 local_recording_dir。
       - ./guac-recordings:/var/lib/guacd/recordings
-  guac-db:
 ```
 
-启动后把 `guac.enabled` 置为 `true`、`address` 指向 guacd 地址（默认 `127.0.0.1:4822`）即可，**无需任何数据库初始化**——连接参数由 webserver 在握手期直接注入 guacd，不再经过 guacamole-client。
+回退模式启动后把 `rdp_mode`/`vnc_mode` 设为 `guacd`、`guac.enabled` 置为 `true`、`address` 指向 guacd 地址（默认 `127.0.0.1:4822`）即可，**无需任何数据库初始化**——连接参数由 webserver 在握手期直接注入 guacd，不再经过 guacamole-client。默认 native 模式无需任何 guacd 配置。
 
 #### 权限标识
 

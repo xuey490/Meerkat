@@ -442,7 +442,7 @@ cd web && pnpm install && pnpm dev
 | 18080 | Collector 管理 HTTPS（代码默认；旧文档写作 8080） | 中心 |
 | 8090 | webserver | 中心 |
 | 3000 | Vite 开发 / 静态站 | 中心（开发） |
-| 4822 | guacd（远程桌面网关，见第 12 节） | 网关机（开发机在 WSL2） |
+| 4822 | guacd（仅 guacd 回退模式需要，默认不部署，见第 12 节） | 可选（开发机在 WSL2） |
 | 5900 / 590N | 目标机 VNC Server | 被控机器（`vncserver :N` → `5900+N`） |
 | 3389 | 目标机 RDP | 被控 Windows |
 | 9510 | Agent 收 Telegraf | 被监控（仅 127.0.0.1） |
@@ -500,41 +500,58 @@ curl -sS http://127.0.0.1:9511/healthz
 
 ## 12. 远程桌面（RDP / VNC）部署
 
-### 12.1 两种承载方式：native VNC（默认，无需 guacd）与 guacd 模式
+### 12.1 两种承载方式：native（默认，无需 guacd）与 guacd 回退
 
-远程桌面的角色取决于协议。**VNC 默认走 native 模式——webserver 内置 RFB 客户端直连目标机，完全不需要 guacd**；RDP 始终经 guacd 代理：
+**RDP 与 VNC 默认都走 native 模式，完全不需要 guacd**：webserver 内置 RDP 协议栈（`rdpcore`）与 RFB 客户端（`vncnative`），直接连接目标机的 3389 / 5900 端口。`guacd` 只是可选的回退方案（`rdp_mode=guacd` / `vnc_mode=guacd`），仅在需要兼容旧链路时才部署。
 
 ```
 浏览器 ──HTTP/WS──> webserver(:8090)
                     (中心机)
+                      │  RDP（native，guac.rdp_mode=native，默认）
+                      ├──────RDP 直连────────> 目标机 RDP Server(:3389)        ← 无需 guacd
                       │  VNC（native，guac.vnc_mode=native，默认）
-                      ├──────RFB 直连────────> 目标机 VNC Server(:5900/5902…)   ← 无需 guacd
-                      │  RDP（以及 vnc_mode=guacd 时的 VNC）
+                      ├──────RFB 直连────────> 目标机 VNC Server(:5900/5902…)  ← 无需 guacd
+                      │  仅当 rdp_mode/vnc_mode=guacd（回退模式）
                       └──────Guacamole 协议──> guacd(:4822) ──RDP/VNC──> 目标机
-                                               (网关机，任意 Linux)
 ```
 
 | 角色 | 装在哪 | 说明 |
 | --- | --- | --- |
-| **webserver** | 中心机 | `guac.vnc_mode` 选 VNC 承载方式：`native`（默认）/ `guacd` |
-| **guacd** | 任意 Linux（开发机可放 WSL2，也可独立虚拟机 / 容器） | **只有 RDP 需要**（native VNC 不经过它）；只连 VNC 的部署可以不装 |
+| **webserver** | 中心机 | `guac.rdp_mode` / `guac.vnc_mode` 选承载方式：`native`（默认）/ `guacd` |
+| **guacd** | 任意 Linux（开发机可放 WSL2，也可独立虚拟机 / 容器） | **默认不需要**；仅当某个协议显式配成 `guacd` 时才部署 |
 | **VNC / RDP Server** | **被控的目标机自己** | Windows 装 TightVNC（native 模式也能连 RealVNC，走 RA2 加密认证）；Linux 装 TigerVNC；Windows 也可直接用系统 RDP |
 
-**关键认知**：无论哪种模式，连接的都是**目标机自己的** VNC/RDP 服务。目标机上必须真的有一个在跑的 VNC Server，否则怎么配都连不上。
+**关键认知**：无论哪种模式，连接的都是**目标机自己的** VNC/RDP 服务。目标机上必须真的有一个在跑的 VNC/RDP Server，否则怎么配都连不上。
 
-native VNC 模式的额外能力：
+native 模式的额外能力：
 
-- **RealVNC 原生支持**：内置 RFB 客户端实现了 RealVNC RA2（RSA-AES，security type 5）加密认证——这是 guacd 的 libvncclient 做不到的（旧版经 guacd 连 RealVNC 会报 `519`，见 12.3）。RA2 服务器公钥按「首次使用即信任（TOFU）」固定在 `logs/vnc-host-pins.json`，公钥变化会拒绝连接并在日志告警。
-- **Windows 中心机可用**：guacd 只有 Linux 版，native 模式让 Windows 中心机也能开 VNC 远程桌面。
+- **RealVNC 原生支持**：内置 RFB 客户端实现了 RealVNC RA2（RSA-AES，security type 5）加密认证——这是 guacd 的 libvncclient 做不到的（旧版经 guacd 连 RealVNC 会报 `519`，见 12.6）。RA2 服务器公钥按「首次使用即信任（TOFU）」固定在 `logs/vnc-host-pins.json`，公钥变化会拒绝连接并在日志告警。
+- **Windows 中心机可用**：guacd 只有 Linux 版，native 模式让 Windows 中心机也能开 RDP / VNC 远程桌面。
+- **RDP 安全层自动协商**：native RDP 按目标机能力依次尝试 TLS+NLA → 仅 TLS → 可选的标准 RDP 安全层回落，不依赖 guacd 进程及其 HOME / 证书库环境（`guac.rdp_tls_fallback` / `guac.rdp_standard_fallback`，默认均为 `true`）。
 - **会话中实时切换画质**：工具栏「画质」菜单可选色深（32/16/8 位）与编码偏好（自动/ZRLE/Hextile/Raw），即时生效无需重连；重连后自动重放已选偏好。
 - **录像与审计完全一致**：两种模式产出同格式 `.guac` 录像（native 由 webserver 本地落盘），「远程会话」页回放通用。
 
-协议层实现移植自 Apache-2.0 开源项目 [Motty](https://github.com/t8y2/motty) 的纯 Go RFB 客户端（`webserver/internal/rfb`，含 fuzz 测试），版权声明见 `webserver/NOTICE`。
+协议层实现：RDP 为 `webserver/internal/rdpcore`（协议核心）+ `webserver/internal/remote/rdpnative`（会话承载）；VNC 为移植自 Apache-2.0 开源项目 [Motty](https://github.com/t8y2/motty) 的纯 Go RFB 客户端（`webserver/internal/rfb`，含 fuzz 测试），版权声明见 `webserver/NOTICE`。
 
-### 12.2 guacd 部署（仅 RDP / guacd 模式需要）
+webserver 侧对应配置（`webserver/configs/webserver.yaml`）：
+
+```yaml
+guac:
+  enabled: true                  # 远程桌面总开关（前端入口可见性）
+  rdp_mode: "native"             # native（默认）| guacd
+  vnc_mode: "native"             # native（默认）| guacd
+  # address: "127.0.0.1:4822"    # 仅 guacd 回退模式使用
+  recording_enabled: true
+  local_recording_dir: "/opt/monitor/guac-recordings"   # native 录像由 webserver 直接写这里
+```
+
+> 字段的完整说明见 `webserver/README.md` 的「远程桌面的两种承载模式」小节。
+
+### 12.2 guacd 部署（仅显式配置 `guacd` 回退模式时需要）
+
+**默认部署（RDP / VNC 均为 native）可以跳过本节——不需要 guacd。** 只有把 `guac.rdp_mode` 或 `guac.vnc_mode` 显式改成 `guacd` 时，才需要部署 guacd 并配置 `guac.address`。
 
 只部署 guacd 一个 C 守护进程，**不装 guacamole-client**（省掉 Java / Tomcat / MySQL，也不再占用 8080）。官方没有 Windows 原生二进制，Windows 开发机装在 WSL2 内即可。
-**只连 VNC 的部署（vnc_mode=native）可以跳过本节**——不需要 guacd。
 
 ```powershell
 # Windows 开发机（WSL2）
@@ -577,20 +594,23 @@ webserver 侧对应配置（`webserver/configs/webserver.yaml`）：
 ```yaml
 guac:
   enabled: true
+  rdp_mode: "guacd"              # 显式选择回退模式
+  vnc_mode: "guacd"              # 显式选择回退模式
   address: "192.168.1.18:4822"   # guacd 所在机；同机填 127.0.0.1:4822
 ```
 
-> 字段的完整说明见 `webserver/README.md` 的「guacd 部署」小节。
+> 字段的完整说明见 `webserver/README.md` 的「远程桌面的两种承载模式」小节。
 
-### 12.3 Windows 目标机：装 TightVNC（**不要用 RealVNC**）
+### 12.3 Windows 目标机：装 TightVNC（native 模式也支持 RealVNC）
 
-RealVNC 与 guacd **不兼容，且无法靠调配置绕过**（实测结论）：
+TightVNC 是兼容性最好的选择；RealVNC 在 native VNC 模式下也可用（RA2 加密认证），仅 guacd 回退模式与其不兼容：
 
 | | RealVNC 7.x | TightVNC 2.8.84 |
 | --- | --- | --- |
 | 协议版本 | `RFB 005.000`（私有） | **`RFB 003.008`**（标准） |
 | 认证类型 | 6 个**全是私有编号**（6 / 130 / 13 / 133 / 5 / 129），没有标准 VNC Auth | **含标准类型 2** |
-| guacd（libvncclient） | 解析到 major=5 直接放弃 → 报 **`519`** | 原生兼容 |
+| guacd（libvncclient，回退模式） | 解析到 major=5 直接放弃 → 报 **`519`** | 原生兼容 |
+| native RFB（默认） | 支持 RA2（security type 5） | 原生兼容 |
 
 > `519 = 0x0207 = UPSTREAM_NOT_FOUND`。「上游」指 guacd 要连的那个 VNC/RDP——**连不上、或不兼容**都报这个码，所以要结合目标机侧一起判断。
 
@@ -619,7 +639,7 @@ msiexec /i "$env:TEMP\tightvnc.msi" /qn ADDLOCAL=Server SILENT=1 `
 - 验证：`Get-Service tvnserver` + `Get-NetTCPConnection -State Listen -LocalPort 5900`
 - 防火墙需放行**入站 5900**（TightVNC 安装时会自带规则，profile 覆盖 Any）
 
-确认目标机的协议能被 guacd 接受（读 banner → 回发标准版本 → 看安全类型）：
+确认目标机的协议可被客户端接受（读 banner → 回发标准版本 → 看安全类型；native 与 guacd 均适用）：
 
 ```powershell
 $c = New-Object Net.Sockets.TcpClient; $c.Connect("目标机IP", 5900)
@@ -693,8 +713,8 @@ ss -lntp | grep 5902
 
 - **display 号就是端口**：`:2` → **5902**、`:1` → **5901**。连接信息里的端口必须跟着改，填 5900 一定连不上。
 - **TigerVNC 默认 `-localhost`，只监听 `127.0.0.1`**：
-  - guacd 与它**同机** → 连接信息的地址填 `127.0.0.1`（推荐，不必把端口对外开放）
-  - 需要别的机器直连 → 启动参数加 `-localhost no`，或在 `/etc/tigervnc/vncserver-config-defaults` 写 `localhost=no`
+  - native 模式由 **webserver 直连**目标机 → 启动参数加 `-localhost no`（或在 `/etc/tigervnc/vncserver-config-defaults` 写 `localhost=no`），否则 webserver 连不上
+  - 仅当 webserver 与目标机同机时才可填 `127.0.0.1`（推荐，不必把端口对外开放）
 - systemd 单元里 **`HOME` / `USER` / `PATH` 不能省**：服务环境不继承登录会话，缺 `HOME` 会让 `vncserver` 找不到 `~/.vnc/` 而启动失败——这是「手动能跑、systemd 一跑就挂」的典型原因。
 - `Cannot establish any listening sockets` = 残留锁，清掉 `/tmp/.X{n}-lock` 与 `/tmp/.X11-unix/X{n}`；**换个 display 号能立刻判断**是该 display 专属残留，还是环境问题。
 
@@ -705,8 +725,9 @@ ss -lntp | grep 5902
 | 环节 | 填在哪里 | 值 |
 | --- | --- | --- |
 | 浏览器 → webserver | 浏览器地址栏 | webserver 所在机 IP:8090 |
-| webserver → guacd | `webserver.yaml` 的 `guac.address` | guacd 所在机 IP:4822（仅 RDP / guacd 模式） |
-| **谁去连目标机** | **界面的「连接信息」** | **以连接发起方的视角**：native VNC 是 webserver 自己连（填 webserver 可达的 IP）；guacd 模式是 guacd 连（同机填 `127.0.0.1`，不同机填目标机可达 IP） |
+| webserver → 目标机（native，默认） | 界面的「连接信息」 | **webserver 能访问到的目标机 IP + 端口**（3389 / 5900）；不需要任何 guacd 配置 |
+| webserver → guacd（仅回退模式） | `webserver.yaml` 的 `guac.address` | guacd 所在机 IP:4822（`rdp_mode` / `vnc_mode` 为 `guacd` 时） |
+| **谁去连目标机** | **界面的「连接信息」** | **以连接发起方的视角**：native 模式是 webserver 自己连（填 webserver 可达的 IP）；guacd 模式是 guacd 连（同机填 `127.0.0.1`，不同机填目标机可达 IP） |
 
 | 协议 | 默认端口 | 用户名 |
 | --- | --- | --- |
@@ -720,22 +741,24 @@ ss -lntp | grep 5902
 
 | 现象 | 含义 | 处理 |
 | --- | --- | --- |
-| RDP 报「目标机拒绝了凭据（NLA/CredSSP 认证失败）」或 guacd 模式报 `771 Credentials expired` | NLA 在登录前就校验凭据，**本地账户的用户名必须带机器名**（裸用户名走不了本地 SAM 校验），`enable-rdp-user.ps1` 默认 `UserAuthentication=1` 强制 NLA | 「连接信息」的用户名改写 `机器名\用户`（如 `DESKTOP-PQ5PGJI\pctest`）；原生 RDP（默认）与 guacd 模式同理 |
+| RDP 报「目标机拒绝了凭据（NLA/CredSSP 认证失败）」（guacd 回退模式报 `771 Credentials expired`） | NLA 在登录前就校验凭据，**本地账户的用户名必须带机器名**（裸用户名走不了本地 SAM 校验），`enable-rdp-user.ps1` 默认 `UserAuthentication=1` 强制 NLA | 「连接信息」的用户名改写 `机器名\用户`（如 `DESKTOP-PQ5PGJI\pctest`）；原生 RDP（默认）与 guacd 模式同理 |
 | RDP 原生模式报「只提供标准 RDP 安全层，且服务端未开启回落」 | 目标机关闭了 TLS/NLA（`SecurityLayer=0`），只剩 RC4 时代的标准 RDP 安全层 | 配置 `guac.rdp_standard_fallback: true`（默认已开）后重启 webserver；安全敏感环境可保持关闭并给目标机开启 NLA |
-| `519` / `Aborted. See logs. 519` | UPSTREAM_NOT_FOUND：guacd 连不上目标 VNC/RDP（含协议不兼容） | 核对「连接信息」的地址视角与端口；确认目标机 VNC 在监听；**RealVNC 目标可改用 native VNC 模式**（RA2 原生支持）；**RDP 可改用 native 模式（默认），不再经 guacd** |
-| RDP（guacd 模式）报 `519 Server refused connection (wrong security type?)` | 目标机要求 NLA/TLS（`UserAuthentication=1`，`enable-rdp-user.ps1` 默认如此），guacd 用标准 RDP 安全层被拒 | 连接参数已改为 `security=any` 自动协商；**或直接用原生 RDP 模式（默认）绕开 guacd**；若仍失败见下一行 |
-| RDP（guacd 模式）报 `769 Security negotiation failed (wrong security type?)` | guacd 的 FreeRDP 无法初始化证书库：进程 `HOME` 不可写（`User=daemon` 的 home 是 `/usr/sbin`，日志里会有 `error creating directory '/usr/sbin/.config/freerdp'`） | 给 guacd 指定可写 HOME：`install -d -o daemon -g daemon /var/lib/guacd` + systemd drop-in `Environment=HOME=/var/lib/guacd` 后重启 guacd（部署脚本已内置）；**原生 RDP 模式（默认）无此依赖** |
-| 目标端口 `nc` 通、guacd 却连不上 | 协议 / 认证不兼容（典型是 RealVNC） | 换 TightVNC / TigerVNC（12.3），或对 RealVNC 使用 native VNC 模式 |
+| `519` / `Aborted. See logs. 519` | UPSTREAM_NOT_FOUND：guacd（回退模式）连不上目标 VNC/RDP（含协议不兼容） | 核对「连接信息」的地址视角与端口；确认目标机 VNC 在监听；**RealVNC 目标可改用 native VNC 模式**（RA2 原生支持）；**RDP 可改用 native 模式（默认），不再经 guacd** |
+| RDP（guacd 回退模式）报 `519 Server refused connection (wrong security type?)` | 目标机要求 NLA/TLS（`UserAuthentication=1`，`enable-rdp-user.ps1` 默认如此），guacd 用标准 RDP 安全层被拒 | 连接参数已改为 `security=any` 自动协商；**或直接用原生 RDP 模式（默认）绕开 guacd**；若仍失败见下一行 |
+| RDP（guacd 回退模式）报 `769 Security negotiation failed (wrong security type?)` | guacd 的 FreeRDP 无法初始化证书库：进程 `HOME` 不可写（`User=daemon` 的 home 是 `/usr/sbin`，日志里会有 `error creating directory '/usr/sbin/.config/freerdp'`） | 给 guacd 指定可写 HOME：`install -d -o daemon -g daemon /var/lib/guacd` + systemd drop-in `Environment=HOME=/var/lib/guacd` 后重启 guacd（部署脚本已内置）；**原生 RDP 模式（默认）无此依赖** |
+| 目标端口 `nc` 通、guacd（回退模式）却连不上 | 协议 / 认证不兼容（典型是 RealVNC） | 换 TightVNC / TigerVNC（12.3），或对 RealVNC 使用 native VNC 模式 |
 | native VNC 报「服务器公钥与上次记录不一致」 | RealVNC RA2 主机的公钥变了（重装或中间人） | 确认主机确实重装后，删除 `vnc-host-pins.json` 中该主机的条目再连 |
 | `WebSocket is closed before the connection is established` | WS 握手失败（票据无效或后端提前拒绝） | 查 `webserver.run.log` 里的远程桌面日志 |
-| guacd 在监听、握手无应答、日志无连接记录 | guacd 自行 daemonize 的半死状态 | `-f` 前台 + systemd，见 12.2 |
-| 录像能生成、回放 404 | `local_recording_dir` 填成了 guacd 视角的路径 | 见 12.7 |
+| guacd（回退模式）在监听、握手无应答、日志无连接记录 | guacd 自行 daemonize 的半死状态 | `-f` 前台 + systemd，见 12.2；默认 native 模式不经过 guacd，不会出现 |
+| 录像能生成、回放 404 | `local_recording_dir` 填错（guacd 回退模式下填成了 guacd 视角的路径） | 见 12.7；native 模式直接写 webserver 本机目录 |
 | **native VNC 黑屏，只剩最后一次更新的小块；拖动时画面闪现又消失** | 绘制指令用了通道掩码 `0xC`（canvas `copy` 合成会把整块画布清成透明） | 已修复为 `0xE`（source-over），见 `vncnative/encode.go` 的 `channelMaskOpaque` 注释；自行改渲染代码时勿回退 |
 | 画面里出现「自己」并无限嵌套 | VNC 目标就是本机，且本机桌面正显示这个页面 | 换一台机器访问；不要在画面里操作（键鼠会真实作用到目标机） |
 
-### 12.7 分机部署时录像目录的两个视角（仅 guacd 模式）
+### 12.7 录像目录（native 默认只需一个字段；仅 guacd 回退模式有两个视角）
 
-guacd 模式的录像是**两个字段**，指同一份文件的两个视角，填错只会表现为「回放 404」：
+**native 模式（默认）**：录像由 webserver 直接写 `local_recording_dir`，读写都是本进程视角，`recording_dir_in_guacd` 不参与，不存在跨机视角问题。
+
+仅当使用 guacd 回退模式时，录像是**两个字段**，指同一份文件的两个视角，填错只会表现为「回放 404」：
 
 ```yaml
 guac:
@@ -749,7 +772,7 @@ guac:
 - **分机**：必须让 webserver 读到 guacd 写出的文件（SMB / NFS 共享），否则录像正常生成但**回放 404**
 - 该目录在 guacd 侧必须存在且 `guacd` 用户可写，否则**开启录像会让握手直接失败**
 
-**native VNC 模式没有这个问题**：录像由 webserver 直接写 `local_recording_dir`，读写的都是本进程视角，`recording_dir_in_guacd` 不参与。
+**native 模式（RDP 与 VNC 均是）没有这个问题**：录像由 webserver 直接写 `local_recording_dir`，读写的都是本进程视角，`recording_dir_in_guacd` 不参与。
 
 ### 12.8 忘记 VNC 密码 / 批量重置
 
@@ -774,7 +797,7 @@ Linux 上部署 `monitor-agent` 后，无需在「连接信息」填写 SSH 账�
 - **覆盖范围**：终端（含录像/命令审计/AI 助手）、进程/服务/端口/时钟/服务日志、SFTP 文件管理（列表/读/写/上传/下载/重命名/删除）全部走同一路由。
 - **审计与权限**：Agent 终端复用 `ssh_sessions` / `ssh_commands` / asciinema 录像与现有 RBAC；危险命令拦截与 AI 审批门不变。
 - **安全**：webserver 经 Collector 管理 API `:18080` 桥接控制流；Collector `admin_token` 为空时控制端点仅允许回环访问，跨机部署需两端配置相同 `admin_token`（或 `MONITOR_COLLECTOR_ADMIN_TOKEN`）。
-- **限制**：Agent 文件单次读/写/上传上限 24MB；Windows Agent 暂不提供本机 pty（保持现有 SSH/RDP/VNC）；VNC 连接与控制保持原链路不变（仍走 `remote_endpoints` 的 VNC 配置与 native RFB/guacd）。
+- **限制**：Agent 文件单次读/写/上传上限 24MB；Windows Agent 暂不提供本机 pty（保持现有 SSH/RDP/VNC）；VNC 连接与控制保持原链路不变（仍走 `remote_endpoints` 的 VNC 配置，默认 native RFB 直连，guacd 仅回退模式）。
 
 ## 13. 证书（mTLS）
 
