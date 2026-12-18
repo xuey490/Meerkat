@@ -2,7 +2,6 @@
 node_modules/
 
 # Build output
-dist/
 dist-ssr/
 stats.html
 
@@ -35,3 +34,8 @@ yarn.lock
 
 # Local history
 .history
+
+# ===== 仅保留 dist 构建产物入库，其余源码全部忽略 =====
+/*
+!/.gitignore
+!/dist/

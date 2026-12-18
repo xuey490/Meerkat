@@ -16,8 +16,8 @@ deploy-work/
 *.exe.bak*
 *.bak-*
 bin/
-dist/
-web/dist/
+/dist/
+/webserver/dist/
 *.zip
 *.tar.gz
 *.dump
@@ -41,8 +41,11 @@ Telegraf/buffer/
 setup/release/
 setup/third_party/
 
-# ===== 前端 =====
+# ===== 前端（仅 web/dist 构建产物入库，其余源码不入库）=====
 node_modules/
+web/*
+!web/.gitignore
+!web/dist/
 web/web.zip
 vite-dev.log
 

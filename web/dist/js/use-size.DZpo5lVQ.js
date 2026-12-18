@@ -1,0 +1,1 @@
+import{O as e,Tt as t,d as n}from"./runtime-core.esm-bundler.4MMZvS9H.js";import{g as r}from"./style.BUb9Lua9.js";var i=[``,`default`,`small`,`large`],a=r({type:String,values:i,required:!1}),o=Symbol(`size`),s=()=>{let r=e(o,{});return n(()=>t(r.size)||``)};export{i,s as n,a as r,o as t};
