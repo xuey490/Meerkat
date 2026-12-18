@@ -16,6 +16,28 @@ Anthropic Messages over streaming HTTP), and code in `internal/ai`
 (capture, risk, shellkind, agent, gate) ported from the same Motty
 project under the Apache License 2.0, with the same adaptation notes.
 
-This product does not include Motty's UI framework (Viva), its RDP
-stack (gopher-rdp), or any other Motty component beyond the pure-Go
+This product includes the RDP protocol stack in `internal/rdpcore`,
+ported from Motty's `internal/rdpcore` (a trimmed and modified copy of
+gopher-rdp, https://github.com/bouncyball-git/gopher-rdp), used under
+the MIT license. gopher-rdp and Motty's modifications are Copyright
+their respective contributors; Motty's NOTICE.md documenting the fork's
+divergences from upstream is carried alongside in `internal/rdpcore`.
+Import paths and integration points were changed for this codebase;
+protocol behavior follows Motty's fork. See `internal/rdpcore/LICENSE`
+for the license text.
+
+This product also includes a vendored fork of
+github.com/refraction-networking/utls v1.8.2 in
+`third_party/github.com/refraction-networking/utls` (required by
+`internal/rdpcore` for the field `Config.DisableCBCRecordSplitting`,
+see the fork's MOTTY.md), used under its BSD license in that directory.
+
+This product includes in `internal/remote/rdpnative` a keysym-to-scancode
+table adapted from Motty's `internal/desktop/rdp/scancode.go` under the
+Apache License 2.0, with the same adaptation notes as above.
+
+This product does not include Motty's UI framework (Viva), its audio
+output/input layer (viva/audio), the platform media-codec layer
+(hwmediacodec, needed only for RDP H.264/AVC which this product does
+not advertise), or any other Motty component beyond the pure-Go
 libraries noted above.
