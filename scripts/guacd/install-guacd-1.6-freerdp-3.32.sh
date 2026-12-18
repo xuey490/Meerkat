@@ -315,6 +315,10 @@ EOF
     unit_dir=/etc/systemd/system/guacd.service.d
     override="${unit_dir}/99-monitor-modern.conf"
     mkdir -p "$unit_dir"
+    # FreeRDP 做 NLA/TLS（CredSSP）时要在 $HOME/.config/freerdp 建证书库；guacd 以
+    # guacd 用户运行时其 home 常常不可写（默认 /usr/sbin 或 /nonexistent），会导致
+    # 开启 NLA 的 Windows 目标机连接报 guacd 769。固定给一个可写 HOME。
+    install -d -o guacd -g guacd -m 0750 /var/lib/guacd
     cat >"$override" <<EOF
 [Service]
 Type=simple
@@ -323,6 +327,7 @@ ExecStart=
 ExecStart=${binary} -f -b ${BIND_ADDRESS} -l ${PORT}
 User=guacd
 Group=guacd
+Environment=HOME=/var/lib/guacd
 Restart=on-failure
 EOF
 
