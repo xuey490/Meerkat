@@ -22,10 +22,10 @@ import (
 	"time"
 )
 
-// fileWatchInterval 是扫描间隔。OpsMini 用 20s；这里放宽到 60s——变更源已有
-// fsnotify 实时通道兜底文件事件，WebShell 检测对分钟级延迟不敏感，换来的是
-// 大文档根下的扫描成本下降。
-const fileWatchInterval = 60 * time.Second
+// fileWatchInterval 是扫描间隔。对齐 OpsMini 的 20s：WebShell 检测是安全信号，
+// 晚 1 分钟发现意味着攻击者多 1 分钟的活动窗口；扫描本身有 fileScanCap 上限
+// 与增量状态缓存，20s 一轮在大文档根下的成本可控。
+const fileWatchInterval = 20 * time.Second
 
 // fileScanCap 是单轮扫描的文件数上限（对齐 OpsMini 20000）。
 const fileScanCap = 20000

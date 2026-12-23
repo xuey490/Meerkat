@@ -192,7 +192,6 @@ func (w *authWatcher) poll() []Signal {
 			if sig := w.acceptSignal(user, ip, line); sig != nil {
 				signals = append(signals, *sig)
 			}
-			w.clearFails(ip)
 		}
 	}
 	w.state.Offset = st.Size()
@@ -233,38 +232,67 @@ func (w *authWatcher) burstSignal(ip, line string) *Signal {
 	return &sig
 }
 
-// acceptSignal 成功登录：只在异常形态下产信号（首次 IP / 非工作时段 / 爆破后成功）。
+// acceptSignal 成功登录：对齐 OpsMini 的分级口径。
+//
+// 爆破后成功与「authorized_keys 刚被修改随后登录」判 critical（前者是入侵
+// 信号，后者是典型后门落地）；非工作时段+新 IP high；新 IP / 非工作时段 medium；
+// 常规登录记 info（仍然进事件中心留痕，但不会唤醒处置策略）。
 func (w *authWatcher) acceptSignal(user, ip, line string) *Signal {
 	now := time.Now()
 	offHours := now.Hour() < 6
 	recentFails := len(w.state.Fails[ip])
 	_, seen := w.state.SeenIP[ip]
+	keyChanged := authorizedKeysChanged(30 * time.Minute)
 
-	var sig Signal
-	severity := ""
-	reason := ""
+	severity := SeverityInfo
+	reason := "常规登录"
 	switch {
-	case seen && recentFails >= 5:
-		severity, reason = "high", "爆破后成功登录"
+	case recentFails >= 5:
+		severity, reason = SeverityCritical, "爆破后成功登录"
+	case keyChanged:
+		severity, reason = SeverityCritical, "authorized_keys 刚被修改随后登录"
 	case !seen && offHours:
-		severity, reason = "high", "非工作时段 + 首次出现的来源地址"
+		severity, reason = SeverityHigh, "非工作时段 + 首次出现的来源地址"
 	case !seen:
 		severity, reason = SeverityMedium, "首次出现的来源地址"
 	case offHours:
 		severity, reason = SeverityMedium, "非工作时段登录"
-	default:
-		// 常规登录：只记 IP 集合，不产信号。
-		w.state.SeenIP[ip] = now.Format(time.RFC3339)
-		return nil
 	}
-	sig = newSignal("auth", FamilyAuth, FingerprintLogin, ip, severity,
+	sig := newSignal("auth", FamilyAuth, FingerprintLogin, ip, severity,
 		fmt.Sprintf("SSH 登录：%s 来自 %s（%s）", user, ip, reason)).
 		withEvidence(map[string]any{
 			"user": user, "ip": ip, "new_ip": !seen, "off_hours": offHours,
-			"recent_failures": recentFails, "line": truncate(line, 300),
+			"recent_failures": recentFails, "authorized_keys_changed": keyChanged,
+			"reason": reason, "line": truncate(line, 300),
 		}).withTags("mitre:T1078", "scenario:ssh_login")
 	if !seen {
 		w.state.SeenIP[ip] = now.Format(time.RFC3339)
 	}
 	return &sig
+}
+
+// authorizedKeysChanged 判断最近 window 内是否有 authorized_keys 被修改。
+// 只看 mtime 元数据，不读取文件内容（凭据目录永不读正文）。
+func authorizedKeysChanged(window time.Duration) bool {
+	cut := time.Now().Add(-window)
+	check := func(path string) bool {
+		st, err := os.Stat(path)
+		return err == nil && st.ModTime().After(cut)
+	}
+	if check("/root/.ssh/authorized_keys") {
+		return true
+	}
+	entries, err := os.ReadDir("/home")
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		if check(filepath.Join("/home", entry.Name(), ".ssh", "authorized_keys")) {
+			return true
+		}
+	}
+	return false
 }

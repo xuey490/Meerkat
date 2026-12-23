@@ -45,23 +45,25 @@ type PerceptionSignalRow struct {
 // TableName 返回队列表名（webserver 事件中心按同名表拉干）。
 func (PerceptionSignalRow) TableName() string { return "ec_signal_queue" }
 
-// maxPerceptionBatch 是单次上报允许的信号条数上限（防异常 Agent 刷库）。
+// maxPerceptionBatch 是单条 INSERT 语句写入的行数上限（防异常 Agent 刷库，
+// 同时避免超长 VALUES 列表超过 SQL 参数上限）。超过时按块分批写，不再截断——
+// 截断即永久丢失：Agent 在 RPC 成功后已提交本地队列，被截断的信号无从补传。
 const maxPerceptionBatch = 500
 
 // SavePerceptionSignals 把一批感知信号写入队列表。
+//
+// 超过 maxPerceptionBatch 的批次按块循环写入（每块一条 INSERT），保证全部落库。
 //
 // 参数 Parameters:
 //   - ctx (context.Context): 写入超时与取消控制。
 //   - rows ([]*PerceptionSignalRow): 待写入行；CreatedAt 为零值自动补 UTC 时间。
 //
 // 返回 Returns:
-//   - err (error): 写库失败时返回非 nil。
+//   - err (error): 任一块写库失败时返回非 nil（已写块不回滚，重试由 Agent 侧
+//     队列提交语义保证不丢）。
 func (s *Store) SavePerceptionSignals(ctx context.Context, rows []*PerceptionSignalRow) error {
 	if len(rows) == 0 {
 		return nil
-	}
-	if len(rows) > maxPerceptionBatch {
-		rows = rows[:maxPerceptionBatch]
 	}
 	now := time.Now().UTC()
 	for _, row := range rows {
@@ -81,5 +83,15 @@ func (s *Store) SavePerceptionSignals(ctx context.Context, rows []*PerceptionSig
 			row.EvidenceJSON = ""
 		}
 	}
-	return s.db.WithContext(ctx).Create(&rows).Error
+	for start := 0; start < len(rows); start += maxPerceptionBatch {
+		end := start + maxPerceptionBatch
+		if end > len(rows) {
+			end = len(rows)
+		}
+		chunk := rows[start:end]
+		if err := s.db.WithContext(ctx).Create(&chunk).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
