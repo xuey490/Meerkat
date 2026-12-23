@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -37,6 +38,8 @@ type DockerSummary struct {
 
 // DockerContainerStat 是单个容器的最新资源使用。
 type DockerContainerStat struct {
+	// ID 容器 ID（来自 docker_container_status 的 container_id 字段）。
+	ID string `json:"id"`
 	// Name 容器名。
 	Name string `json:"name"`
 	// Image 镜像名。
@@ -71,6 +74,7 @@ var dockerMeasurements = []string{
 	"docker_container_net",
 	"docker_container_blkio",
 	"docker_container_status",
+	"docker_disk_usage",
 }
 
 // DockerSnapshot 查询指定 Agent 的 Docker 状态快照。
@@ -82,16 +86,30 @@ var dockerMeasurements = []string{
 //   - snapshot (DockerSnapshot): Docker 快照；无 Docker 数据时返回零值结构。
 //   - err (error): 资产不存在返回 gorm.ErrRecordNotFound；InfluxDB 不可用返回 ErrInfluxUnavailable。
 func (s *Service) DockerSnapshot(agentID string) (DockerSnapshot, error) {
+	snapshot, _, err := s.DockerMetricsSnapshot(agentID)
+	return snapshot, err
+}
+
+// DockerMetricsSnapshot 从 Telegraf 写入 InfluxDB 的 docker* measurement 组装快照。
+//
+// 参数 Parameters:
+//   - agentID (string): 服务器 ID。
+//
+// 返回 Returns:
+//   - snapshot (DockerSnapshot): 窗口内的最新 Docker 指标。
+//   - usable (bool): 近 3 分钟内是否有 docker 或 docker_container_status 点；没有则应降级到实时采集。
+//   - err (error): 资产不存在或 InfluxDB 不可用。
+func (s *Service) DockerMetricsSnapshot(agentID string) (DockerSnapshot, bool, error) {
 	agentID = strings.TrimSpace(agentID)
 	if agentID == "" || agentID == "undefined" || agentID == "null" {
-		return DockerSnapshot{}, ErrInvalidAgent
+		return DockerSnapshot{}, false, ErrInvalidAgent
 	}
 	var agent Agent
 	if err := s.db.First(&agent, "id = ?", agentID).Error; err != nil {
-		return DockerSnapshot{}, err
+		return DockerSnapshot{}, false, err
 	}
 	if s.influx == nil {
-		return DockerSnapshot{}, ErrInfluxUnavailable
+		return DockerSnapshot{}, false, ErrInfluxUnavailable
 	}
 
 	series := make(map[string][]MetricPoint, len(dockerMeasurements))
@@ -126,17 +144,22 @@ func (s *Service) DockerSnapshot(agentID string) (DockerSnapshot, error) {
 	}
 	wait.Wait()
 	if failures == len(dockerMeasurements) && lastErr != nil {
-		return DockerSnapshot{}, lastErr
+		return DockerSnapshot{}, false, lastErr
 	}
-	return buildDockerSnapshot(series), nil
+	usable := len(series["docker"]) > 0 || len(series["docker_container_status"]) > 0
+	return buildDockerSnapshot(series), usable, nil
 }
 
 // buildDockerSnapshot 把原始数据点换算为 Docker 快照。
 func buildDockerSnapshot(series map[string][]MetricPoint) DockerSnapshot {
+	collectedAt := latestPointTime(series["docker"], series["docker_container_status"])
+	if collectedAt.IsZero() {
+		collectedAt = time.Now().UTC()
+	}
 	return DockerSnapshot{
-		Summary:     buildDockerSummary(series["docker"]),
+		Summary:     fillDockerInventory(buildDockerSummary(series["docker"]), series["docker_disk_usage"]),
 		Containers:  buildDockerContainerStats(series),
-		CollectedAt: time.Now().UTC(),
+		CollectedAt: collectedAt,
 	}
 }
 
@@ -167,6 +190,23 @@ func buildDockerSummary(points []MetricPoint) DockerSummary {
 	return s
 }
 
+// fillDockerInventory 用 docker_disk_usage 补齐 Telegraf 不直接给出的卷数量。
+// 网络数量官方插件不上报，保持 0，由上层按需再补。
+func fillDockerInventory(summary DockerSummary, diskPoints []MetricPoint) DockerSummary {
+	if summary.TotalVolumes > 0 {
+		return summary
+	}
+	seen := make(map[string]bool)
+	for _, point := range diskPoints {
+		name := tagValue(point, "volume_name")
+		if name != "" {
+			seen[name] = true
+		}
+	}
+	summary.TotalVolumes = len(seen)
+	return summary
+}
+
 // buildDockerContainerStats 汇总各容器的最新资源使用。
 func buildDockerContainerStats(series map[string][]MetricPoint) []DockerContainerStat {
 	cpuPoints := series["docker_container_cpu"]
@@ -182,9 +222,13 @@ func buildDockerContainerStats(series map[string][]MetricPoint) []DockerContaine
 	for _, name := range names {
 		stat := DockerContainerStat{Name: name}
 
-		// CPU
+		// CPU：优先 cpu-total，避免 per-cpu 序列把使用率算偏。
 		cpuScoped := filterTag(cpuPoints, "container_name", name)
-		if v, ok := latestValue(cpuScoped, "usage_percent"); ok {
+		cpuTotal := filterTag(cpuScoped, "cpu", "cpu-total")
+		if len(cpuTotal) == 0 {
+			cpuTotal = cpuScoped
+		}
+		if v, ok := latestValue(cpuTotal, "usage_percent"); ok {
 			stat.CPUUsage = clampPercent(v)
 		}
 
@@ -196,7 +240,9 @@ func buildDockerContainerStats(series map[string][]MetricPoint) []DockerContaine
 		if v, ok := latestValue(memScoped, "limit"); ok && v > 0 {
 			stat.MemLimit = v
 		}
-		if stat.MemLimit > 0 {
+		if v, ok := latestValue(memScoped, "usage_percent"); ok {
+			stat.MemPercent = clampPercent(v)
+		} else if stat.MemLimit > 0 {
 			stat.MemPercent = clampPercent(stat.MemUsage / stat.MemLimit * 100)
 		}
 
@@ -224,8 +270,14 @@ func buildDockerContainerStats(series map[string][]MetricPoint) []DockerContaine
 
 		// Status
 		statusScoped := filterTag(statusPoints, "container_name", name)
-		if v, ok := latestValue(statusScoped, "restarts"); ok {
+		if v, ok := latestValue(statusScoped, "restart_count"); ok {
 			stat.Restarts = v
+		} else if v, ok := latestValue(statusScoped, "restarts"); ok {
+			stat.Restarts = v
+		}
+		stat.ID = latestString(statusScoped, "container_id")
+		if stat.ID == "" {
+			stat.ID = latestString(cpuScoped, "container_id")
 		}
 		// 状态取最新点的 container_status 标签
 		if len(statusScoped) > 0 {
@@ -239,8 +291,11 @@ func buildDockerContainerStats(series map[string][]MetricPoint) []DockerContaine
 				stat.State = s
 			}
 		}
+		if stat.State == "" {
+			stat.State = firstContainerStatus(cpuScoped, memScoped)
+		}
 		// 镜像名取 mem 或 cpu 点的 container_image 标签
-		stat.Image = firstContainerImage(cpuScoped, memScoped)
+		stat.Image = firstContainerImage(statusScoped, cpuScoped, memScoped)
 
 		stats = append(stats, stat)
 	}
@@ -275,10 +330,60 @@ func firstContainerImage(pointGroups ...[]MetricPoint) string {
 	for _, points := range pointGroups {
 		for _, p := range points {
 			img := tagValue(p, "container_image")
-			if img != "" {
-				return img
+			if img == "" {
+				continue
+			}
+			version := tagValue(p, "container_version")
+			if version != "" && version != "unknown" && !strings.Contains(img, ":") {
+				return img + ":" + version
+			}
+			return img
+		}
+	}
+	return ""
+}
+
+// firstContainerStatus 从数据点标签读取 container_status。
+func firstContainerStatus(pointGroups ...[]MetricPoint) string {
+	for _, points := range pointGroups {
+		for _, p := range points {
+			if status := tagValue(p, "container_status"); status != "" {
+				return status
 			}
 		}
 	}
 	return ""
+}
+
+// latestString 取指定字段最新的字符串值。container_id 是字符串字段，不能走 latestValue。
+func latestString(points []MetricPoint, field string) string {
+	var latestAt time.Time
+	value := ""
+	for _, point := range points {
+		if point.Field != field || point.Value == nil {
+			continue
+		}
+		text := strings.TrimSpace(fmt.Sprint(point.Value))
+		if text == "" {
+			continue
+		}
+		if value == "" || point.Time.After(latestAt) {
+			latestAt = point.Time
+			value = text
+		}
+	}
+	return value
+}
+
+// latestPointTime 取多组数据点里最晚的时间，作为快照采集时间。
+func latestPointTime(pointGroups ...[]MetricPoint) time.Time {
+	var latest time.Time
+	for _, points := range pointGroups {
+		for _, point := range points {
+			if point.Time.After(latest) {
+				latest = point.Time
+			}
+		}
+	}
+	return latest
 }

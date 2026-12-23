@@ -270,7 +270,7 @@ var allowedMeasurements = map[string]bool{
 	"processes": true, "procstat": true, "netstat": true, "mysql": true, "redis": true, "postgresql": true,
 	"rabbitmq": true, "http_response": true, "docker": true,
 	"docker_container_cpu": true, "docker_container_mem": true, "docker_container_net": true,
-	"docker_container_blkio": true, "docker_container_status": true,
+	"docker_container_blkio": true, "docker_container_status": true, "docker_disk_usage": true,
 	"win_cpu": true, "win_memory": true, "win_system": true,
 }
 

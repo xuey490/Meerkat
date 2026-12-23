@@ -14,6 +14,7 @@ import (
 
 	"github.com/company/monitor-webserver/internal/eventhub"
 	"github.com/company/monitor-webserver/internal/monitor"
+	"github.com/company/monitor-webserver/internal/remote"
 	"github.com/company/monitor-webserver/internal/util"
 )
 
@@ -33,6 +34,8 @@ type MonitorAPI struct {
 	events *eventhub.Hub
 	// purgeAgent 删除服务器及其全部关联数据（由 app 层装配，跨模块清理在 app 层完成）。
 	purgeAgent func(ctx context.Context, agentID string) (*monitor.PurgeAgentDataResult, error)
+	// docker 目标机 Docker 实时采集（Agent 控制通道优先，SSH 降级）。
+	docker *remote.Service
 }
 
 // WithAgentPurger 挂载删除服务器能力（返回自身，便于链式装配）。
@@ -46,6 +49,12 @@ func (h *MonitorAPI) WithAgentPurger(
 	fn func(ctx context.Context, agentID string) (*monitor.PurgeAgentDataResult, error),
 ) *MonitorAPI {
 	h.purgeAgent = fn
+	return h
+}
+
+// WithDocker 挂载目标机 Docker 实时采集（返回自身，便于链式装配）。
+func (h *MonitorAPI) WithDocker(svc *remote.Service) *MonitorAPI {
+	h.docker = svc
 	return h
 }
 
@@ -75,7 +84,7 @@ func (h *MonitorAPI) Register(group *gin.RouterGroup, guard Guard) {
 	group.GET("/monitor/agents/:id", h.AgentDetail)
 	group.GET("/monitor/agents/:id/snapshot", h.Snapshot)
 	group.GET("/monitor/agents/:id/metrics", h.Metrics)
-	group.GET("/monitor/agents/:id/docker", h.DockerStatus)
+	group.GET("/monitor/agents/:id/docker", guard("monitor:docker:view"), h.DockerStatus)
 	group.GET("/monitor/services/:id", h.Services)
 	group.GET("/monitor/containers/:id", h.Containers)
 	group.GET("/monitor/alerts", h.Alerts)
@@ -450,39 +459,73 @@ func (h *MonitorAPI) Snapshot(c *gin.Context) {
 
 // DockerStatus 处理 GET /api/v1/monitor/agents/:id/docker：Docker 状态快照。
 //
-// 返回 Docker 守护进程级汇总（容器数、镜像数、网络数、卷数）以及各容器的最新
-// CPU、内存、网络、块设备 IO 与状态，供详情页「Docker 状态」抽屉渲染。
-//
-//	@Summary	Docker 状态快照
-//	@Description	返回 Docker 守护进程级汇总（容器 / 镜像 / 网络 / 卷数量）与各容器最新 CPU、内存、网络、块设备 IO 与状态。
-//	@Tags	监控
-//	@Produce	json
-//	@Security	BearerAuth
-//	@Param	id	path	string	true	"服务器 ID（agents.id）"
-//	@Success	200	{object}	monitor.DockerSnapshot	"Docker 状态快照（统一响应壳 {code,msg,data}）"
-//	@Failure	400	{object}	nil	"服务器 ID 无效"
-//	@Failure	404	{object}	nil	"服务器不存在"
-//	@Failure	502	{object}	nil	"查询 Docker 状态失败（B0201）"
-//	@Router	/monitor/agents/{id}/docker [get]
+// 优先读取 Telegraf 写入 InfluxDB 的 docker* 指标；窗口内没有数据时再降级到
+// Agent 控制通道，Linux 通道失败或 Windows 主机再降级到 SSH。
 func (h *MonitorAPI) DockerStatus(c *gin.Context) {
 	agentID := strings.TrimSpace(c.Param("id"))
 	if agentID == "" || agentID == "undefined" || agentID == "null" {
 		BadRequest(c, monitor.ErrInvalidAgent.Error())
 		return
 	}
-	snapshot, err := h.monitor.DockerSnapshot(agentID)
-	if err != nil {
-		switch {
-		case errors.Is(err, gorm.ErrRecordNotFound):
+	if _, _, _, _, _, err := h.monitor.AgentDetail(agentID); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			NotFound(c, "服务器不存在")
-		case isMetricQueryError(err):
-			BadRequest(c, err.Error())
-		default:
-			write(c, http.StatusBadGateway, "B0201", "查询 Docker 状态失败", nil)
+			return
 		}
+		write(c, http.StatusBadGateway, "B0201", "查询 Docker 状态失败", nil)
+		return
+	}
+	if metrics, usable, err := h.monitor.DockerMetricsSnapshot(agentID); err == nil && usable {
+		OK(c, dockerSnapshotFromMetrics(metrics))
+		return
+	}
+	if h.docker == nil {
+		write(c, http.StatusBadGateway, "B0201", "Docker 采集通道未装配", nil)
+		return
+	}
+	snapshot, err := h.docker.DockerSnapshot(agentID)
+	if err != nil {
+		write(c, http.StatusBadGateway, "B0201", "查询 Docker 状态失败: "+err.Error(), nil)
 		return
 	}
 	OK(c, snapshot)
+}
+
+// dockerSnapshotFromMetrics 把 Influx 快照转成状态页使用的实时快照结构。
+func dockerSnapshotFromMetrics(src monitor.DockerSnapshot) remote.DockerSnapshot {
+	containers := make([]remote.DockerContainerStat, 0, len(src.Containers))
+	for _, item := range src.Containers {
+		containers = append(containers, remote.DockerContainerStat{
+			ID:         item.ID,
+			Name:       item.Name,
+			Image:      item.Image,
+			State:      item.State,
+			CPUUsage:   item.CPUUsage,
+			MemUsage:   item.MemUsage,
+			MemLimit:   item.MemLimit,
+			MemPercent: item.MemPercent,
+			NetRx:      item.NetRx,
+			NetTx:      item.NetTx,
+			BlkioRead:  item.BlkioRead,
+			BlkioWrite: item.BlkioWrite,
+			Restarts:   item.Restarts,
+		})
+	}
+	return remote.DockerSnapshot{
+		Available: true,
+		Source:    "influx",
+		Summary: remote.DockerSummary{
+			TotalContainers:   src.Summary.TotalContainers,
+			RunningContainers: src.Summary.RunningContainers,
+			PausedContainers:  src.Summary.PausedContainers,
+			StoppedContainers: src.Summary.StoppedContainers,
+			TotalImages:       src.Summary.TotalImages,
+			TotalNetworks:     src.Summary.TotalNetworks,
+			TotalVolumes:      src.Summary.TotalVolumes,
+		},
+		Containers:  containers,
+		CollectedAt: src.CollectedAt,
+	}
 }
 
 // isMetricQueryError 判断错误是否为可直接回 400 的参数类错误。

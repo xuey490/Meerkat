@@ -27,6 +27,23 @@ const (
 // 因此与 mean/max 这类直接透传给 aggregateWindow 的聚合区分开。
 const aggregateRate = "rate"
 
+// numericAggregates 是只能作用于数值的聚合方式：mean / median / sum，以及先取末值求导、
+// 再按窗口取均值的 rate。count / first / last / max / min 对字符串列同样成立，不在此列。
+var numericAggregates = map[string]bool{
+	"mean": true, "median": true, "sum": true, aggregateRate: true,
+}
+
+// numericValueGuard 是只放行数值型 _value 的 Flux 前置片段（import + 判定函数）。
+//
+// Telegraf 的 system / processes / netstat 等 measurement 带字符串字段（如 uptime_format、
+// 进程名、连接状态）。未指定字段做全字段数值聚合时，字符串列会让 InfluxDB 直接报
+// 「unsupported input type for mean aggregate: string」，整条查询失败——对 AI 巡检来说
+// 就是在线主机的指标一律「查询时序数据失败」（离线主机没有数据，反而不报错）。
+// 当前 InfluxDB（v2.9）的 Flux 没有 typeOf，用 json.encode 区分：数值编码后是纯数字，
+// 字符串会带引号，匹配不上数值正则。
+const numericValueGuard = `import "json"
+isNumeric = (v) => string(v: json.encode(v: v)) =~ /^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$/`
+
 // allowedAggregates 是允许的聚合方式白名单（除 aggregateRate 外均可直接作为 Flux fn）。
 var allowedAggregates = map[string]bool{
 	"mean": true, "median": true, "max": true, "min": true, "sum": true,
@@ -217,7 +234,12 @@ func durationSeconds(value string) (seconds int, ok bool) {
 //
 // 行为约束：不做任何 IO，纯字符串拼装；所有插值都用 %q 转义，避免引号注入。
 func (q MetricQuery) flux(bucket string) string {
+	// 未指定字段的数值聚合：先滤掉字符串字段，否则遇到字符串列整条查询失败。
+	numericOnly := len(q.Fields) == 0 && numericAggregates[q.Aggregate]
 	var builder strings.Builder
+	if numericOnly {
+		fmt.Fprintf(&builder, "%s\n", numericValueGuard)
+	}
 	fmt.Fprintf(&builder, "from(bucket: %q)\n", bucket)
 	if q.End != "" {
 		fmt.Fprintf(&builder, "  |> range(start: %s, stop: %s)\n", q.Start, q.End)
@@ -239,6 +261,9 @@ func (q MetricQuery) flux(bucket string) string {
 		conditions = append(conditions, "("+strings.Join(fieldConditions, " or ")+")")
 	}
 	fmt.Fprintf(&builder, "  |> filter(fn: (r) => %s)\n", strings.Join(conditions, " and "))
+	if numericOnly {
+		builder.WriteString("  |> filter(fn: (r) => isNumeric(v: r._value))\n")
+	}
 
 	switch q.Aggregate {
 	case aggregateRate:
