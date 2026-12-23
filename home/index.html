@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Meerkat · 服务器集群实时监控平台</title>
+  <meta name="description" content="Meerkat 是开源的服务器集群实时监控与安全运维平台：Telegraf 采集、mTLS gRPC 上报、实时告警、变更审计、原生 RDP/VNC 与 AI 辅助分析，支持 Windows / Linux 私有化部署。">
+  <meta name="theme-color" content="#0a1226">
+  <link rel="icon" type="image/svg+xml" href="assets/img/favicon.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+  <script>document.documentElement.classList.add('js');</script>
+</head>
+<body class="page-home">
+  <div class="scroll-progress" aria-hidden="true"></div>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html" aria-label="Meerkat 首页">
+        <img src="assets/img/favicon.svg" alt="" width="38" height="38">
+        <span class="brand-text"><strong>Meerkat</strong><small>服务器集群监控平台</small></span>
+      </a>
+
+      <nav class="main-nav" id="mainNav" aria-label="主导航">
+        <a href="index.html" class="active" aria-current="page">首页</a>
+        <a href="intro.html">产品介绍</a>
+        <a href="deploy.html">部署指南</a>
+        <a href="docs.html">简易文档</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="header-social">
+          <a class="icon-link github" href="https://github.com/xuey490/Meerkat" target="_blank" rel="noopener noreferrer" aria-label="GitHub 开源仓库" title="GitHub 开源仓库">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+          </a>
+          <a class="icon-link gitee" href="https://gitee.com/fsscms/Meerkat" target="_blank" rel="noopener noreferrer" aria-label="Gitee 开源仓库" title="Gitee 开源仓库">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11.984 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.016 0zm6.09 5.333c.328 0 .593.266.592.593v1.482a.594.594 0 0 1-.593.592H9.777c-.982 0-1.778.796-1.778 1.778v5.63c0 .327.266.592.593.592h5.63c.982 0 1.778-.796 1.778-1.778v-.296a.593.593 0 0 0-.592-.593h-4.15a.592.592 0 0 1-.592-.592v-1.482a.593.593 0 0 1 .593-.592h6.815c.327 0 .593.265.593.592v3.408a4 4 0 0 1-4 4H5.926a.593.593 0 0 1-.593-.593V9.778a4.444 4.444 0 0 1 4.445-4.444h8.296Z"/></svg>
+          </a>
+        </div>
+        <a class="btn btn-primary btn-sm" href="https://monitor.phpframe.org/" target="_blank" rel="noopener noreferrer">在线演示</a>
+        <button class="nav-toggle" type="button" aria-label="打开导航菜单" aria-controls="mainNav" aria-expanded="false">
+          <span></span><span></span><span></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Hero -->
+    <section class="hero-home">
+      <div class="container hero-grid">
+        <div class="hero-copy reveal">
+          <span class="eyebrow">MEERKAT · 服务器集群监控平台</span>
+          <h1>让每一台服务器，<br>都有一位<br><span class="hl">不下班的哨兵</span>。</h1>
+          <p class="hero-lead">Meerkat 把指标采集、实时告警、安全态势、远程运维与 AI 分析收进同一块控制台。像狐獴一样轮班站岗——在异常酿成故障之前，先把信号送到你面前。</p>
+          <div class="hero-cta">
+            <a class="btn btn-primary" href="deploy.html">
+              查看部署指南
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+            <a class="btn btn-secondary" href="intro.html">了解产品能力</a>
+          </div>
+          <ul class="hero-proof">
+            <li>Apache-2.0 开源</li>
+            <li>Windows / Linux</li>
+            <li>无 Docker 依赖</li>
+            <li>mTLS 加密上报</li>
+          </ul>
+        </div>
+
+        <div class="hero-visual reveal">
+          <div class="radar" aria-hidden="true"></div>
+
+          <figure class="browser browser-hero">
+            <div class="browser-bar">
+              <span class="browser-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+              <span class="browser-url">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="3.2" y="7" width="9.6" height="6.6" rx="1.6" stroke="currentColor" stroke-width="1.4"/><path d="M5.4 7V5.4a2.6 2.6 0 015.2 0V7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                http://&lt;中心机&gt;:8088/#/dashboard
+              </span>
+            </div>
+            <img src="assets/img/screen-dashboard.png" width="1600" height="1120" alt="Meerkat 控制台首页：主机在线、活跃告警、安全评分与资源态势总览" fetchpriority="high">
+          </figure>
+
+          <div class="hero-mascot">
+            <img src="assets/img/meerkat.png" width="500" height="500" alt="Meerkat 狐獴吉祥物" fetchpriority="high">
+            <span class="hero-mascot-tag">哨兵在线</span>
+          </div>
+
+          <div class="float-card float-alert">
+            <span class="float-icon red" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none"><path d="M10 2.8l7 12.2H3L10 2.8z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 8v3.4M10 13.6v.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            </span>
+            <div>
+              <strong>主机离线告警</strong>
+              <span>DESKTOP-OSPVDS0 · 严重</span>
+            </div>
+          </div>
+
+          <div class="float-card float-mtls">
+            <span class="float-icon green" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none"><path d="M10 2.6l6 2.3v4.4c0 3.7-2.5 6.4-6 8.1-3.5-1.7-6-4.4-6-8.1V4.9l6-2.3z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M7.4 10.2l1.8 1.8 3.4-3.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <div>
+              <strong>mTLS 已连接</strong>
+              <span>Collector :9500 · 上报正常</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Stat strip -->
+    <section class="stat-strip" aria-label="平台数据概览">
+      <div class="container">
+        <div class="stat-grid reveal">
+          <div class="stat-item">
+            <small>MODULES</small>
+            <strong>6<em>大</em></strong>
+            <span>核心能力模块</span>
+          </div>
+          <div class="stat-item">
+            <small>SECURITY</small>
+            <strong>5<em>维</em></strong>
+            <span>主机安全评分</span>
+          </div>
+          <div class="stat-item">
+            <small>REMOTE</small>
+            <strong>2<em>种</em></strong>
+            <span>原生远程桌面协议</span>
+          </div>
+          <div class="stat-item">
+            <small>DEPENDENCY</small>
+            <strong>0</strong>
+            <span>Docker 依赖</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Story -->
+    <section class="section">
+      <div class="container story-grid">
+        <div class="story-copy reveal">
+          <span class="eyebrow">01 / 为什么叫 MEERKAT</span>
+          <h2>狐獴站岗，<br>不是等告警响了才醒来。</h2>
+          <p>狐獴是草原上的哨兵。群体觅食时，总有成员站得最高、看得最远；发现鹰隼或狐狸，就用不同频率的叫声精准告诉同伴威胁与方位。</p>
+          <p style="margin-top:12px">Meerkat 把这套机制搬进机房：Agent 在最靠近主机的地方持续感知，中心端汇聚信号、识别风险，再把可执行的结论交到运维手里。</p>
+
+          <div class="story-points">
+            <div class="story-point">
+              <span class="point-num">01</span>
+              <div>
+                <h3>主动感知</h3>
+                <p>指标、进程、端口、变更与安全基线持续上报，不依赖人工巡检。</p>
+              </div>
+            </div>
+            <div class="story-point">
+              <span class="point-num">02</span>
+              <div>
+                <h3>协同响应</h3>
+                <p>从信号聚合到事件处置，每一步都有策略、有记录、可回滚。</p>
+              </div>
+            </div>
+            <div class="story-point">
+              <span class="point-num">03</span>
+              <div>
+                <h3>清晰信号</h3>
+                <p>告警分级、AI 根因分析与变更时间轴，把噪声压缩成行动依据。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="story-card reveal">
+          <div class="story-card-top">
+            <span class="mono-chip">SENTINEL FILE · 001</span>
+            <span class="live-chip">站岗中</span>
+          </div>
+          <div class="story-portrait">
+            <img src="assets/img/meerkat.png" width="500" height="500" alt="站立放哨的狐獴插画" loading="lazy">
+          </div>
+          <div class="story-card-bottom">
+            <strong>狐獴 · Meerkat</strong>
+            <span>群居协作 · 专职放哨 · 20+ 种警报信号</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bento capabilities -->
+    <section class="section section-white">
+      <div class="container">
+        <div class="section-head reveal">
+          <div>
+            <span class="eyebrow">02 / 核心能力</span>
+            <h2>一块控制台，<br>覆盖监控与安全运维。</h2>
+          </div>
+          <p>不是把十几个工具拼在一起，而是让数据在同一条链路上流动：采集、存储、告警、分析、处置、审计。每一层都围绕“更早发现、更快处理”设计。</p>
+        </div>
+
+        <div class="bento">
+          <article class="bento-card span-7 reveal">
+            <span class="bento-num">01</span>
+            <span class="bento-icon blue" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M3 13h4l2.2-6 4 11 2.4-6H21" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <h3>实时指标监控</h3>
+            <p>从 CPU、内存、磁盘、网络到进程与监听端口，Telegraf 采集、InfluxDB 存储，趋势与当前值一屏掌握。</p>
+            <div class="bento-visual">
+              <div class="mini-chart">
+                <div class="mini-chart-top">
+                  <span>HOST · loca-windows</span>
+                  <strong>实时负载趋势</strong>
+                </div>
+                <svg viewBox="0 0 520 90" preserveAspectRatio="none" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="sparkFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0" stop-color="#2457f5" stop-opacity=".26"/>
+                      <stop offset="1" stop-color="#2457f5" stop-opacity="0"/>
+                    </linearGradient>
+                  </defs>
+                  <path d="M0 70 C40 64 55 38 95 44 S150 66 190 52 S245 18 285 28 S340 58 380 42 S440 12 520 22 L520 90 L0 90 Z" fill="url(#sparkFill)"/>
+                  <path d="M0 70 C40 64 55 38 95 44 S150 66 190 52 S245 18 285 28 S340 58 380 42 S440 12 520 22" fill="none" stroke="#2457f5" stroke-width="2.5" stroke-linecap="round"/>
+                  <circle cx="380" cy="42" r="4.5" fill="#fff" stroke="#2457f5" stroke-width="2.5"/>
+                </svg>
+                <div class="mini-chips">
+                  <span class="mini-chip"><i></i>CPU 36%</span>
+                  <span class="mini-chip green"><i></i>内存 46.6%</span>
+                  <span class="mini-chip amber"><i></i>磁盘 94.7%</span>
+                  <span class="mini-chip"><i></i>进程 298</span>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <article class="bento-card span-5 reveal">
+            <span class="bento-num">02</span>
+            <span class="bento-icon red" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5l8 14.5H4L12 3.5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M12 9.5v4M12 16.4v.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+            </span>
+            <h3>告警与事件中心</h3>
+            <p>阈值规则触发活动告警，事件中心把主机信号聚合为可处置事件；支持 AI 分析告警，给出原因判断与处理建议。</p>
+            <div class="bento-visual">
+              <div class="alert-stack">
+                <div class="alert-row">
+                  <span class="alert-dot red" aria-hidden="true"></span>
+                  <div class="alert-row-main"><strong>主机离线告警</strong><span>DESKTOP-OSPVDS0 · 1 天前触发</span></div>
+                  <span class="badge red">严重</span>
+                </div>
+                <div class="alert-row">
+                  <span class="alert-dot amber" aria-hidden="true"></span>
+                  <div class="alert-row-main"><strong>内存利用率 46.6%</strong><span>loca-windows · 阈值 15.0%</span></div>
+                  <span class="badge amber">警告</span>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <article class="bento-card span-5 reveal">
+            <span class="bento-num">03</span>
+            <span class="bento-icon green" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M12 3l7.5 2.8v5.5c0 4.6-3.1 8-7.5 10-4.4-2-7.5-5.4-7.5-10V5.8L12 3z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8.8 12.2l2.2 2.2 4.2-4.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <h3>变更与安全态势</h3>
+            <p>配置、软件包、服务、账号、防火墙、定时任务六类变更统一留痕；五维安全评分给出从基线到威胁检测的体检结论。</p>
+            <div class="bento-visual">
+              <div class="score-row">
+                <div class="score-ring"><strong>49</strong></div>
+                <div class="score-bars">
+                  <div class="score-bar"><span>基线体检</span><i style="--w:40%;--c:var(--red)"></i></div>
+                  <div class="score-bar"><span>登录安全</span><i style="--w:100%;--c:var(--green)"></i></div>
+                  <div class="score-bar"><span>防火墙</span><i style="--w:4%;--c:var(--amber)"></i></div>
+                  <div class="score-bar"><span>威胁检测</span><i style="--w:100%;--c:var(--green)"></i></div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <article class="bento-card span-7 reveal">
+            <span class="bento-num">04</span>
+            <span class="bento-icon amber" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none"><rect x="3" y="4.5" width="18" height="15" rx="2.6" stroke="currentColor" stroke-width="1.7"/><path d="M7 9.5l3 2.5-3 2.5M12.5 14.5H17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <h3>远程运维与会话审计</h3>
+            <p>浏览器里完成 SSH 终端、SFTP 文件管理、RDP / VNC 远程桌面；高危命令过滤、会话录像与命令流回放，让每一次操作都有迹可循。</p>
+            <div class="bento-visual">
+              <div class="mini-term">
+                <span class="c3">$</span> ssh loca-windows<br>
+                <span class="c1">✓</span> 已连接 · 会话录制中 · 输入输出已审计<br>
+                <span class="c3">$</span> systemctl status telegraf <span class="c2">--no-pager</span>
+              </div>
+              <div class="tag-row">
+                <span class="tag">Web SSH</span>
+                <span class="tag">SFTP</span>
+                <span class="tag">RDP native</span>
+                <span class="tag">VNC native</span>
+                <span class="tag">高危命令过滤</span>
+                <span class="tag">录像回放</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="bento-card span-7 reveal">
+            <span class="bento-num">05</span>
+            <span class="bento-icon violet" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5l1.9 4.9 4.9 1.9-4.9 1.9L12 17.1l-1.9-4.9-4.9-1.9 4.9-1.9L12 3.5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M18.5 15.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1z" fill="currentColor"/></svg>
+            </span>
+            <h3>AI 运维助手</h3>
+            <p>接入 OpenAI 兼容模型，对告警做分析报告；支持 MCP 工具、AI 工具权限与风险分级审批，还能按 Cron 定时执行 AI 巡检任务。</p>
+            <div class="bento-visual">
+              <div class="ai-flow">
+                <span class="ai-step"><i></i>告警触发</span>
+                <span class="ai-arrow">→</span>
+                <span class="ai-step"><i></i>AI 分析</span>
+                <span class="ai-arrow">→</span>
+                <span class="ai-step"><i></i>根因与建议</span>
+                <span class="ai-arrow">→</span>
+                <span class="ai-step"><i></i>人工确认</span>
+              </div>
+              <div class="tag-row">
+                <span class="tag">OpenAI 兼容</span>
+                <span class="tag">MCP 管理</span>
+                <span class="tag">风险审批</span>
+                <span class="tag">AI 定时巡检</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="bento-card span-5 reveal">
+            <span class="bento-num">06</span>
+            <span class="bento-icon blue" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5l8 4.3-8 4.3-8-4.3 8-4.3z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M4 12.2l8 4.3 8-4.3M4 16.2l8 4.3 8-4.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <h3>企业级平台底座</h3>
+            <p>内置用户、部门、角色、岗位、菜单、字典、参数、日志、附件、缓存与在线用户管理，开箱即用，也可独立拆出。</p>
+            <div class="bento-visual">
+              <div class="chip-cloud">
+                <span>用户</span><span>部门</span><span>角色</span><span>岗位</span><span>菜单</span><span>字典</span><span>参数</span><span>操作日志</span><span>登录日志</span><span>附件</span><span>缓存</span><span>在线用户</span>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Showcase -->
+    <section class="showcase" id="screens">
+      <div class="container">
+        <div class="section-head reveal">
+          <div>
+            <span class="eyebrow eyebrow-light">03 / 真实界面</span>
+            <h2>不是概念图，<br>是正在运行的控制台。</h2>
+          </div>
+          <p>下面每一张截图都来自 Meerkat 本地演示环境。切换标签，看看运维、安全与审计人员每天面对的工作台。</p>
+        </div>
+
+        <div data-tabs class="reveal">
+          <div class="tabs" role="tablist" aria-label="控制台界面预览">
+            <button class="tab-btn" type="button" role="tab" id="tab-dashboard" aria-selected="true" aria-controls="panel-dashboard" data-tab="dashboard">监控总览</button>
+            <button class="tab-btn" type="button" role="tab" id="tab-security" aria-selected="false" aria-controls="panel-security" data-tab="security" tabindex="-1">安全态势</button>
+            <button class="tab-btn" type="button" role="tab" id="tab-change" aria-selected="false" aria-controls="panel-change" data-tab="change" tabindex="-1">变更管理</button>
+            <button class="tab-btn" type="button" role="tab" id="tab-audit" aria-selected="false" aria-controls="panel-audit" data-tab="audit" tabindex="-1">会话审计</button>
+          </div>
+
+          <div class="tab-panel is-active" role="tabpanel" id="panel-dashboard" aria-labelledby="tab-dashboard" data-panel="dashboard">
+            <div class="showcase-browser browser">
+              <div class="browser-bar">
+                <span class="browser-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+                <span class="browser-url">http://&lt;中心机&gt;:8088/#/dashboard</span>
+              </div>
+              <img src="assets/img/screen-dashboard.png" width="1600" height="1120" alt="Meerkat 监控总览：主机在线、活跃告警、安全评分、待处置事件与资源态势" loading="lazy">
+            </div>
+            <div class="tab-caption">
+              <div>
+                <strong>一屏掌握集群状态</strong>
+                <span>主机在线率、活跃告警、安全评分、待处置事件、变更趋势与资源态势，打开首页就能判断“现在要不要介入”。</span>
+              </div>
+              <span class="note">LIVE CAPTURE · 1600×1120</span>
+            </div>
+          </div>
+
+          <div class="tab-panel" role="tabpanel" id="panel-security" aria-labelledby="tab-security" data-panel="security" hidden>
+            <div class="showcase-browser browser">
+              <div class="browser-bar">
+                <span class="browser-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+                <span class="browser-url">http://&lt;中心机&gt;:8088/#/security/overview</span>
+              </div>
+              <img src="assets/img/screen-security.png" width="1600" height="1000" alt="Meerkat 安全态势页面：综合得分与五维安全体检结果" loading="lazy">
+            </div>
+            <div class="tab-caption">
+              <div>
+                <strong>把安全体检做成持续动作</strong>
+                <span>基线、登录、防火墙、文件完整性、威胁检测五维评分，逐项给出明细与修复建议，而不是只丢一个分数。</span>
+              </div>
+              <span class="note">LIVE CAPTURE · 1600×1000</span>
+            </div>
+          </div>
+
+          <div class="tab-panel" role="tabpanel" id="panel-change" aria-labelledby="tab-change" data-panel="change" hidden>
+            <div class="showcase-browser browser">
+              <div class="browser-bar">
+                <span class="browser-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+                <span class="browser-url">http://&lt;中心机&gt;:8088/#/monitor/change</span>
+              </div>
+              <img src="assets/img/screen-change.png" width="1600" height="1000" alt="Meerkat 变更管理页面：六类变更记录、时间轴与判定结果" loading="lazy">
+            </div>
+            <div class="tab-caption">
+              <div>
+                <strong>主机上改了什么，时间轴会说话</strong>
+                <span>配置、软件包、服务、账号、防火墙、定时任务六类变更统一留痕，哈希链可校验；变更只提供线索，不直接触发自动处置。</span>
+              </div>
+              <span class="note">LIVE CAPTURE · 1600×1000</span>
+            </div>
+          </div>
+
+          <div class="tab-panel" role="tabpanel" id="panel-audit" aria-labelledby="tab-audit" data-panel="audit" hidden>
+            <div class="showcase-browser browser">
+              <div class="browser-bar">
+                <span class="browser-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+                <span class="browser-url">http://&lt;中心机&gt;:8088/#/monitor/audit</span>
+              </div>
+              <img src="assets/img/screen-audit.png" width="1600" height="1000" alt="Meerkat 会话审计页面：SSH、RDP、VNC 会话记录与录像回放入口" loading="lazy">
+            </div>
+            <div class="tab-caption">
+              <div>
+                <strong>每一次远程操作，都有记录可回放</strong>
+                <span>SSH / RDP / VNC 会话统一归档，记录操作人、来源 IP、时长、输入输出与断开原因，支持命令流与录像回放。</span>
+              </div>
+              <span class="note">LIVE CAPTURE · 1600×1000</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="showcase-foot reveal">
+          <span>截图取自本地演示环境，数据仅作示例。</span>
+          <a href="https://monitor.phpframe.org/" target="_blank" rel="noopener noreferrer">打开在线演示 ↗</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Architecture -->
+    <section class="section">
+      <div class="container">
+        <div class="section-head reveal">
+          <div>
+            <span class="eyebrow">04 / 架构与数据流</span>
+            <h2>指标走一条安全、<br>可追溯的专线。</h2>
+          </div>
+          <p>Telegraf 只把指标交给本机 Agent；Agent 再通过 mTLS gRPC 上报到 Collector。中心机上的 PostgreSQL 保存资产与告警，InfluxDB 保存时序，webserver 与 Vue 控制台负责查询与展示。</p>
+        </div>
+
+        <div class="arch-wrap reveal">
+          <div class="arch-lanes">
+            <div class="arch-lane">
+              <div class="arch-lane-title"><strong>被监控机</strong><span>AGENT HOST</span></div>
+              <div class="arch-nodes">
+                <div class="arch-node">
+                  <span class="node-ico amber" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none"><path d="M4 17V9M9.3 17V5M14.7 17v-7M20 17V8" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+                  </span>
+                  <div><strong>Telegraf 1.40+</strong><small>采集 CPU / 内存 / 磁盘 / 网络 / 进程 / 端口</small></div>
+                </div>
+                <div class="arch-node">
+                  <span class="node-ico blue" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none"><rect x="4" y="4" width="16" height="16" rx="3" stroke="currentColor" stroke-width="1.7"/><path d="M8.5 12h7M12 8.5v7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+                  </span>
+                  <div><strong>monitor-agent</strong><small>接收 :9510 · 本地 SQLite 积压 · 健康检查 :9511</small></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="arch-bridge" aria-hidden="true">
+              <div class="arch-arrow"></div>
+              <strong>mTLS gRPC</strong>
+              <span>:9500<br>双向证书校验</span>
+            </div>
+
+            <div class="arch-lane">
+              <div class="arch-lane-title"><strong>中心机</strong><span>CENTER</span></div>
+              <div class="arch-nodes">
+                <div class="arch-node">
+                  <span class="node-ico blue" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none"><path d="M4 7.5h16M4 12h16M4 16.5h16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="7" cy="7.5" r="1.1" fill="currentColor"/><circle cx="7" cy="12" r="1.1" fill="currentColor"/><circle cx="7" cy="16.5" r="1.1" fill="currentColor"/></svg>
+                  </span>
+                  <div><strong>Collector</strong><small>gRPC :9500 · 写入时序与资产 · 管理 API :18080</small></div>
+                </div>
+                <div class="arch-node">
+                  <span class="node-ico green" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none"><ellipse cx="12" cy="6.5" rx="7" ry="2.8" stroke="currentColor" stroke-width="1.7"/><path d="M5 6.5v5c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8v-5M5 11.5v5c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8v-5" stroke="currentColor" stroke-width="1.7"/></svg>
+                  </span>
+                  <div><strong>PostgreSQL 16+ / InfluxDB 2.x</strong><small>资产、告警、事件 / 时序指标</small></div>
+                </div>
+                <div class="arch-node">
+                  <span class="node-ico amber" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none"><rect x="3" y="4.5" width="18" height="15" rx="2.6" stroke="currentColor" stroke-width="1.7"/><path d="M3 9h18M7 14h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+                  </span>
+                  <div><strong>webserver + Vue 3 控制台</strong><small>API :8090 · Nginx 控制台 :8088 · 同源反代</small></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="arch-notes">
+            <span>Telegraf → Agent 仅回环 127.0.0.1</span>
+            <span>断网本地积压，恢复后补传</span>
+            <span>仅控制台与 gRPC 对外开放</span>
+            <span>RDP / VNC 默认 native 直连，无需 guacd</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Deploy CTA -->
+    <section class="section section-white">
+      <div class="container deploy-cta-grid">
+        <div class="deploy-cta-copy reveal">
+          <span class="eyebrow">05 / 快速部署</span>
+          <h2>两条命令，<br>把哨兵部署到机房。</h2>
+          <p>正式环境提供 Windows 与 Ubuntu 发布包，内置安装、升级回滚、证书重签与体检命令；开发环境则可用仓库脚本一键拉起。全程原生进程托管，不依赖 Docker。</p>
+          <ul class="check-list">
+            <li>中心机安装包内置 PostgreSQL、InfluxDB、nginx 与全部自研组件</li>
+            <li>服务端自动生成带证书和中心地址的 Agent 分发包，被监控机零参数安装</li>
+            <li><code>monitor.cmd</code> / <code>monitor.sh</code> 统一管理状态、日志、升级、回滚与备份</li>
+          </ul>
+          <div class="hero-cta" style="margin-bottom:0">
+            <a class="btn btn-primary" href="deploy.html">
+              阅读部署指南
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+            <a class="btn btn-secondary" href="docs.html">查看简易文档</a>
+          </div>
+        </div>
+
+        <div class="terminal reveal" aria-label="部署命令示例">
+          <div class="terminal-bar">
+            <span class="browser-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+            <span class="terminal-title">PowerShell · 管理员</span>
+          </div>
+          <pre class="terminal-body"><code><span class="t-comment"># 1. 在服务端发布包目录（管理员）</span>
+<span class="t-cmd">.\install.ps1</span> <span class="t-accent">-ServerAddress</span> 10.0.0.5
+
+<span class="t-comment"># 2. 把 bundle\ 里的 Agent 分发包拷到被监控机</span>
+<span class="t-cmd">.\install.ps1</span>
+
+<span class="t-comment"># 3. 验证服务与体检</span>
+<span class="t-cmd">monitor.cmd</span> status
+<span class="t-cmd">monitor.cmd</span> doctor
+<span class="t-ok">✓ console  http://10.0.0.5:8088</span>
+<span class="t-ok">✓ agent    1~2 分钟后出现在服务器列表</span></code></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- CTA band -->
+    <section class="section section-tight">
+      <div class="container">
+        <div class="cta-band reveal">
+          <div>
+            <h2>把第一台服务器，交给狐獴。</h2>
+            <p>从一台机器开始，按自己的节奏扩展到整个集群。项目以 Apache License 2.0 开源，欢迎试用、部署与参与共建。</p>
+          </div>
+          <div class="cta-actions">
+            <a class="btn btn-light" href="https://github.com/xuey490/Meerkat" target="_blank" rel="noopener noreferrer">查看 GitHub</a>
+            <a class="btn btn-outline-light" href="deploy.html">开始部署</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="index.html" aria-label="Meerkat 首页">
+            <img src="assets/img/favicon.svg" alt="" width="38" height="38">
+            <span class="brand-text"><strong>Meerkat</strong><small>服务器集群监控平台</small></span>
+          </a>
+          <p>像狐獴一样站岗，让服务器集群的异常更早被看见。开源、可私有化部署的实时监控与安全运维平台。</p>
+        </div>
+        <div class="footer-col">
+          <h4>产品</h4>
+          <a href="index.html">首页</a>
+          <a href="intro.html">产品介绍</a>
+          <a href="deploy.html">部署指南</a>
+          <a href="docs.html">简易文档</a>
+        </div>
+        <div class="footer-col">
+          <h4>资源</h4>
+          <a href="https://github.com/xuey490/Meerkat" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
+          <a href="https://gitee.com/fsscms/Meerkat" target="_blank" rel="noopener noreferrer">Gitee 镜像</a>
+          <a href="https://github.com/xuey490/Meerkat/blob/main/README.md" target="_blank" rel="noopener noreferrer">完整 README</a>
+        </div>
+        <div class="footer-col">
+          <h4>社区</h4>
+          <a href="https://github.com/xuey490/Meerkat/issues" target="_blank" rel="noopener noreferrer">问题反馈</a>
+          <a href="https://github.com/xuey490/Meerkat/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Apache-2.0 许可证</a>
+          <a href="https://monitor.phpframe.org/" target="_blank" rel="noopener noreferrer">在线演示</a>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© <span data-year>2026</span> Meerkat Monitor · 以 Apache License 2.0 开源</span>
+        <span>截图取自本地演示环境，数据仅作示例。</span>
+      </div>
+    </div>
+  </footer>
+
+  <button class="back-to-top" type="button" aria-label="回到顶部" title="回到顶部">
+    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 15.5V4.5M5 9.5l5-5 5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+
+  <script src="assets/js/main.js" defer></script>
+</body>
+</html>
