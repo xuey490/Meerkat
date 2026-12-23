@@ -153,6 +153,9 @@ func New(cfg Config) (*App, error) {
 		app.Close()
 		return nil, err
 	}
+	// 历史回退密钥加密的凭据迁移到当前主密钥：必须在各表迁移之后、jobSvc.Start 之前，
+	// 否则启动即触发的 AI 巡检 / 告警分析会因取不到服务商 API Key 而失败。
+	app.rewrapLegacyCredentials()
 	if err := app.jobSvc.Start(); err != nil {
 		app.Close()
 		return nil, err
@@ -386,15 +389,36 @@ func (a *App) setupSecurityAndAI() error {
 		return err
 	}
 	// 主机安全中心：表建在监控库，后台巡检循环随 RunSecurityLoop 启动。
+	// OnSignal 把中心本机的 FIM 变更与威胁发现接进事件中心（对齐 OpsMini
+	// SecurityMonitor → sentinel 的接线）；闭包在信号发生时才解引用
+	// a.eventCenter，装配顺序无要求。
 	a.securitySvc = securitysvc.New(a.monitorDB, securitysvc.Options{
 		PanelPort: panelPortFromAddr(cfg.HTTPAddress),
 		DataDir:   cfg.ReportsDir,
+		OnSignal: func(sig securitysvc.SecuritySignal) {
+			if a.eventCenter == nil {
+				return
+			}
+			a.eventCenter.Publish(eventcenter.Signal{
+				Kind:        sig.Kind,
+				Source:      sig.Source,
+				Subject:     sig.Subject,
+				Family:      eventcenter.FamilySecurity,
+				Fingerprint: sig.Fingerprint,
+				Severity:    sig.Severity,
+				Message:     sig.Message,
+				Evidence:    sig.Evidence,
+				Tags:        "source:" + sig.Source + ",scenario:host-security",
+				AgentName:   "本机",
+				ObservedAt:  time.Now(),
+			})
+		},
 	})
 	if err := a.securitySvc.Migrate(); err != nil {
 		return err
 	}
 	// 远程扫描触发客户端（未配置 collector.admin_url 时为 nil，端点明确提示）。
-	a.scanTrigger = newScanTrigger(cfg.Collector.AdminURL, cfg.Collector.InsecureTLS, cfg.Collector.TimeoutSeconds)
+	a.scanTrigger = newScanTrigger(cfg.Collector.AdminURL, cfg.Collector.AdminToken, cfg.Collector.InsecureTLS, cfg.Collector.TimeoutSeconds)
 	// AI 报告归档目录。
 	a.aiSvc.SetReportsDir(cfg.ReportsDir)
 	// AI 巡检任务运行器：job 服务经闭包调用 AI 无人值守巡检（批次 1c）。
@@ -410,6 +434,9 @@ func (a *App) setupSecurityAndAI() error {
 		},
 		AgentsSecurity: func() (string, error) {
 			return a.securitySvc.AgentsSecuritySummary(context.Background())
+		},
+		AgentSecurity: func(agentID string) (string, error) {
+			return a.securitySvc.AgentSecurityMarkdown(context.Background(), agentID)
 		},
 		DesktopScreenshot: func(sessionID uint) ([]byte, int, int, error) {
 			session, ok := a.remote.VNCSessionByID(sessionID)
@@ -486,6 +513,42 @@ func (a *App) setupEventCenter(sshHostPins *remote.SSHHostPins) error {
 		return err
 	}
 	a.eventCenter.SyncEngineSettings()
+	// 事件中心通知：等待人工确认 / 处置完成时广播到全部启用的通知渠道
+	//（面板渠道始终可见；外部渠道按「告警通知」页已启用的配置发送）。
+	if a.alertNotify != nil && a.eventCenter.Engine != nil {
+		a.eventCenter.Engine.Notify = func(inc eventcenter.Incident, text string) {
+			level := "warning"
+			if inc.Severity == eventcenter.SeverityCritical {
+				level = "critical"
+			}
+			host := inc.AgentName
+			if host == "" {
+				host = inc.AgentID
+			}
+			a.alertNotify.Broadcast(resourcealert.NotifyMessage{
+				Level: level,
+				Event: "eventcenter",
+				Title: "自主处置：" + inc.Title,
+				Body:  text,
+				Text:  text,
+				Agent: host,
+			})
+		}
+	}
+	if a.eventCenter.Camp != nil && a.alertNotify != nil {
+		a.eventCenter.Camp.Notify = func(camp eventcenter.Campaign, incidents []eventcenter.Incident) {
+			a.alertNotify.Broadcast(resourcealert.NotifyMessage{
+				Level: "critical",
+				Event: "eventcenter",
+				Title: "疑似攻击链：" + camp.Title,
+				Body:  camp.Narrative,
+				Text:  camp.Narrative,
+			})
+		}
+	}
+	// 自主处置 Runner：事件按策略唤醒 AI Agent（shadow 调查 / assist 挂起 /
+	// auto 白名单自动），运行产物归档 HTML 报告并写回事件（report_rel）。
+	a.wireEventRunner()
 	return nil
 }
 
@@ -499,7 +562,7 @@ func (a *App) setupChangeTracking() error {
 	// 变更感知：事实层建在监控库（与告警、事件中心同库，便于一次查询拿到
 	// 「变更 → 复核 → 关联事件」）。7+1 张 change_* 表由 Migrate 幂等创建。
 	var restoreRemote func(change.RestoreSpec, change.ChangeEvent, change.ChangeSnapshot) (change.RestoreResult, error)
-	if restorer := newChangeRestorePusher(cfg.Collector.AdminURL, cfg.Collector.InsecureTLS, cfg.Collector.TimeoutSeconds); restorer != nil {
+	if restorer := newChangeRestorePusher(cfg.Collector.AdminURL, cfg.Collector.AdminToken, cfg.Collector.InsecureTLS, cfg.Collector.TimeoutSeconds); restorer != nil {
 		restoreRemote = restorer.Restore
 	}
 	changeSvc, err := change.New(a.monitorDB, change.Options{
@@ -519,7 +582,7 @@ func (a *App) setupChangeTracking() error {
 		return err
 	}
 	a.changeSvc = changeSvc
-	if pusher := newChangeSettingsPusher(cfg.Collector.AdminURL, cfg.Collector.InsecureTLS, cfg.Collector.TimeoutSeconds, a.monitorDB); pusher != nil {
+	if pusher := newChangeSettingsPusher(cfg.Collector.AdminURL, cfg.Collector.AdminToken, cfg.Collector.InsecureTLS, cfg.Collector.TimeoutSeconds, a.monitorDB); pusher != nil {
 		a.pushChangeSettings = pusher.Push
 	}
 	// 订阅事件中心的感知队列：变更信号在读干时分发一份给事实层。
@@ -789,15 +852,8 @@ func (a *App) newRouter() *gin.Engine {
 		Width:   a.cfg.Captcha.Width,
 		Height:  a.cfg.Captcha.Height,
 	})
-	// 对外 MCP 端点处理器（Bearer Token 自鉴权；未启用时是恒 403 的占位处理器）。
-	// newRouter 无错误返回路径：构建失败降级为不可用处理器并告警，不阻断启动。
-	mcpHandler, mcpErr := a.aiSvc.GetMCPHandler()
-	if mcpErr != nil {
-		slog.Warn("装配 MCP 端点失败，已降级为不可用", "err", mcpErr)
-		mcpHandler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			http.Error(w, "Meerkat MCP server unavailable", http.StatusServiceUnavailable)
-		})
-	}
+	// 对外 MCP 端点处理器：动态按当前设置取用，配置保存后无需重启即生效。
+	mcpHandler := a.aiSvc.MCPHTTPHandler()
 	return apiRouter.New(apiRouter.Deps{
 		Protection: middleware.ProtectionConfig{
 			Enabled:           a.cfg.Protection.Enabled,
@@ -824,7 +880,7 @@ func (a *App) newRouter() *gin.Engine {
 		Online:           v1.NewOnlineAPI(onlineService),
 		UploadDir:        a.cfg.Upload.Dir,
 		UploadURLPrefix:  a.cfg.Upload.URLPrefix,
-		Monitor:          v1.NewMonitorAPI(a.monitor, a.events).WithAgentPurger(a.PurgeAgent),
+		Monitor:          v1.NewMonitorAPI(a.monitor, a.events).WithAgentPurger(a.PurgeAgent).WithDocker(a.remote),
 		Remote:           v1.NewRemoteAPI(a.remote),
 		Batch:            v1.NewBatchAPI(a.batch),
 		AlertRules:       v1.NewAlertRuleAPI(a.resourceAlert).WithNotify(a.alertNotify),

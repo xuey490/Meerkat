@@ -272,6 +272,8 @@ func changeDataRoot(cfg Config) string {
 type changeSettingsPusher struct {
 	// adminURL Collector 管理 API 地址（cfg.Collector.AdminURL）。
 	adminURL string
+	// adminToken 管理 API 访问令牌（X-Collector-Token）；空串表示不带。
+	adminToken string
 	// client HTTP 客户端。
 	client *http.Client
 	// db 监控库（列 Agent 用）。
@@ -288,7 +290,7 @@ type changeSettingsPusher struct {
 //
 // 返回 Returns:
 //   - pusher (*changeSettingsPusher): 下发器；未配置时返回 nil。
-func newChangeSettingsPusher(adminURL string, insecureTLS bool, timeoutSeconds int, db *gorm.DB) *changeSettingsPusher {
+func newChangeSettingsPusher(adminURL, adminToken string, insecureTLS bool, timeoutSeconds int, db *gorm.DB) *changeSettingsPusher {
 	if strings.TrimSpace(adminURL) == "" {
 		return nil
 	}
@@ -300,7 +302,7 @@ func newChangeSettingsPusher(adminURL string, insecureTLS bool, timeoutSeconds i
 	if insecureTLS {
 		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
 	}
-	return &changeSettingsPusher{adminURL: strings.TrimRight(adminURL, "/"), client: client, db: db}
+	return &changeSettingsPusher{adminURL: strings.TrimRight(adminURL, "/"), adminToken: adminToken, client: client, db: db}
 }
 
 // pushPayload 是下发给 Collector 的 JSON 体（字段名对齐 proto 的 json tag）。
@@ -353,6 +355,9 @@ func (p *changeSettingsPusher) Push(agentID string, settings change.Settings) (i
 			continue
 		}
 		req.Header.Set("Content-Type", "application/json")
+		if p.adminToken != "" {
+			req.Header.Set("X-Collector-Token", p.adminToken)
+		}
 		resp, doErr := p.client.Do(req)
 		if doErr != nil {
 			failed++
@@ -510,9 +515,58 @@ func (f *changeIncidentFinder) IncidentIDs(events []change.ChangeEvent) map[stri
 		}
 	}
 	ids := make(map[string]string, len(events))
+	missingByAgent := make(map[string]map[string][]string, 4)
 	for _, event := range events {
 		if incidentID, ok := lookup[event.AgentID+"|"+event.ObjectKey]; ok {
 			ids[event.ID] = incidentID
+			continue
+		}
+		if event.ObjectKey == "" || event.AgentID == "" {
+			continue
+		}
+		if missingByAgent[event.AgentID] == nil {
+			missingByAgent[event.AgentID] = map[string][]string{}
+		}
+		missingByAgent[event.AgentID][event.ObjectKey] = append(missingByAgent[event.AgentID][event.ObjectKey], event.ID)
+	}
+	// 兜底（对齐 OpsMini）：ec_signals 会按保留期清理，变更→事件的指针随信号
+	// 一起消失；但事件本身还在（ec_incidents.group_key = "change|"+object），
+	// 按 agent + subject 取同对象最近一条变更事件补回，避免保留期过后列表里
+	// 「分析中/已分析/攻击链」标记集体消失。
+	for agentID, byObject := range missingByAgent {
+		if len(byObject) == 0 {
+			continue
+		}
+		subjects := make([]string, 0, len(byObject))
+		for subject := range byObject {
+			subjects = append(subjects, subject)
+		}
+		type incRow struct {
+			ID      string
+			Subject string
+		}
+		rows := make([]incRow, 0, len(subjects))
+		if err := f.db.Table("ec_incidents").
+			Select("id, subject").
+			Where("agent_id = ? AND family = ? AND subject IN ?", agentID, "change", subjects).
+			Order("last_seen DESC").
+			Scan(&rows).Error; err != nil {
+			continue
+		}
+		latest := make(map[string]string, len(rows))
+		for _, row := range rows {
+			if _, exists := latest[row.Subject]; !exists {
+				latest[row.Subject] = row.ID
+			}
+		}
+		for subject, changeIDs := range byObject {
+			incidentID, ok := latest[subject]
+			if !ok {
+				continue
+			}
+			for _, changeID := range changeIDs {
+				ids[changeID] = incidentID
+			}
 		}
 	}
 	return ids
@@ -639,11 +693,13 @@ func (f *changeIncidentFinder) IncidentRef(incidentID string) (change.IncidentRe
 // changeRestorePusher 把回滚请求经 Collector 管理 API 下发给目标 Agent 并等待回执。
 type changeRestorePusher struct {
 	adminURL string
-	client   *http.Client
+	// adminToken 管理 API 访问令牌（X-Collector-Token）；空串表示不带。
+	adminToken string
+	client     *http.Client
 }
 
 // newChangeRestorePusher 创建远端回滚执行器（adminURL 为空返回 nil）。
-func newChangeRestorePusher(adminURL string, insecureTLS bool, timeoutSeconds int) *changeRestorePusher {
+func newChangeRestorePusher(adminURL, adminToken string, insecureTLS bool, timeoutSeconds int) *changeRestorePusher {
 	if strings.TrimSpace(adminURL) == "" {
 		return nil
 	}
@@ -655,7 +711,7 @@ func newChangeRestorePusher(adminURL string, insecureTLS bool, timeoutSeconds in
 	if insecureTLS {
 		client.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
 	}
-	return &changeRestorePusher{adminURL: strings.TrimRight(adminURL, "/"), client: client}
+	return &changeRestorePusher{adminURL: strings.TrimRight(adminURL, "/"), adminToken: adminToken, client: client}
 }
 
 // Restore 经 Collector 下发 ChangeRestoreRequest 并解析 Agent 回执。
@@ -675,6 +731,9 @@ func (p *changeRestorePusher) Restore(spec change.RestoreSpec, event change.Chan
 		return change.RestoreResult{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if p.adminToken != "" {
+		req.Header.Set("X-Collector-Token", p.adminToken)
+	}
 	resp, err := p.client.Do(req)
 	if err != nil {
 		return change.RestoreResult{}, fmt.Errorf("回滚指令下发失败：%v", err)
