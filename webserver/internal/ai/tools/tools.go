@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/company/monitor-webserver/internal/ai/llm"
 )
@@ -180,7 +181,10 @@ var DesktopSpecs = []Spec{
 type Handler func(ctx context.Context, args json.RawMessage) (string, []llm.Image, error)
 
 // Registry 把工具定义与处理函数绑定在一起。
+// Registry 可被多个 goroutine 并发读写（外部 MCP 服务的后台对账会动态增删工具，
+// 同时对话/无人值守运行读取并合并工具表），因此所有方法内部加锁，调用方无需再加锁。
 type Registry struct {
+	mu       sync.RWMutex
 	specs    []Spec
 	handlers map[string]Handler
 }
@@ -190,8 +194,10 @@ func NewRegistry() *Registry {
 	return &Registry{handlers: map[string]Handler{}}
 }
 
-// Register 注册一个工具（同名覆盖）。
+// Register 注册一个工具（同名覆盖）。并发安全。
 func (r *Registry) Register(spec Spec, handler Handler) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	found := false
 	for i := range r.specs {
 		if r.specs[i].Name == spec.Name {
@@ -206,8 +212,10 @@ func (r *Registry) Register(spec Spec, handler Handler) {
 	r.handlers[spec.Name] = handler
 }
 
-// Remove 按名移除工具及其处理函数（外部 MCP 服务断开时使用）。
+// Remove 按名移除工具及其处理函数（外部 MCP 服务断开时使用）。并发安全。
 func (r *Registry) Remove(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	for i := range r.specs {
 		if r.specs[i].Name == name {
 			r.specs = append(r.specs[:i], r.specs[i+1:]...)
@@ -217,13 +225,22 @@ func (r *Registry) Remove(name string) {
 	delete(r.handlers, name)
 }
 
-// MergeFrom 把 other 的全部工具合并进当前注册表（同名覆盖）。
+// MergeFrom 把 other 的全部工具合并进当前注册表（同名覆盖）。并发安全：
+// 先快照 other 再逐个注册，避免持有两把锁或迭代时被并发修改。
 func (r *Registry) MergeFrom(other *Registry) {
-	if other == nil {
+	if other == nil || other == r {
 		return
 	}
-	for _, spec := range other.specs {
-		handler, ok := other.handlers[spec.Name]
+	other.mu.RLock()
+	specs := make([]Spec, len(other.specs))
+	copy(specs, other.specs)
+	handlers := make(map[string]Handler, len(other.handlers))
+	for name, handler := range other.handlers {
+		handlers[name] = handler
+	}
+	other.mu.RUnlock()
+	for _, spec := range specs {
+		handler, ok := handlers[spec.Name]
 		if !ok {
 			continue
 		}
@@ -231,18 +248,26 @@ func (r *Registry) MergeFrom(other *Registry) {
 	}
 }
 
-// Clone 返回一份深拷贝（运行期各自持有，互不影响注册/移除）。
+// Clone 返回一份深拷贝（运行期各自持有，互不影响注册/移除）。并发安全。
 func (r *Registry) Clone() *Registry {
 	out := NewRegistry()
 	out.MergeFrom(r)
 	return out
 }
 
-// Specs 返回全部工具定义（发给模型）。
-func (r *Registry) Specs() []Spec { return r.specs }
+// Specs 返回全部工具定义的副本（发给模型）；返回值可被调用方安全修改。并发安全。
+func (r *Registry) Specs() []Spec {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]Spec, len(r.specs))
+	copy(out, r.specs)
+	return out
+}
 
-// Get 取一个工具定义。
+// Get 取一个工具定义。并发安全。
 func (r *Registry) Get(name string) (Spec, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	for _, s := range r.specs {
 		if s.Name == name {
 			return s, true
@@ -251,9 +276,12 @@ func (r *Registry) Get(name string) (Spec, bool) {
 	return Spec{}, false
 }
 
-// Call 调用已注册的工具；未知工具返回 ok=false。
+// Call 调用已注册的工具；未知工具返回 ok=false。并发安全：取到 handler 后
+// 释放读锁再执行，避免慢工具阻塞注册表的其他读写。
 func (r *Registry) Call(ctx context.Context, name string, args json.RawMessage) (result string, images []llm.Image, ok bool, err error) {
+	r.mu.RLock()
 	handler, found := r.handlers[name]
+	r.mu.RUnlock()
 	if !found {
 		return "", nil, false, nil
 	}
@@ -261,8 +289,10 @@ func (r *Registry) Call(ctx context.Context, name string, args json.RawMessage) 
 	return result, images, true, err
 }
 
-// Has 判断工具是否已注册。
+// Has 判断工具是否已注册。并发安全。
 func (r *Registry) Has(name string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	_, ok := r.handlers[name]
 	return ok
 }
@@ -287,6 +317,35 @@ func ArgInt(args json.RawMessage, key string, fallback int) int {
 		return int(value)
 	}
 	return fallback
+}
+
+// ArgStringSlice 提取字符串数组参数；解析失败返回空切片。
+func ArgStringSlice(args json.RawMessage, key string) []string {
+	var m map[string]any
+	if err := json.Unmarshal(args, &m); err != nil {
+		return []string{}
+	}
+	raw, ok := m[key].([]any)
+	if !ok {
+		return []string{}
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+			out = append(out, strings.TrimSpace(s))
+		}
+	}
+	return out
+}
+
+// HasJSONKey 判断参数 JSON 中是否存在指定键。
+func HasJSONKey(args json.RawMessage, key string) bool {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(args, &m); err != nil {
+		return false
+	}
+	_, ok := m[key]
+	return ok
 }
 
 // ArgBool 提取布尔参数。

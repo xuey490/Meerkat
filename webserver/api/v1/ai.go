@@ -70,6 +70,9 @@ func (h *AiAPI) Register(group *gin.RouterGroup, guard Guard) {
 	group.PUT("/ai/mcp/:id", guard("ai:mcp:manage"), h.UpdateMCPServer)
 	group.DELETE("/ai/mcp/:id", guard("ai:mcp:manage"), h.DeleteMCPServer)
 	group.GET("/ai/mcp/status", guard("ai:mcp:manage"), h.MCPStatuses)
+	group.GET("/ai/mcp/calls", guard("ai:mcp:manage"), h.ListMCPCalls)
+	group.GET("/ai/mcp/approvals", guard("ai:mcp:manage"), h.ListMCPApprovals)
+	group.POST("/ai/mcp/approvals/:id", guard("ai:mcp:manage"), h.DecideMCPApproval)
 	// 归档报告：列表 / 打开 / 下载。
 	group.GET("/ai/reports", guard("ai:provider:list"), h.ListReports)
 	group.GET("/ai/reports/view", guard("ai:provider:list"), h.ViewReport)

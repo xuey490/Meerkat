@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/company/monitor-webserver/internal/ai/llm"
 	"gorm.io/gorm"
 )
 
@@ -41,6 +42,19 @@ func (s *Service) ClearChatHistory(tx *gorm.DB, sessionKey string) (int64, error
 		query = tx.Where("session_key = ?", sessionKey)
 	}
 	result := query.Delete(&ChatMessage{})
+	// 内存里的会话用量累计同步归零（清了历史，「会话已上报」从新算起）。
+	s.mu.Lock()
+	orch := s.chat
+	s.mu.Unlock()
+	if orch != nil {
+		if sessionKey != "" {
+			orch.resetSessionUsage(sessionKey)
+		} else {
+			orch.mu.Lock()
+			orch.sessionUsage = map[string]llm.Usage{}
+			orch.mu.Unlock()
+		}
+	}
 	return result.RowsAffected, result.Error
 }
 

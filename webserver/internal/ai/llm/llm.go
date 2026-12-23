@@ -233,6 +233,17 @@ func (e *HTTPError) Error() string {
 	return "llm: HTTP " + e.Status + ": " + e.Body
 }
 
+// ErrStreamStalled is the sentinel carried by every stall error: the provider
+// delivered nothing for the whole IdleTimeout. A caller can tell a stall from any
+// other failure with errors.Is, to decide whether sending the same request again
+// is worth a try.
+var ErrStreamStalled = errors.New("llm: the stream stalled")
+
+// ErrStreamIncomplete is the sentinel carried by every premature-end error: the
+// connection closed before the provider finished the message. Like a stall it
+// usually clears on its own, so callers treat it the same way when retrying.
+var ErrStreamIncomplete = errors.New("llm: stream ended before completion")
+
 const (
 	defaultMaxResponse = 16 << 20
 	defaultIdle        = 2 * time.Minute

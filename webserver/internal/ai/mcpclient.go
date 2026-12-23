@@ -481,10 +481,15 @@ func (m *MCPClientManager) registerToolsLocked(serverID uint, cfg MCPServer, def
 		}, func(ctx context.Context, args json.RawMessage) (string, []llm.Image, error) {
 			text, isErr, err := session.callTool(ctx, def.Name, args)
 			if err != nil {
-				if isErr {
-					return "错误：" + err.Error(), nil, nil
-				}
 				return "", nil, err
+			}
+			// 远端工具以 isError=true 返回业务失败时转为 error，让上层正确标记
+			// IsError 并触发错误文案与重试判断，而不是当成功结果喂给模型。
+			if isErr {
+				if strings.TrimSpace(text) == "" {
+					text = "远程工具返回错误"
+				}
+				return "", nil, errors.New(text)
 			}
 			return text, nil, nil
 		})

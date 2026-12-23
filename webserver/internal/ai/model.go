@@ -216,7 +216,47 @@ func ValidateProvider(p *Provider) string {
 	return ""
 }
 
+// AINote 对应 sa_ai_notes 表：平台 AI 笔记库（对齐 Motty note_query/note_edit）。
+type AINote struct {
+	// ID 主键。
+	ID string `gorm:"column:id;primaryKey;size:64" json:"id"`
+	// Title 标题。
+	Title string `gorm:"column:title;size:255;not null" json:"title"`
+	// Body 正文（Markdown 文本）。
+	Body string `gorm:"column:body;type:text" json:"body"`
+	// Tags 标签列表（JSON 数组文本）。
+	Tags string `gorm:"column:tags;type:text" json:"tags"`
+	// Folder 所属文件夹（空表示根）。
+	Folder string `gorm:"column:folder;size:255;not null;default:'';index" json:"folder"`
+	// HostIDs 关联的主机标识列表（JSON 数组文本）。
+	HostIDs string `gorm:"column:host_ids;type:text" json:"hostIds"`
+	// Version 版本号（乐观锁，每次修改 +1）。
+	Version int `gorm:"column:version;not null;default:1" json:"version"`
+	// CreatedAt 创建时间。
+	CreatedAt time.Time `gorm:"column:create_time" json:"createdAt"`
+	// UpdatedAt 更新时间。
+	UpdatedAt time.Time `gorm:"column:update_time" json:"updatedAt"`
+}
+
+// TableName 返回 sa_ai_notes 表名。
+func (AINote) TableName() string { return "sa_ai_notes" }
+
+// AINoteFolder 对应 sa_ai_note_folders 表：笔记文件夹（支持空文件夹）。
+type AINoteFolder struct {
+	// Name 文件夹名称（主键）。
+	Name string `gorm:"column:name;primaryKey;size:255" json:"name"`
+	// CreatedAt 创建时间。
+	CreatedAt time.Time `gorm:"column:create_time" json:"createdAt"`
+}
+
+// TableName 返回 sa_ai_note_folders 表名。
+func (AINoteFolder) TableName() string { return "sa_ai_note_folders" }
+
 // ensureSchema 供 Service.Migrate 使用：建表（幂等）。
 func ensureSchema(db *gorm.DB) error {
-	return db.AutoMigrate(&Provider{}, &Model{}, &Setting{}, &ChatMessage{}, &Approval{}, &MCPServer{}, &AnalysisReport{})
+	return db.AutoMigrate(
+		&Provider{}, &Model{}, &Setting{}, &ChatMessage{}, &Approval{},
+		&MCPServer{}, &AnalysisReport{}, &MCPCall{}, &MCPHostGrant{},
+		&AINote{}, &AINoteFolder{},
+	)
 }

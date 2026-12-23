@@ -293,7 +293,7 @@ func consolePromptOf(text string) string {
 	return last
 }
 
-// hostResources 查询平台时序库中该服务器近 N 分钟的 CPU / 内存指标。
+// hostResources 查询平台时序库中该服务器近 N 分钟的 CPU / 内存 / 磁盘 / 负载指标。
 func (h *chatHandlers) hostResources(agentID string, minutes int) (string, []llm.Image, error) {
 	monitorSvc := h.orch.deps.Monitor
 	if monitorSvc == nil {
@@ -308,12 +308,14 @@ func (h *chatHandlers) hostResources(agentID string, minutes int) (string, []llm
 		name   string
 		fields string
 	}{
-		{"CPU", "usage_active"},
+		// CPU 取 usage_idle 再换算成整机使用率（见 monitor.CPUUsagePoints）：Telegraf 的
+		// cpu 插件不产出 usage_active，按它查会让每台在线主机的 CPU 都是「暂无数据」。
+		{"CPU", "usage_idle"},
 		{"内存", "used_percent"},
 		{"磁盘", "used_percent"},
 		{"负载", "load1,load5,load15"},
 	}
-	b.WriteString(fmt.Sprintf("服务器 %s 最近 %d 分钟指标：\n", agentID, minutes))
+	b.WriteString(fmt.Sprintf("服务器 %s 最近 %d 分钟指标（时间为本地时间）：\n", agentID, minutes))
 	for _, q := range queries {
 		points, err := monitorSvc.Metrics(monitor.MetricQuery{
 			Measurement: measurementFor(q.name),
@@ -324,7 +326,15 @@ func (h *chatHandlers) hostResources(agentID string, minutes int) (string, []llm
 			Aggregate:   "mean",
 			Limit:       60,
 		})
-		if err != nil || len(points) == 0 {
+		if err != nil {
+			// 查询出错与「没有数据」是两回事：混为一谈会让模型把时序库故障当成指标缺失。
+			fmt.Fprintf(&b, "- %s：查询失败（%v）\n", q.name, err)
+			continue
+		}
+		if q.name == "CPU" {
+			points = monitor.CPUUsagePoints(points)
+		}
+		if len(points) == 0 {
 			fmt.Fprintf(&b, "- %s：暂无数据\n", q.name)
 			continue
 		}
@@ -338,7 +348,7 @@ func (h *chatHandlers) hostResources(agentID string, minutes int) (string, []llm
 			if i > 0 {
 				b.WriteString("; ")
 			}
-			fmt.Fprintf(&b, "%s=%v(%s)", p.Field, p.Value, p.Time.Format("15:04"))
+			fmt.Fprintf(&b, "%s=%v(%s)", p.Field, p.Value, p.Time.Local().Format("15:04"))
 		}
 		b.WriteString("\n")
 	}

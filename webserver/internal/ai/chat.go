@@ -35,6 +35,8 @@ type ChatDeps struct {
 	SecurityStatus func() (string, error)
 	// AgentsSecurity 全部纳管主机的安全基线摘要（远程扫描结果，安全中心装配后注入）；nil 表示未装配。
 	AgentsSecurity func() (string, error)
+	// AgentSecurity 单台纳管主机最近一次基线扫描摘要；nil 表示未装配。
+	AgentSecurity func(agentID string) (string, error)
 	// DataDirs 平台数据目录集合（报告归档、备份、上传等，L3 护栏的
 	// 面板自保护规则用）；为空时跳过该组规则。
 	DataDirs []string
@@ -61,6 +63,44 @@ type chatOrchestrator struct {
 	deps ChatDeps
 	runs map[string]*ChatRun
 	seq  int
+	// sessionUsage 每个终端会话累计上报的模型用量（进程内存，清历史时归零）。
+	sessionUsage map[string]llm.Usage
+}
+
+// addSessionUsage 把一次运行的用量累加进会话累计。
+func (o *chatOrchestrator) addSessionUsage(key string, u llm.Usage) llm.Usage {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.sessionUsage == nil {
+		o.sessionUsage = map[string]llm.Usage{}
+	}
+	total := o.sessionUsage[key].Add(u)
+	o.sessionUsage[key] = total
+	return total
+}
+
+// resetSessionUsage 清空一个终端会话的累计用量（清除历史时调用）。
+func (o *chatOrchestrator) resetSessionUsage(key string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	delete(o.sessionUsage, key)
+}
+
+// sessionUsageOf 返回一个终端会话的累计用量（未累计过时为零值）。
+func (o *chatOrchestrator) sessionUsageOf(key string) llm.Usage {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.sessionUsage[key]
+}
+
+// usageInfo 把 llm.Usage 转成前端用量快照。
+func usageInfo(u llm.Usage, incomplete bool) *UsageInfo {
+	return &UsageInfo{
+		Input:      u.InputTokens,
+		Output:     u.OutputTokens,
+		CacheRead:  u.CacheReadTokens,
+		Incomplete: incomplete,
+	}
 }
 
 // ChatRun 是一次问答运行（SSE 流的载体）。
@@ -104,6 +144,17 @@ type approvalRequest struct {
 	Reasons []string `json:"reasons,omitempty"`
 }
 
+// UsageInfo 是推送给前端的用量快照（对齐 Motty 的运行状态行）。
+type UsageInfo struct {
+	// Input 输入 Token（含缓存部分）；Output 输出 Token。
+	Input  int `json:"input"`
+	Output int `json:"output"`
+	// CacheRead 服务商缓存命中的输入 Token（未报告时为 0）。
+	CacheRead int `json:"cacheRead,omitempty"`
+	// Incomplete 任一轮服务商未返回用量时为真（总额偏小）。
+	Incomplete bool `json:"incomplete,omitempty"`
+}
+
 // ChatEvent 是推送给前端的一条 SSE 事件（序列化为 data: {...}）。
 type ChatEvent struct {
 	Type       string           `json:"type"` // text / reasoning / tool_start / tool_done / approval_request / done / error
@@ -114,6 +165,11 @@ type ChatEvent struct {
 	Args       string           `json:"args,omitempty"`
 	IsError    bool             `json:"isError,omitempty"`
 	Request    *approvalRequest `json:"request,omitempty"`
+	// DurationMs 本次运行总耗时（done / error 终态帧携带）。
+	DurationMs int64      `json:"durationMs,omitempty"`
+	Usage      *UsageInfo `json:"usage,omitempty"`
+	// SessionUsage 该终端会话累计上报的 Token 用量（done / error 终态帧携带）。
+	SessionUsage *UsageInfo `json:"sessionUsage,omitempty"`
 }
 
 // Events 返回事件流（流结束时通道关闭）。
@@ -387,6 +443,9 @@ func (s *Service) buildChatContext(orch *chatOrchestrator, run *ChatRun, kind st
 			}
 		}
 	}
+	// SSH 探测工具会覆盖同名主机工具；其余主机工具（cron / 防火墙 / 隔离等）
+	// 默认打到当前会话主机，模型仍可显式传 agent_id 指向别的机器。
+	bindHostToolsContext(registry, run.AgentID)
 	return registry, ctx, nil
 }
 
@@ -479,6 +538,13 @@ func (s *Service) runChatAgent(orch *chatOrchestrator, run *ChatRun, agentCfg ag
 			SessionKey: sessionKey, AgentID: run.AgentID, Role: "user", Content: run.Question})
 	}
 
+	startedAt := time.Now()
+	var (
+		// finished 记录终态帧是否已发（Run 内部 emit 过 done/error 就不再补发）。
+		finished bool
+		// lastUsage 是最后一次带用量的终态事件快照（异常兜底帧用）。
+		lastUsage llm.Usage
+	)
 	emit := func(ev agent.Event) {
 		ce := ChatEvent{RunID: run.ID}
 		switch ev.Kind {
@@ -491,10 +557,17 @@ func (s *Service) runChatAgent(orch *chatOrchestrator, run *ChatRun, agentCfg ag
 		case agent.EventToolDone:
 			ce.Type, ce.ToolCallID, ce.Tool, ce.Text, ce.IsError =
 				"tool_done", ev.ToolCallID, ev.ToolName, ev.Text, ev.IsError
-		case agent.EventDone:
-			ce.Type = "done"
-		case agent.EventError:
-			ce.Type, ce.Text, ce.IsError = "error", ev.Text, true
+		case agent.EventDone, agent.EventError:
+			lastUsage = ev.Usage
+			ce.DurationMs = time.Since(startedAt).Milliseconds()
+			ce.Usage = usageInfo(ev.Usage, ev.UsageIncomplete)
+			ce.SessionUsage = usageInfo(orch.addSessionUsage(sessionKey, ev.Usage), false)
+			if ev.Kind == agent.EventDone {
+				ce.Type = "done"
+			} else {
+				ce.Type, ce.Text, ce.IsError = "error", ev.Text, true
+			}
+			finished = true
 		}
 		switch ce.Type {
 		case "done", "error":
@@ -519,10 +592,12 @@ func (s *Service) runChatAgent(orch *chatOrchestrator, run *ChatRun, agentCfg ag
 				SessionKey: sessionKey, AgentID: run.AgentID, Role: "assistant", Content: final.Text})
 		}
 	}
-	if err != nil && ctx.Err() == nil {
-		select {
-		case run.events <- ChatEvent{Type: "error", Text: err.Error(), IsError: true, RunID: run.ID}:
-		default:
+	if !finished && err != nil && ctx.Err() == nil {
+		// 兜底：Run 没发过终态事件（取消/内部早退）时补一条，前端状态行才有收尾。
+		run.events <- ChatEvent{Type: "error", Text: err.Error(), IsError: true, RunID: run.ID,
+			DurationMs:   time.Since(startedAt).Milliseconds(),
+			Usage:        usageInfo(lastUsage, true),
+			SessionUsage: usageInfo(orch.addSessionUsage(sessionKey, lastUsage), false),
 		}
 	}
 }
@@ -642,6 +717,7 @@ func systemPrompt(kind string, redact, godMode bool) string {
 	var b strings.Builder
 	b.WriteString("你是运维平台内嵌的终端 AI 助手，帮助运维人员排查和处理当前打开会话里的服务器或桌面问题。")
 	b.WriteString("回答用简体中文，简洁直接，给出可执行的命令时说明其作用。")
+	b.WriteString("不要在回答中使用 --- 、*** 等水平分隔线，步骤与步骤之间直接用换行或小标题衔接。")
 	if kind == "ssh" {
 		b.WriteString("你可以读取终端可见内容；代理模式下可以在用户的终端里执行命令——执行前先用 terminal_read 看清当前状态。")
 		b.WriteString("优先使用 host_resources 查看平台已采集的监控指标，而不是在目标机上重复执行采集命令。")
