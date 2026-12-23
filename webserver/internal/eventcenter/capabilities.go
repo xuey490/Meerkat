@@ -28,10 +28,10 @@ type Capability struct {
 
 // AgentCapability 是一台主机的感知能力快照。
 type AgentCapability struct {
-	AgentID      string       `json:"agentId"`
-	Hostname     string       `json:"hostname"`
-	OS           string       `json:"os"`
-	OnlineState  string       `json:"onlineState"`
+	AgentID     string `json:"agentId"`
+	Hostname    string `json:"hostname"`
+	OS          string `json:"os"`
+	OnlineState string `json:"onlineState"`
 	// Source 是能力表的来源：heartbeat（Agent 上报）/ platform（按平台推断）。
 	Source       string       `json:"source"`
 	Capabilities []Capability `json:"capabilities"`

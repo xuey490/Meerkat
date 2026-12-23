@@ -227,6 +227,8 @@ type IncidentDetail struct {
 	Campaign   *Campaign        `json:"campaign,omitempty"`
 	Quarantine []QuarantineItem `json:"quarantine"`
 	Blocks     []BlockedIP      `json:"blocks"`
+	// Pending 是挂起运行待确认的动作（status=awaiting_approval 时返回）。
+	Pending *PendingApproval `json:"pending,omitempty"`
 }
 
 // Incident 查询事件详情（关联信号、动作、运行记录、攻击链、隔离与封禁）。
@@ -245,6 +247,14 @@ func (s *Service) Incident(id string) (*IncidentDetail, error) {
 		var camp Campaign
 		if err := s.db.First(&camp, "id = ?", inc.CampaignID).Error; err == nil {
 			detail.Campaign = &camp
+		}
+	}
+	if inc.ApprovalID != "" && s.webDB != nil {
+		var pending PendingApproval
+		if err := s.webDB.Table("sa_ai_approvals").
+			Select("id, tool, command, summary, target, level, reasons_json, status, expires_at, create_time as created_at").
+			Where("id = ?", inc.ApprovalID).Limit(1).Scan(&pending).Error; err == nil && pending.ID != "" {
+			detail.Pending = &pending
 		}
 	}
 	return detail, nil
@@ -350,6 +360,47 @@ func (s *Service) Campaign(id string) (*Campaign, []Incident, error) {
 	return &camp, incs, nil
 }
 
+// CampaignSources 派生攻击链的「覆盖环节 → 来源场景」映射（对齐 OpsMini 的
+// sources 字段）：环节小标（如「持久化·变更」「外联控制·网络外联」）由成员
+// 事件的 family 动态聚合而来，不落库——变更并入是推断，来源随成员增减。
+//
+// 返回 Sources[campaignID][stage] = 去重后的 family 列表。
+//
+// 参数 Parameters:
+//   - ids ([]string): 攻击链 ID 列表；空返回空映射。
+//
+// 返回 Returns:
+//   - (map[string]map[string][]string): 两层映射。
+func (s *Service) CampaignSources(ids []string) map[string]map[string][]string {
+	out := map[string]map[string][]string{}
+	if len(ids) == 0 {
+		return out
+	}
+	var incs []Incident
+	if err := s.db.Where("campaign_id IN ?", ids).Find(&incs).Error; err != nil {
+		return out
+	}
+	for _, inc := range incs {
+		stage, ok := StageOfFamily(inc.Family)
+		if !ok {
+			// 变更类成员的环节固定 persistence（attachChange 的唯一放行阶段）。
+			if inc.Family == FamilyChange {
+				stage = "persistence"
+			} else {
+				continue
+			}
+		}
+		if out[inc.CampaignID] == nil {
+			out[inc.CampaignID] = map[string][]string{}
+		}
+		fams := out[inc.CampaignID][stage]
+		if !contains(fams, inc.Family) {
+			out[inc.CampaignID][stage] = append(fams, inc.Family)
+		}
+	}
+	return out
+}
+
 // --- 事件处置 ----------------------------------------------------------------
 
 // Ignore 人工忽略事件（记录操作人与备注，并给信号反馈表写一条误报）。
@@ -437,6 +488,22 @@ func (s *Service) recordAction(inc Incident, tool, args, risk, verdict, result, 
 		DurationMS: duration.Milliseconds(), Source: "eventcenter",
 		CreatedAt: time.Now(),
 	})
+}
+
+// RecordToolAction 记录一条处置动作审计（Runner 的响应工具直接走执行器、
+// 不经过 Do* 方法时使用，保证动作审计完整）。
+//
+// 参数 Parameters:
+//   - inc (Incident): 事件（空 ID 只记 AgentID）。
+//   - tool / args / risk (string): 工具名、参数摘要、风险档位。
+//   - ok (bool): 是否执行成功（失败记 deny 便于区分）。
+//   - result / operator (string): 结果摘要与操作者（Runner 场景为 ai-runner）。
+func (s *Service) RecordToolAction(inc Incident, tool, args, riskLevel string, ok bool, result, operator string) {
+	verdict := ActionConfirm
+	if !ok {
+		verdict = ActionDeny
+	}
+	s.recordAction(inc, tool, args, riskLevel, verdict, result, operator, true, 0)
 }
 
 // DoQuarantine 隔离目标主机上的一个文件（可还原）。

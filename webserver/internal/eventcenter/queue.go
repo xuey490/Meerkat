@@ -45,13 +45,17 @@ type PerceptionQueueRow struct {
 // TableName 返回队列表名。
 func (PerceptionQueueRow) TableName() string { return "ec_signal_queue" }
 
-// queueDrainInterval 是拉干队列的节奏（与告警信号源轮询同量级，感知信号不追求秒级实时）。
-const queueDrainInterval = 5 * time.Second
+// queueDrainInterval 是拉干队列的节奏。
+//
+// 对齐 OpsMini 的 2s 信号轮询：队列拉干是纯索引扫描 + 批量读写，2s 一轮的
+// 开销可忽略；更快拉干意味着感知信号从落库到进管线的平均延迟从 ~2.5s 降到 ~1s，
+// 端到端（Agent 采集 → 事件呈现）的「延迟感」显著缩小。
+const queueDrainInterval = 2 * time.Second
 
 // queueDrainBatch 是单轮拉干上限。
 const queueDrainBatch = 500
 
-// startQueueDrain 启动队列拉干循环（5s 一轮，读后删除）。
+// startQueueDrain 启动队列拉干循环（2s 一轮，读后删除）。
 func (s *Service) startQueueDrain(ctx context.Context) {
 	go func() {
 		t := time.NewTicker(queueDrainInterval)

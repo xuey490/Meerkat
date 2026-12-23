@@ -54,6 +54,15 @@ type Job struct {
 // TableName 返回 sa_job 表名。
 func (Job) TableName() string { return "sa_job" }
 
+// sa_job_log 两个文本列的字符宽度，与下方 gorm size 标签保持一致。
+// PostgreSQL 对超长值报 22001（value too long），写入前要按此限长，否则整条日志会丢。
+const (
+	// jobLogMessageMaxRunes job_message 的最大字符数。
+	jobLogMessageMaxRunes = 500
+	// jobLogExceptionMaxRunes exception_info 的最大字符数。
+	jobLogExceptionMaxRunes = 2000
+)
+
 // JobLog 对应 sa_job_log 表：任务执行日志。
 type JobLog struct {
 	// ID 主键（自增）。

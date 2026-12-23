@@ -2,6 +2,7 @@ package v1
 
 import (
 	"errors"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -54,6 +55,7 @@ func (h *EventCenterAPI) Register(group *gin.RouterGroup, guard Guard) {
 	freezePerm := guard(permEventCenterFreeze)
 
 	group.GET("/eventcenter/stats", view, h.Stats)
+	group.GET("/eventcenter/agent-home", view, h.AgentHome)
 	group.GET("/eventcenter/facets", view, h.Facets)
 	group.GET("/eventcenter/agents", view, h.AgentOptions)
 	group.GET("/eventcenter/capabilities", view, h.Capabilities)
@@ -65,10 +67,21 @@ func (h *EventCenterAPI) Register(group *gin.RouterGroup, guard Guard) {
 	group.GET("/eventcenter/incidents/:id", view, h.Incident)
 	group.DELETE("/eventcenter/incidents/:ids", del, h.DeleteIncidents)
 	group.GET("/eventcenter/incidents/:id/members", view, h.Members)
+	group.GET("/eventcenter/incidents/:id/report", view, h.IncidentReport)
+	group.POST("/eventcenter/incidents/:id/report", act, h.GenerateIncidentReport)
 	group.POST("/eventcenter/incidents/:id/ignore", act, h.Ignore)
 	group.POST("/eventcenter/incidents/:id/takeover", act, h.Takeover)
 	group.POST("/eventcenter/incidents/:id/feedback", act, h.Feedback)
 	group.POST("/eventcenter/incidents/:id/resolve", act, h.Resolve)
+	// 人工回滚本次处置的可逆动作（隔离还原/封禁解封/冻结恢复），逆序执行。
+	group.POST("/eventcenter/incidents/:id/rollback", act, h.Rollback)
+	// 审批挂起运行的待确认动作：approved=true 执行并续跑，false 拒绝并收尾。
+	group.POST("/eventcenter/incidents/:id/approve", act, h.Approve)
+	// 影子复核：手动触发一次 + 报表；token 配额读取/保存。
+	group.POST("/eventcenter/incidents/:id/shadow-review", act, h.ShadowReview)
+	group.GET("/eventcenter/shadow-report", view, h.ShadowReportHandler)
+	group.GET("/eventcenter/token-budget", view, h.TokenBudget)
+	group.PUT("/eventcenter/token-budget", config, h.UpdateTokenBudget)
 	// 处置动作：隔离 / 封禁 / 冻结 / 恢复，全部经 SSH 在目标主机执行并留痕。
 	group.POST("/eventcenter/incidents/:id/quarantine", quarantinePerm, h.Quarantine)
 	group.POST("/eventcenter/incidents/:id/block", blockPerm, h.BlockIP)
@@ -225,6 +238,16 @@ func (h *EventCenterAPI) AgentOptions(c *gin.Context) {
 	OK(c, gin.H{"list": rows})
 }
 
+// AgentHome 处理 GET /api/v1/eventcenter/agent-home：自主运行概览。
+func (h *EventCenterAPI) AgentHome(c *gin.Context) {
+	home, err := h.ec.AgentHome(strings.TrimSpace(c.Query("agentId")))
+	if err != nil {
+		Fail(c, err, "查询运行概览失败")
+		return
+	}
+	OK(c, home)
+}
+
 // Stats 处理 GET /api/v1/eventcenter/stats：看板 KPI。
 func (h *EventCenterAPI) Stats(c *gin.Context) {
 	st, err := h.ec.Stats(c.Query("agentId"))
@@ -311,6 +334,20 @@ func (h *EventCenterAPI) Incident(c *gin.Context) {
 		Fail(c, err, "查询事件详情失败")
 		return
 	}
+	// 攻击链环节 → 来源场景（详情弹窗的环节 chips 小标用）。
+	if detail.Incident.CampaignID != "" {
+		OK(c, gin.H{
+			"incident":        detail.Incident,
+			"signals":         detail.Signals,
+			"actions":         detail.Actions,
+			"runs":            detail.Runs,
+			"campaign":        detail.Campaign,
+			"quarantine":      detail.Quarantine,
+			"blocks":          detail.Blocks,
+			"campaignSources": h.ec.CampaignSources([]string{detail.Incident.CampaignID}),
+		})
+		return
+	}
 	OK(c, detail)
 }
 
@@ -390,6 +427,38 @@ func (h *EventCenterAPI) Resolve(c *gin.Context) {
 		return
 	}
 	OK(c, gin.H{"status": "resolved"})
+}
+
+// Rollback 处理 POST /api/v1/eventcenter/incidents/:id/rollback：人工回滚本次处置。
+func (h *EventCenterAPI) Rollback(c *gin.Context) {
+	report, err := h.ec.RollbackIncident(c.Param("id"), CurrentUser(c).Username)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			NotFound(c, "事件不存在")
+			return
+		}
+		Fail(c, err, "回滚处置失败")
+		return
+	}
+	OK(c, report)
+}
+
+// Approve 处理 POST /api/v1/eventcenter/incidents/:id/approve：审批待确认动作并续跑。
+func (h *EventCenterAPI) Approve(c *gin.Context) {
+	var req struct {
+		Approved bool `json:"approved"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	res, err := h.ec.ApproveIncident(c.Param("id"), req.Approved, CurrentUser(c).Username)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			NotFound(c, "事件不存在")
+			return
+		}
+		Fail(c, err, "审批续跑失败")
+		return
+	}
+	OK(c, res)
 }
 
 // Quarantine 处理 POST /api/v1/eventcenter/incidents/:id/quarantine：隔离文件。
@@ -558,7 +627,12 @@ func (h *EventCenterAPI) Campaigns(c *gin.Context) {
 		Fail(c, err, "查询攻击链失败")
 		return
 	}
-	OK(c, res)
+	ids := make([]string, 0, len(res.List))
+	for i := range res.List {
+		ids = append(ids, res.List[i].ID)
+	}
+	// sources：覆盖环节 → 来源场景（前端环节 chips 的小标，对齐 OpsMini）。
+	OK(c, gin.H{"list": res.List, "total": res.Total, "sources": h.ec.CampaignSources(ids)})
 }
 
 // Campaign 处理 GET /eventcenter/campaigns/:id：攻击链详情。
@@ -572,7 +646,11 @@ func (h *EventCenterAPI) Campaign(c *gin.Context) {
 		Fail(c, err, "查询攻击链详情失败")
 		return
 	}
-	OK(c, gin.H{"campaign": camp, "incidents": incs})
+	OK(c, gin.H{
+		"campaign":  camp,
+		"incidents": incs,
+		"sources":   h.ec.CampaignSources([]string{camp.ID}),
+	})
 }
 
 // Policies 处理 GET /eventcenter/policies：策略列表。
@@ -726,4 +804,99 @@ func (h *EventCenterAPI) Pause(c *gin.Context) {
 	_ = c.ShouldBindJSON(&req)
 	h.ec.Pause(req.Paused)
 	OK(c, gin.H{"paused": req.Paused})
+}
+
+// IncidentReport 处理 GET /eventcenter/incidents/:id/report：事件报告元信息。
+//
+// 返回归档报告的相对路径与打开/下载 URL（沿用 /ai/reports 的归档端点，
+// 前端以 fetch-blob 方式打开，不新增查询串鉴权面）。reportRel 为空表示
+// 尚未生成过报告（可调 POST 生成本端点的 POST 版本）。
+func (h *EventCenterAPI) IncidentReport(c *gin.Context) {
+	var inc eventcenter.Incident
+	if err := h.ec.DB().First(&inc, "id = ?", c.Param("id")).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			NotFound(c, "事件不存在")
+			return
+		}
+		Fail(c, err, "查询事件失败")
+		return
+	}
+	resp := gin.H{
+		"reportRel":   inc.ReportRel,
+		"sessionId":   inc.SessionID,
+		"viewUrl":     "",
+		"downloadUrl": "",
+	}
+	if inc.ReportRel != "" {
+		resp["viewUrl"] = "/api/v1/ai/reports/view?name=" + url.QueryEscape(inc.ReportRel)
+		resp["downloadUrl"] = "/api/v1/ai/reports/download?name=" + url.QueryEscape(inc.ReportRel)
+	}
+	OK(c, resp)
+}
+
+// GenerateIncidentReport 处理 POST /eventcenter/incidents/:id/report：手动生成报告。
+//
+// 对没有报告的事件补一次只读深度分析（shadow 语义，写审计与运行记录）；
+// 已有报告时为重新生成（覆盖事件上的路径引用，归档文件按时间戳并存）。
+func (h *EventCenterAPI) GenerateIncidentReport(c *gin.Context) {
+	run, err := h.ec.RunManualReport(c.Param("id"))
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			NotFound(c, "事件不存在")
+			return
+		}
+		Fail(c, err, "生成报告失败")
+		return
+	}
+	OK(c, gin.H{
+		"runId":     run.ID,
+		"status":    run.Status,
+		"sessionId": run.SessionID,
+		"summary":   run.Summary,
+		"reportRel": run.ReportRel,
+	})
+}
+
+// ShadowReview 处理 POST /eventcenter/incidents/:id/shadow-review：手动影子复核。
+func (h *EventCenterAPI) ShadowReview(c *gin.Context) {
+	review := h.ec.ReviewShadow(c.Param("id"))
+	if review == nil {
+		NotFound(c, "事件不存在")
+		return
+	}
+	OK(c, review)
+}
+
+// ShadowReport 处理 GET /eventcenter/shadow-report：影子复核结果列表 + 近 7 天判定计数。
+func (h *EventCenterAPI) ShadowReportHandler(c *gin.Context) {
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
+	rows, err := h.ec.ShadowReport(limit)
+	if err != nil {
+		Fail(c, err, "查询影子复核结果失败")
+		return
+	}
+	OK(c, gin.H{"list": rows, "stats": h.ec.ShadowStats7d()})
+}
+
+// TokenBudget 处理 GET /eventcenter/token-budget：自主处置 token 配额视图。
+func (h *EventCenterAPI) TokenBudget(c *gin.Context) {
+	OK(c, gin.H{
+		"dailyLimit": h.ec.TokenDailyLimit(),
+		"usedToday":  h.ec.TokenUsageToday(),
+	})
+}
+
+// UpdateTokenBudget 处理 PUT /eventcenter/token-budget：保存每日 token 配额。
+func (h *EventCenterAPI) UpdateTokenBudget(c *gin.Context) {
+	var req struct {
+		DailyLimit int `json:"dailyLimit"`
+	}
+	if !BindJSON(c, &req) {
+		return
+	}
+	if err := h.ec.SetTokenDailyLimit(req.DailyLimit); err != nil {
+		BadRequest(c, err.Error())
+		return
+	}
+	OK(c, gin.H{"dailyLimit": req.DailyLimit})
 }

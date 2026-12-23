@@ -7,6 +7,7 @@ package eventcenter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -29,7 +30,13 @@ type RunRequest struct {
 	AutoTools    []string
 	MaxSteps     int
 	MaxSeconds   int
-	Signals      []Signal
+	// MaxTokens 是本次运行的 token 预算（0 = Runner 默认值，对齐 OpsMini）。
+	MaxTokens int
+	Signals   []Signal
+	// Verify 是策略里的验证断言 JSON（运行结束后由引擎执行；空 = 不验证）。
+	Verify string
+	// NoAutoRollback 关闭验证失败后的自动回滚（默认回滚可逆动作）。
+	NoAutoRollback bool
 	// RelatedChanges 与本次事件时间上接近的变更摘要（仅元数据，不含正文）。
 	// 由引擎经 RelatedChanges 钩子注入（对齐 OpsMini 把相关变更 Brief 注入证据）。
 	RelatedChanges []string
@@ -42,6 +49,10 @@ type RunResult struct {
 	Steps     int
 	Tools     int
 	Writes    int
+	// Tokens 是本次运行消耗的 token 总量（输入+输出；未统计为 0）。
+	Tokens int
+	// ReportRel 是归档报告相对 reports_dir 的路径（自主运行产出时非空）。
+	ReportRel string
 	Skipped   []string
 	Error     string
 	// Suspended is true when the run stopped at a confirm-level action and is
@@ -57,6 +68,14 @@ type RunResult struct {
 	// failed" — a fresh install would otherwise turn every detected anomaly
 	// into a red failed incident.
 	NoRunner bool
+	// NoModel is true when the run could not start because no LLM provider is
+	// configured（对齐 OpsMini NoModel：不算失败，事件回 open 并给出指引）。
+	NoModel bool
+	// ActionChecks 记录验证断言的执行结果（JSON 文本；空 = 未验证）。
+	ActionChecks string
+	// SuspensionState 挂起时的续跑现场（JSON 文本；仅 Suspended=true 时有值）。
+	// 引擎把它落到 ec_suspensions，审批通过/拒绝后交回 Runner 续跑。
+	SuspensionState string
 }
 
 // Runner is implemented by the handling layer (AI agent, playbook executor…).
@@ -65,10 +84,29 @@ type Runner interface {
 	RunIncident(ctx context.Context, req RunRequest) (RunResult, error)
 }
 
+// ResumeRequest 是一次挂起运行的续跑请求（人工批准/拒绝待确认动作后）。
+type ResumeRequest struct {
+	RunRequest
+	// ApprovalID 待决定的审批记录 ID。
+	ApprovalID string
+	// Approved true=批准执行待确认动作；false=拒绝并取消。
+	Approved bool
+	// SuspensionState 挂起时保存的续跑现场（Runner 自定义格式）。
+	SuspensionState string
+}
+
+// ResumeRunner 是可选接口：支持在人工审批后续跑挂起运行的 Runner 实现它。
+type ResumeRunner interface {
+	ResumeIncident(ctx context.Context, req ResumeRequest) (RunResult, error)
+}
+
 // Engine matches incidents against policies and runs them one at a time.
 type Engine struct {
 	DB     *gorm.DB
 	Runner Runner
+	// Exec 处置执行通道（验证断言的 process_absent / disk_usage_lt 与回滚用）；
+	// nil 时这两类断言记为「无法验证」，不据此判失败。
+	Exec *SSHExecutor
 	// Learning 学习期：只记录信号与事件，不触发 Runner。
 	Learning bool
 
@@ -79,8 +117,13 @@ type Engine struct {
 	// DailyLimit caps how many runs a single policy may start per day (0 =
 	// unlimited). Counted from ec_runs, so it survives restarts.
 	DailyLimit int
+	// Paused 急停查询钩子（Service 注入）：急停期间的自动运行强制降级 shadow
+	//（对齐 OpsMini kill-switch：事件照常记录，但 Runner 不做任何写动作）。
+	Paused func() bool
 	// RelatedChanges 返回与事件相关的变更摘要（app 层注入；nil 表示不注入）。
 	RelatedChanges func(inc Incident) []string
+	// Notify 事件处置完成/挂起时的通知钩子（app 层注入通知服务；nil 表示不通知）。
+	Notify func(inc Incident, text string)
 
 	mu    sync.Mutex
 	sem   chan struct{}
@@ -108,6 +151,10 @@ func NewEngine(db *gorm.DB) *Engine {
 // --- policy storage ----------------------------------------------------------
 
 // SeedDefaults inserts the shipped policies when missing by name.
+// Existing default policies whose allow/deny/auto JSON is invalid (the old
+// string-concat bug produced `["read"],"block_ip"`) are repaired in place so
+// the runner whitelist starts working again without wiping admin edits that
+// already parse as JSON arrays.
 func (e *Engine) SeedDefaults() error {
 	if e.DB == nil {
 		return nil
@@ -115,16 +162,57 @@ func (e *Engine) SeedDefaults() error {
 	// Per-name, not "only when the table is empty": a new default policy must
 	// reach existing installations too.
 	for _, p := range defaultPolicies() {
-		var n int64
-		e.DB.Model(&TriggerPolicy{}).Where("name = ?", p.Name).Count(&n)
-		if n > 0 {
+		var existing TriggerPolicy
+		err := e.DB.Where("name = ?", p.Name).First(&existing).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if err := e.DB.Create(&p).Error; err != nil {
+				return err
+			}
 			continue
 		}
-		if err := e.DB.Create(&p).Error; err != nil {
+		if err != nil {
+			return err
+		}
+		updates := map[string]any{}
+		broken := !jsonToolArrayOK(existing.AllowTools) || !jsonToolArrayOK(existing.DenyTools) || !jsonToolArrayOK(existing.AutoTools)
+		if broken {
+			updates["allow_tools"] = p.AllowTools
+			updates["deny_tools"] = p.DenyTools
+			updates["auto_tools"] = p.AutoTools
+		} else if strings.Contains(p.AllowTools, `"dir_usage"`) && !strings.Contains(existing.AllowTools, `"dir_usage"`) {
+			// 旧默认白名单漏了 dir_usage；只补这一项，不覆盖管理员后来改过的清单。
+			var arr []string
+			if json.Unmarshal([]byte(existing.AllowTools), &arr) == nil {
+				arr = append(arr, "dir_usage")
+				if b, err := json.Marshal(arr); err == nil {
+					updates["allow_tools"] = string(b)
+				}
+			}
+		}
+		if existing.MaxTokens <= 0 && p.MaxTokens > 0 {
+			updates["max_tokens"] = p.MaxTokens
+		}
+		if strings.TrimSpace(existing.Verify) == "" && strings.TrimSpace(p.Verify) != "" {
+			updates["verify"] = p.Verify
+		}
+		if len(updates) == 0 {
+			continue
+		}
+		if err := e.DB.Model(&TriggerPolicy{}).Where("id = ?", existing.ID).Updates(updates).Error; err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// jsonToolArrayOK reports whether s is empty or a JSON array (policy tool lists).
+func jsonToolArrayOK(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return true
+	}
+	var arr []json.RawMessage
+	return json.Unmarshal([]byte(s), &arr) == nil
 }
 
 // List returns all policies.
@@ -239,9 +327,13 @@ func (e *Engine) Delete(id uint) error {
 }
 
 // knownFamilies are the scenario keys signal sources actually emit.
+//
+// 变更（change）与 Windows 关键文件完整性（file.integrity）虽不触发自主处置
+// 之外的写动作（引擎对 family=change 硬降级 shadow），但允许管理员为它们建
+// 自定义策略（如调整 prompt / 通知方式），因此同样列为可选场景。
 var knownFamilies = []string{
 	"webshell", familyAuthAnomaly, "proc.anomaly", "net.anomaly", familyLogGrowth, familyMetric,
-	FamilySecurity,
+	FamilySecurity, FamilyChange, "file.integrity",
 }
 
 // KnownFamilies returns the scenario keys a policy can target.
@@ -253,7 +345,7 @@ var ResponseTools = []string{
 	"freeze_process", "resume_process",
 	"block_ip", "unblock_ip",
 	"truncate_log",
-	"snapshot_path",
+	"snapshot_path", "restore_snapshot",
 }
 
 // ValidatePolicy rejects configurations that would silently do nothing.
@@ -462,19 +554,27 @@ func (e *Engine) run(inc Incident, p TriggerPolicy) {
 		mode = ModeAssist
 		slog.Info("eventcenter: incident is critical, downgrading auto to assist", "incident", inc.ID)
 	}
+	// 急停（kill-switch）：自动运行强制降级 shadow、清零写预算与自动工具——
+	// 对齐 OpsMini「急停后只观察不动作」；人工处置动作由 requireActive 另行拦截。
+	if mode != ModeShadow && e.Paused != nil && e.Paused() {
+		mode = ModeShadow
+	}
 
 	req := RunRequest{
-		Incident:     inc,
-		Policy:       p,
-		Mode:         mode,
-		Prompt:       strings.ReplaceAll(p.Prompt, "{title}", inc.Title),
-		AllowedTools: splitJSON(p.AllowTools),
-		DeniedTools:  splitJSON(p.DenyTools),
-		MaxWrites:    p.MaxWrites,
-		AutoTools:    splitJSON(p.AutoTools),
-		MaxSteps:     p.MaxSteps,
-		MaxSeconds:   p.MaxSeconds,
-		Signals:      signals,
+		Incident:       inc,
+		Policy:         p,
+		Mode:           mode,
+		Prompt:         strings.ReplaceAll(p.Prompt, "{title}", inc.Title),
+		AllowedTools:   splitJSON(p.AllowTools),
+		DeniedTools:    splitJSON(p.DenyTools),
+		MaxWrites:      p.MaxWrites,
+		AutoTools:      splitJSON(p.AutoTools),
+		MaxSteps:       p.MaxSteps,
+		MaxSeconds:     p.MaxSeconds,
+		MaxTokens:      p.MaxTokens,
+		Verify:         p.Verify,
+		NoAutoRollback: p.NoAutoRollback,
+		Signals:        signals,
 	}
 	if e.RelatedChanges != nil {
 		req.RelatedChanges = e.RelatedChanges(inc)
@@ -513,19 +613,64 @@ func (e *Engine) run(inc Incident, p TriggerPolicy) {
 	}
 	e.DB.Create(&runRow)
 
-	ctx := context.Background()
-	cancel := func() {}
-	if req.MaxSeconds > 0 {
-		var c context.CancelFunc
-		ctx, c = context.WithTimeout(ctx, time.Duration(req.MaxSeconds)*time.Second)
-		cancel = c
-	}
-	defer cancel()
-
 	e.DB.Model(&Incident{}).Where("id = ?", inc.ID).Update("status", IncidentRunning)
 
-	res, runErr := e.Runner.RunIncident(ctx, req)
+	// attemptRun 执行一次 Runner 调用（带 MaxSeconds 超时）。验证失败的重试、
+	// 断言执行与回滚都在外层完成，这里只负责「跑一轮」。
+	attemptRun := func(r RunRequest, seconds int) (RunResult, error) {
+		ctx := context.Background()
+		cancel := func() {}
+		if seconds > 0 {
+			var c context.CancelFunc
+			ctx, c = context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
+			cancel = c
+		}
+		defer cancel()
+		return e.Runner.RunIncident(ctx, r)
+	}
+
+	res, runErr := attemptRun(req, req.MaxSeconds)
 	fin := time.Now()
+
+	// 事后验证（对齐 OpsMini Safety.Verify）：断言失败重试一轮（半超时，≥60s），
+	// 仍失败则事件判 failed 并回滚可逆动作。挂起（awaiting_approval）与运行
+	// 出错不做验证——挂起要人决策、出错本身已是失败。
+	verifyFailed := false
+	if runErr == nil && !res.Suspended {
+		assertions := parseVerifyAssertions(req.Verify)
+		if len(assertions) > 0 {
+			ok, checks := e.runVerifyAssertions(inc, assertions)
+			res.ActionChecks = checks
+			if !ok {
+				verifyFailed = true
+				{
+					second := req.MaxSeconds / 2
+					if second < 60 {
+						second = 60
+					}
+					slog.Info("eventcenter: verification failed, retrying once",
+						"incident", inc.ID, "attempt", 2)
+					retryReq := req
+					retryReq.Prompt += "\n\n上一轮处置未通过事后验证，请先复核已执行的动作是否真正生效，再补齐遗漏步骤；已完成的动作不要重复执行。"
+					if res2, err2 := attemptRun(retryReq, second); err2 == nil && !res2.Suspended {
+						ok2, checks2 := e.runVerifyAssertions(inc, assertions)
+						res2.ActionChecks = checks2
+						res = res2
+						fin = time.Now()
+						if ok2 {
+							verifyFailed = false
+						}
+						e.DB.Model(&Run{}).Where("id = ?", runRow.ID).Update("attempt", 2)
+					} else if err2 == nil && res2.Suspended {
+						// 重试轮也挂起：交还给挂起分支处理（覆盖 res）。
+						res = res2
+						verifyFailed = false
+						e.DB.Model(&Run{}).Where("id = ?", runRow.ID).Update("attempt", 2)
+					}
+				}
+			}
+		}
+	}
 
 	// Suspended: the run stopped at a confirm-level action and is waiting for a
 	// human decision.
@@ -536,6 +681,7 @@ func (e *Engine) run(inc Incident, p TriggerPolicy) {
 			"steps":      res.Steps,
 			"tools":      res.Tools,
 			"writes":     res.Writes,
+			"tokens":     res.Tokens,
 			"summary":    res.Summary,
 		})
 		e.DB.Model(&Incident{}).Where("id = ?", inc.ID).Updates(map[string]any{
@@ -545,6 +691,13 @@ func (e *Engine) run(inc Incident, p TriggerPolicy) {
 			"summary":     res.Summary,
 			"updated_at":  time.Now(),
 		})
+		if res.ApprovalID != "" {
+			e.saveSuspension(res.ApprovalID, inc.ID, runRow.ID, res.SuspensionState)
+		}
+		if e.Notify != nil {
+			e.Notify(inc, fmt.Sprintf("【%s】%s — 等待人工确认\n%s",
+				strings.ToUpper(inc.Severity), inc.Title, truncateText(res.Summary, 400)))
+		}
 		return
 	}
 
@@ -554,9 +707,16 @@ func (e *Engine) run(inc Incident, p TriggerPolicy) {
 		"steps":       res.Steps,
 		"tools":       res.Tools,
 		"writes":      res.Writes,
+		"tokens":      res.Tokens,
 		"summary":     res.Summary,
 		"finished_at": fin,
 		"attempt":     1,
+	}
+	if res.ReportRel != "" {
+		upd["report_rel"] = res.ReportRel
+	}
+	if res.ActionChecks != "" {
+		upd["action_checks"] = res.ActionChecks
 	}
 	if len(res.Skipped) > 0 {
 		if b, jerr := json.Marshal(res.Skipped); jerr == nil {
@@ -597,12 +757,38 @@ func (e *Engine) run(inc Incident, p TriggerPolicy) {
 		delete(upd, "error")
 	}
 
+	// 未配置 AI 服务商同样是「没跑」（对齐 OpsMini NoModel）：事件回 open，
+	// 提示先配置服务商；不进熔断计数（updateBreaker 下方按 noRunner 处理）。
+	if res.NoModel {
+		verifyState = "no-model"
+		status = IncidentOpen
+		res.Summary = "已感知到该异常，但尚未配置 AI 服务商，无法自主分析与处置。\n\n" +
+			"请先在「AI 中心 → AI 服务商」配置默认服务商与模型；也可在事件详情里执行人工处置。"
+		delete(upd, "error")
+	}
+
+	// 事后验证最终失败：事件判 failed 并回滚可逆动作（NoAutoRollback 跳过）。
+	if verifyFailed && runErr == nil && !res.Suspended {
+		verifyState = "verify_failed"
+		status = IncidentFailed
+		if !req.NoAutoRollback {
+			e.rollbackReversibleActions(inc, res.SessionID)
+		}
+	}
+
 	incUpd := map[string]any{
 		"status":       status,
 		"session_id":   res.SessionID,
 		"summary":      res.Summary,
 		"verify_state": verifyState,
 		"updated_at":   time.Now(),
+	}
+	if res.ReportRel != "" {
+		incUpd["report_rel"] = res.ReportRel
+	}
+	// 验证留痕进事件摘要尾部，让详情页无需查运行记录就能看到断言结论。
+	if res.ActionChecks != "" {
+		incUpd["action_checks"] = res.ActionChecks
 	}
 	// 攻击仍在继续、而且这次调查没动过任何东西：事件保持待处置。
 	if status == IncidentResolved && res.Writes == 0 && IsOngoingGroup(inc.GroupKey) {
@@ -613,7 +799,45 @@ func (e *Engine) run(inc Incident, p TriggerPolicy) {
 		incUpd["closed_at"] = fin
 	}
 	e.DB.Model(&Incident{}).Where("id = ?", inc.ID).Updates(incUpd)
-	e.updateBreaker(p, status, res.NoRunner)
+	// NoModel（未配置服务商）与 NoRunner（未接入 Runner）一样是环境未就绪，
+	// 不算策略失败，重置熔断计数。
+	e.updateBreaker(p, status, res.NoRunner || res.NoModel)
+	if e.Notify != nil {
+		text := fmt.Sprintf("【%s】%s — %s", strings.ToUpper(inc.Severity), inc.Title, req.Mode)
+		if res.Summary != "" {
+			text += "\n" + truncateText(res.Summary, 400)
+		}
+		if verifyFailed {
+			text += "\n⚠ 验证未通过（已重试 1 次），需人工确认"
+		}
+		if runErr != nil {
+			text += "\n执行失败：" + runErr.Error()
+		}
+		e.Notify(inc, text)
+	}
+}
+
+// saveSuspension 落库挂起现场（同 approvalID 覆盖旧值）。
+func (e *Engine) saveSuspension(approvalID, incidentID string, runID uint, state string) {
+	if e == nil || e.DB == nil || approvalID == "" || state == "" {
+		return
+	}
+	row := Suspension{
+		ApprovalID: approvalID, IncidentID: incidentID, RunID: runID,
+		StateJSON: state, CreatedAt: time.Now(),
+	}
+	if err := e.DB.Save(&row).Error; err != nil {
+		slog.Warn("eventcenter: save suspension failed", "approval", approvalID, "error", err)
+	}
+}
+
+// truncateText 按字符数截断文本（中文安全），超长加省略号。
+func truncateText(s string, max int) string {
+	runes := []rune(s)
+	if max <= 0 || len(runes) <= max {
+		return s
+	}
+	return string(runes[:max]) + "…"
 }
 
 // --- feedback-driven suppression ---------------------------------------------
@@ -709,15 +933,33 @@ func (e *Engine) recordSuppressed(inc Incident, p TriggerPolicy, reason string) 
 // --- defaults ----------------------------------------------------------------
 
 func defaultPolicies() []TriggerPolicy {
-	readTools := `["sys_overview","list_processes","list_ports","list_disks","list_services","read_file","search_logs","list_network"]`
+	readTools := jsonToolList("sys_overview", "list_processes", "list_ports", "list_services", "list_disks", "dir_usage", "read_file", "search_logs", "list_network")
 	return []TriggerPolicy{
+		{
+			Name: "webshell-respond", Enabled: true, Family: "webshell",
+			MinSeverity: SeverityHigh, Mode: ModeAssist,
+			CooldownSec: 3600, MaxWrites: 4, MaxSteps: 12, MaxSeconds: 300, MaxTokens: 150000,
+			AllowTools:  jsonToolList("sys_overview", "list_processes", "list_ports", "list_services", "list_disks", "dir_usage", "read_file", "search_logs", "list_network", "quarantine_file", "restore_quarantine", "freeze_process", "block_ip", "snapshot_path", "restore_snapshot"),
+			AutoTools:   `["quarantine_file","freeze_process","block_ip"]`,
+			DenyTools:   `["exec_command","delete_path"]`,
+			Verify:      `[{"type":"no_new_signal","family":"webshell","window":"30m"}]`,
+			Notify:      "panel",
+			Description: "疑似 WebShell：先取证，再隔离文件、冻结进程、临时封禁来源 IP（均可还原）",
+			Prompt: "事件「{title}」已由采集器确认，请按 playbook 处置：\n" +
+				"1) 先只读取证：文件内容与哈希、属主、派生进程链路、相关访问日志；\n" +
+				"2) 判断是否为 webshell 或误报，说明依据；\n" +
+				"3) 若是：quarantine_file 隔离文件（不要删除）、freeze_process 冻结可疑进程（不要 kill）、block_ip 临时封禁来源 IP；\n" +
+				"4) 明确列出后续需要人工完成的深处置项；\n" +
+				"5) 不要执行通用命令，不要修改任何配置。",
+		},
 		{
 			Name: "auth-anomaly", Enabled: true, Family: familyAuthAnomaly,
 			MinSeverity: SeverityHigh, Mode: ModeAssist,
-			CooldownSec: 1800, MaxWrites: 2, MaxSteps: 10, MaxSeconds: 240,
-			AllowTools:  readTools + `,"block_ip"`,
+			CooldownSec: 1800, MaxWrites: 2, MaxSteps: 10, MaxSeconds: 240, MaxTokens: 120000,
+			AllowTools:  jsonToolList("sys_overview", "list_processes", "list_ports", "list_services", "list_disks", "dir_usage", "read_file", "search_logs", "list_network", "block_ip"),
 			AutoTools:   `["block_ip"]`,
 			DenyTools:   `["exec_command","write_file","delete_path","modify_sshd"]`,
+			Verify:      `[{"type":"no_new_signal","family":"auth.anomaly","window":"15m"}]`,
 			Notify:      "panel",
 			Description: "登录行为异常：取证登录来源与现场，必要时临时封禁 IP",
 			Prompt: "事件「{title}」已确认，请按 playbook 处置：\n" +
@@ -729,9 +971,10 @@ func defaultPolicies() []TriggerPolicy {
 		{
 			Name: "proc-anomaly", Enabled: true, Family: "proc.anomaly",
 			MinSeverity: SeverityCritical, Mode: ModeAssist,
-			CooldownSec: 1800, MaxWrites: 3, MaxSteps: 10, MaxSeconds: 240,
-			AllowTools:  readTools + `,"freeze_process"`,
+			CooldownSec: 1800, MaxWrites: 3, MaxSteps: 10, MaxSeconds: 240, MaxTokens: 120000,
+			AllowTools:  jsonToolList("sys_overview", "list_processes", "list_ports", "list_services", "list_disks", "dir_usage", "read_file", "search_logs", "list_network", "freeze_process"),
 			DenyTools:   `["exec_command","delete_path"]`,
+			Verify:      `[{"type":"process_absent","pattern":"minerd"}]`,
 			Notify:      "panel",
 			Description: "可疑进程（挖矿/反弹 shell/web 用户派生 shell）：冻结而非杀",
 			Prompt: "事件「{title}」已确认，请处置：\n1) 只读取证进程 cmdline、父子链、打开的文件、网络连接；\n" +
@@ -741,7 +984,7 @@ func defaultPolicies() []TriggerPolicy {
 		{
 			Name: "net-anomaly", Enabled: false, Family: "net.anomaly",
 			MinSeverity: SeverityHigh, Mode: ModeShadow,
-			CooldownSec: 1800, MaxWrites: 1, MaxSteps: 8, MaxSeconds: 180,
+			CooldownSec: 1800, MaxWrites: 1, MaxSteps: 8, MaxSeconds: 180, MaxTokens: 80000,
 			AllowTools: readTools, DenyTools: `["exec_command"]`,
 			Notify:      "panel",
 			Description: "异常外联（默认关闭）：仅观察",
@@ -750,42 +993,62 @@ func defaultPolicies() []TriggerPolicy {
 		{
 			Name: "log-growth", Enabled: true, Family: familyLogGrowth,
 			MinSeverity: SeverityHigh, Mode: ModeShadow,
-			CooldownSec: 1800, MaxWrites: 1, MaxSteps: 8, MaxSeconds: 180,
-			AllowTools:  readTools + `,"truncate_log"`,
+			CooldownSec: 1800, MaxWrites: 1, MaxSteps: 8, MaxSeconds: 180, MaxTokens: 80000,
+			AllowTools:  jsonToolList("sys_overview", "list_processes", "list_ports", "list_services", "list_disks", "dir_usage", "read_file", "search_logs", "list_network", "truncate_log"),
 			AutoTools:   `["truncate_log"]`,
 			DenyTools:   `["exec_command","delete_path"]`,
+			Verify:      `[{"type":"disk_usage_lt","path":"/var","value":85}]`,
 			Notify:      "panel",
 			Description: "日志暴涨（影子模式）：找出持有进程与原因，只记录打算怎么做",
 			Prompt: "事件「{title}」：请只读排查是哪个进程在写、写了什么模板、是否日志轮转失效；" +
 				"给出处置建议（轮转/截断/重启应用），影子模式下不要执行任何写操作。",
 		},
 		{
+			// 可疑变更：只分析、不动手（引擎对 family=change 硬降级 shadow）。
+			// 这条策略存在的意义就是「让自主 Agent 有意义」：规则复核判可疑后
+			// 事件以 high 进入这里，Agent 做取证与判断，回滚由人执行。
 			Name: "change-review", Enabled: true, Family: FamilyChange,
 			MinSeverity: SeverityHigh, Mode: ModeShadow,
-			CooldownSec: 600, MaxWrites: 0, MaxSteps: 12, MaxSeconds: 240,
+			// 12 步而不是 8：实测 8 步会被「取证」吃光（读 diff、查登录、看
+			// authorized_keys、查 cron、看端口），模型来不及给结论就只能输出
+			// 「已达最大步数」。成本由 CooldownSec 控制（同一条链 10 分钟内只
+			// 分析一次），不靠砍步数。OpsMini 同款结论。
+			CooldownSec: 600, MaxWrites: 0, MaxSteps: 12, MaxSeconds: 240, MaxTokens: 100000,
 			AllowTools:  readTools,
 			DenyTools:   `["exec_command","write_file","delete_path","modify_sshd","service_control","kill_process","firewall_rule"]`,
 			Notify:      "panel",
 			Description: "可疑变更：判断这次修改是否恶意，给出回滚或放行建议（只读）",
 			Prompt: "主机上发生了一次被规则判为可疑的配置变更，事件「{title}」。请做深度分析，不要修改任何东西。\n" +
+				"预算很紧（约 12 步），请按优先级取证，**不要逐个文件通读**：\n" +
 				"1) 先看这次变更本身：改了什么、语义上是否危险；\n" +
-				"2) 再核对操作者：近期登录日志、该账号是否常用；\n" +
-				"3) 判断这是孤立运维操作，还是攻击链的一环（参考同期事件）。\n" +
-				"结论格式：【判定】正常运维 / 需人工确认 / 高度可疑；【依据】；【建议】。",
+				"2) 再核对操作者：近期登录日志（谁、从哪里、是否内网）、该账号是否常用；\n" +
+				"3) 只在必要时补查持久化位置（authorized_keys / cron / systemd）；\n" +
+				"4) 判断这是孤立运维操作，还是攻击链的一环（参考同期事件）。\n" +
+				"结论格式：【判定】正常运维 / 需人工确认 / 高度可疑；【依据】不超过 5 条；【建议】放行 / 建议回滚某个具体对象（由人执行）。",
 		},
 		{
 			Name: "security-response", Enabled: true, Family: FamilySecurity,
 			MinSeverity: SeverityHigh, Mode: ModeAssist,
-			CooldownSec: 1800, MaxWrites: 2, MaxSteps: 10, MaxSeconds: 300,
-			AllowTools:  readTools + `,"quarantine_file","snapshot_path"`,
+			CooldownSec: 1800, MaxWrites: 2, MaxSteps: 10, MaxSeconds: 300, MaxTokens: 120000,
+			AllowTools:  jsonToolList("sys_overview", "list_processes", "list_ports", "list_services", "list_disks", "dir_usage", "read_file", "search_logs", "list_network", "quarantine_file", "snapshot_path"),
 			AutoTools:   `["quarantine_file"]`,
 			DenyTools:   `["exec_command","delete_path","modify_sshd","firewall_rule"]`,
 			Notify:      "panel",
 			Description: "文件完整性变更或主机威胁被发现时，先取证再隔离",
-			Prompt: "主机安全模块发现：{title}。请先核实这条发现是否真实，不要假设它一定是攻击。\n" +
-				"确认为恶意的，用 quarantine_file 隔离相关文件并说明理由；只是正常运维改动的，说明判断依据即可。",
+			Prompt: "主机安全模块发现：{title}。请先核实这条发现是否真实（读文件、看进程、查日志），不要假设它一定是攻击。\n" +
+				"确认为恶意的，用 quarantine_file 隔离相关文件并说明理由；只是正常运维改动的，说明判断依据即可，不要处置。\n" +
+				"最后给出结论：这是攻击、误报，还是无法判断。",
 		},
 	}
+}
+
+// jsonToolList marshals tool names into a JSON array string.
+func jsonToolList(names ...string) string {
+	b, err := json.Marshal(names)
+	if err != nil {
+		return "[]"
+	}
+	return string(b)
 }
 
 func splitJSON(s string) []string {

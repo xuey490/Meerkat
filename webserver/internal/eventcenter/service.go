@@ -2,6 +2,7 @@ package eventcenter
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -42,6 +43,11 @@ type Service struct {
 
 	// alertWatermark 上次已消费的 alerts.id（资源告警 → metric 信号）。
 	alertWatermark uint
+	// scanWatermark 上次已消费的 sec_agent_scans.id（Agent 威胁扫描 → security 信号）。
+	// scanWatermarkInit 标记水位是否已初始化：首次轮询时锚定当前最大 id，
+	// 只消费此后新上报的扫描结果（历史扫描在安全中心页可查，不重复进事件管线）。
+	scanWatermark     uint
+	scanWatermarkInit bool
 	// approvalWatermark 上次已镜像的 sa_ai_approvals.create_time。
 	approvalWatermark time.Time
 
@@ -102,9 +108,11 @@ func New(db, webDB *gorm.DB, opts Options) *Service {
 		if opts.AgentExec != nil {
 			svc.Exec.SetAgentExec(opts.AgentExec)
 		}
+		svc.Engine.Exec = svc.Exec
 	}
 
 	// 管线接线：bus → 聚合 → （引擎 + 攻击链）。
+	svc.Engine.Paused = svc.Paused
 	svc.Bus.Subscribe(func(s Signal) {
 		inc, _ := svc.Agg.Add(s)
 		if inc.ID != "" {
@@ -117,6 +125,7 @@ func New(db, webDB *gorm.DB, opts Options) *Service {
 
 	// 启动时回溯一天的告警与审批做增量水位（重启不漏、也不重复导入）。
 	svc.alertWatermark = 0
+	svc.scanWatermark = 0
 	svc.approvalWatermark = time.Now().Add(-24 * time.Hour)
 	svc.nameCache = map[string]string{}
 	svc.nameCacheAt = map[string]time.Time{}
@@ -189,7 +198,13 @@ func (s *Service) Enabled() bool { return s.opts.Enabled }
 //   - ctx (context.Context): 上层生命周期；取消后所有协程退出。
 func (s *Service) Run(ctx context.Context) {
 	if s.opts.Enabled {
-		s.Engine.Runner = ManualRunner{}
+		// 只在没有任何 Runner 时才落默认值：装配层（app.setupEventCenter →
+		// SetRunner）在 Run 之前已挂上自主处置 Runner，这里覆盖会把 AI Runner
+		// 清回 ManualRunner，策略触发永远得到「Runner 未接入」（已修复的启动
+		// 顺序 bug）。
+		if s.Engine.Runner == nil {
+			s.Engine.Runner = ManualRunner{}
+		}
 		if err := s.Engine.SeedDefaults(); err != nil {
 			slog.Warn("eventcenter: seed default policies failed", "error", err)
 		}
@@ -201,23 +216,104 @@ func (s *Service) Run(ctx context.Context) {
 	}
 	go s.pollSources(ctx)
 	go s.sweepBlocks(ctx)
+	go s.sweepSuspensions(ctx)
+	go s.reviewShadowLoop(ctx)
+}
+
+// sweepSuspensions 周期清扫挂起事件：审批记录被拒绝/过期的 awaiting_approval
+// 事件转入 skipped（对齐 OpsMini 的 2 分钟审批过期清扫）。人工处置出口不受影响：
+// 已批准或仍在等待的挂起保持原状，由人在事件详情里处置闭环。
+func (s *Service) sweepSuspensions(ctx context.Context) {
+	t := time.NewTicker(2 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.sweepSuspensionsOnce()
+		}
+	}
+}
+
+// sweepSuspensionsOnce 执行一轮挂起清扫。
+func (s *Service) sweepSuspensionsOnce() {
+	if s.webDB == nil {
+		return
+	}
+	var incs []Incident
+	if err := s.db.Where("status = ? AND approval_id <> ''", IncidentAwaitingApproval).
+		Limit(100).Find(&incs).Error; err != nil {
+		return
+	}
+	for _, inc := range incs {
+		var status string
+		if err := s.webDB.Table("sa_ai_approvals").Select("status").
+			Where("id = ?", inc.ApprovalID).Scan(&status).Error; err != nil || status == "" {
+			continue
+		}
+		if status != "rejected" && status != "expired" {
+			continue
+		}
+		now := time.Now()
+		s.db.Model(&Incident{}).Where("id = ? AND status = ?", inc.ID, IncidentAwaitingApproval).
+			Updates(map[string]any{
+				"status":     IncidentSkipped,
+				"summary":    inc.Summary + "\n\n审批记录已" + statusTextCN(status) + "，本次自主处置跳过；请在事件详情里人工处置。",
+				"updated_at": now,
+			})
+		s.db.Model(&Run{}).Where("incident_id = ? AND status = 'suspended'", inc.ID).
+			Update("status", "skipped")
+		s.db.Where("approval_id = ?", inc.ApprovalID).Delete(&Suspension{})
+	}
+}
+
+// statusTextCN 审批终态的中文描述（清扫摘要用）。
+func statusTextCN(status string) string {
+	switch status {
+	case "rejected":
+		return "拒绝"
+	default:
+		return "过期"
+	}
+}
+
+// reviewShadowLoop 影子复核的 30 分钟周期循环（对齐 OpsMini）。
+func (s *Service) reviewShadowLoop(ctx context.Context) {
+	t := time.NewTicker(30 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.runShadowReview()
+		}
+	}
 }
 
 // pollSources 周期性把中心已有数据接进事件管线：
-// 资源告警（alerts）→ metric 信号；AI 工具审批（sa_ai_approvals）→ 动作审计镜像。
+// 资源告警（alerts）→ metric 信号；Agent 安全扫描结果（sec_agent_scans）→
+// security 信号；AI 工具审批（sa_ai_approvals）→ 动作审计镜像。
+//
+// 轮询节奏 15s（对齐告警评估周期 60s 的 1/4，把「告警落库 → 进事件管线」的
+// 额外延迟从平均 30s 压到平均 7.5s）：这些查询都是带水位的小增量读，频率
+// 提高不构成负担。
 func (s *Service) pollSources(ctx context.Context) {
-	t := time.NewTicker(60 * time.Second)
+	t := time.NewTicker(sourcePollInterval)
 	defer t.Stop()
-	first := time.After(15 * time.Second)
+	first := time.After(sourcePollFirstDelay)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-first:
 			s.pollAlerts()
+			s.pollAgentScans()
 			s.mirrorApprovals()
 		case <-t.C:
 			s.pollAlerts()
+			s.pollAgentScans()
 			s.mirrorApprovals()
 		}
 	}
@@ -292,6 +388,101 @@ func metricFingerprint(metricKey, dedupKey string) string {
 		}
 	}
 	return strings.TrimPrefix(key, "metric.")
+}
+
+// 信号源轮询节奏（pollSources）：15s 一轮、启动后 3s 先跑一次。
+// 这些都是带水位的小增量读，频率提高不构成负担；收益是告警/扫描结果
+// 进入事件管线的延迟大幅下降（对齐 OpsMini 进程内的即时接入）。
+const (
+	sourcePollInterval    = 15 * time.Second
+	sourcePollFirstDelay  = 3 * time.Second
+	scanPollBatch         = 50
+	scanSignalDedupBucket = "20060102" // 威胁信号按天分桶去重（OpsMini 同款）
+)
+
+// agentThreatPayload 是 sec_agent_scans.payload_json（kind=threat）的解析视图。
+type agentThreatPayload struct {
+	Findings []struct {
+		Kind     string `json:"kind"`
+		Name     string `json:"name"`
+		Detail   string `json:"detail"`
+		Severity string `json:"severity"`
+	} `json:"findings"`
+}
+
+// pollAgentScans 把 Agent 威胁扫描的新发现转成 security 信号。
+//
+// 对齐 OpsMini：威胁扫描发现 → kind=proc / family=security、severity=high、
+// 指纹 security.threat.<kind>.<name>、按天分桶去重。水位是 sec_agent_scans.id，
+// 首次轮询锚定当前最大 id（历史扫描在安全中心页可查，不重复进事件管线）。
+func (s *Service) pollAgentScans() {
+	if !s.scanWatermarkInit {
+		var maxID uint
+		if err := s.db.Table("sec_agent_scans").Select("COALESCE(MAX(id),0)").Scan(&maxID).Error; err != nil {
+			return
+		}
+		s.scanWatermark = maxID
+		s.scanWatermarkInit = true
+		return
+	}
+	type scanRow struct {
+		ID          uint
+		AgentID     string
+		Kind        string
+		PayloadJSON string
+		CreatedAt   time.Time
+	}
+	var rows []scanRow
+	q := s.db.Table("sec_agent_scans").
+		Select("id, agent_id, kind, payload_json, create_time").
+		Where("id > ?", s.scanWatermark).Order("id ASC").Limit(scanPollBatch)
+	if err := q.Scan(&rows).Error; err != nil {
+		return
+	}
+	for _, r := range rows {
+		if r.ID > s.scanWatermark {
+			s.scanWatermark = r.ID
+		}
+		if r.Kind != "threat" || r.AgentID == "" || strings.TrimSpace(r.PayloadJSON) == "" {
+			continue
+		}
+		var payload agentThreatPayload
+		if err := json.Unmarshal([]byte(r.PayloadJSON), &payload); err != nil {
+			continue
+		}
+		for _, f := range payload.Findings {
+			if f.Kind == "" && f.Name == "" {
+				continue
+			}
+			// 与中心本机威胁信号同口径：critical 保持 critical，其余升 high
+			//（security-response 策略 MinSeverity=high，warning 会永远匹配不上）。
+			sev := SeverityHigh
+			if f.Severity == "critical" {
+				sev = SeverityCritical
+			}
+			subject := f.Name
+			message := fmt.Sprintf("主机威胁：%s（%s）", f.Name, f.Kind)
+			if f.Detail != "" {
+				message += " " + f.Detail
+			}
+			day := r.CreatedAt.Format(scanSignalDedupBucket)
+			s.Publish(Signal{
+				AgentID:     r.AgentID,
+				AgentName:   s.agentNameCached(r.AgentID),
+				Kind:        SignalKindProc,
+				Source:      "threat",
+				Subject:     subject,
+				Family:      FamilySecurity,
+				Fingerprint: "security.threat." + f.Kind + "." + f.Name,
+				DedupKey:    fmt.Sprintf("security.threat.%s.%s|%s|%s", f.Kind, f.Name, subject, day),
+				Severity:    sev,
+				Message:     message,
+				Evidence:    r.PayloadJSON,
+				Tags:        "source:agent-scan,scenario:host-security",
+				ObservedAt:  r.CreatedAt,
+			})
+		}
+	}
 }
 
 // mirrorApprovals 把 AI 工具审批的终态镜像进动作审计。

@@ -33,7 +33,7 @@ func NewBus(db *gorm.DB, window time.Duration) *Bus {
 	}
 	return &Bus{
 		db:     db,
-		in:     make(chan Signal, 256),
+		in:     make(chan Signal, busBuffer),
 		window: window,
 		seen:   make(map[string]time.Time),
 	}
@@ -47,9 +47,34 @@ func (b *Bus) Subscribe(fn func(Signal)) {
 	b.mu.Unlock()
 }
 
-// Publish enqueues a signal. It never blocks: when the buffer is full the signal
-// is dropped and counted, which is preferable to stalling a source.
+// busBuffer 是总线入队缓冲的容量。
+//
+// 对齐 OpsMini（256）并放大到 1024：突发场景（Agent 首次上线全量 WebShell 扫描、
+// 批量补传）会在极短时间内产生数百条信号，单消费者落库（每条一次同步 DB 写）
+// 的速度跟不上入队速度，256 很容易打满。
+const busBuffer = 1024
+
+// publishRetry 是缓冲打满时的重试参数：总线消费速度短暂落后时先等一等，
+// 而不是立刻丢弃（丢弃 = 该信号从事件中心彻底消失）。
+const (
+	publishRetryAttempts = 8
+	publishRetryInterval = 250 * time.Millisecond
+)
+
+// Publish enqueues a signal.
+//
+// 缓冲打满时先短暂阻塞重试（总预算 2 秒），给消费者追平的机会；仍失败才
+// 丢弃并计数。轻微延迟换来的是「突发不丢信号」——对安全事件这是值得的：
+// 信号本身即事实，丢了就永远无法在事件中心追溯。
 func (b *Bus) Publish(s Signal) {
+	for i := 0; i < publishRetryAttempts; i++ {
+		select {
+		case b.in <- s:
+			return
+		default:
+		}
+		time.Sleep(publishRetryInterval)
+	}
 	select {
 	case b.in <- s:
 	default:
