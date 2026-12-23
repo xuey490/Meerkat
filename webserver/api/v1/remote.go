@@ -95,6 +95,22 @@ func (h *RemoteAPI) Register(group *gin.RouterGroup, guard Guard) {
 	group.GET("/monitor/agents/:id/sys/disks", guard("monitor:agent:system"), h.AgentSysDisks)
 	group.GET("/monitor/agents/:id/sys/users", guard("monitor:agent:system"), h.AgentSysUsers)
 	group.GET("/monitor/agents/:id/sys/groups", guard("monitor:agent:system"), h.AgentSysGroups)
+	// Docker 管理：状态快照在 MonitorAPI；这里是容器/镜像/卷/网络的实时管理。
+	group.GET("/monitor/agents/:id/docker/images", guard("monitor:docker:view"), h.AgentDockerImages)
+	group.GET("/monitor/agents/:id/docker/volumes", guard("monitor:docker:view"), h.AgentDockerVolumes)
+	group.GET("/monitor/agents/:id/docker/networks", guard("monitor:docker:view"), h.AgentDockerNetworks)
+	group.GET("/monitor/agents/:id/docker/containers/:cid", guard("monitor:docker:view"), h.AgentDockerInspect)
+	group.GET("/monitor/agents/:id/docker/containers/:cid/logs", guard("monitor:docker:view"), h.AgentDockerLogs)
+	group.POST("/monitor/agents/:id/docker/containers/:cid/start", guard("monitor:docker:operate"), h.AgentDockerStart)
+	group.POST("/monitor/agents/:id/docker/containers/:cid/stop", guard("monitor:docker:operate"), h.AgentDockerStop)
+	group.POST("/monitor/agents/:id/docker/containers/:cid/restart", guard("monitor:docker:operate"), h.AgentDockerRestart)
+	group.DELETE("/monitor/agents/:id/docker/containers/:cid", guard("monitor:docker:delete"), h.AgentDockerRemoveContainer)
+	group.POST("/monitor/agents/:id/docker/images/pull", guard("monitor:docker:operate"), h.AgentDockerPullImage)
+	group.DELETE("/monitor/agents/:id/docker/images/:iid", guard("monitor:docker:delete"), h.AgentDockerRemoveImage)
+	group.POST("/monitor/agents/:id/docker/volumes", guard("monitor:docker:operate"), h.AgentDockerCreateVolume)
+	group.DELETE("/monitor/agents/:id/docker/volumes/:name", guard("monitor:docker:delete"), h.AgentDockerRemoveVolume)
+	group.POST("/monitor/agents/:id/docker/networks", guard("monitor:docker:operate"), h.AgentDockerCreateNetwork)
+	group.DELETE("/monitor/agents/:id/docker/networks/:nid", guard("monitor:docker:delete"), h.AgentDockerRemoveNetwork)
 	// 远程桌面（RDP / VNC）会话审计：与 SSH 的会话审计分开成独立端点与权限，
 	// 这样既不触碰既有实现，也能把远程桌面的查看权限单独授予。
 	group.GET("/monitor/rdp/sessions", guard("monitor:rdp:view"), h.RemoteSessions)

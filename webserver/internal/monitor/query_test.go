@@ -218,3 +218,42 @@ func TestMetricQueryFlux(t *testing.T) {
 		t.Fatalf("flux() 计数器速率缺少取末值窗口:\n%s", got)
 	}
 }
+
+// TestMetricQueryFluxNumericOnlyGuard 覆盖全字段数值聚合的字符串字段过滤：Telegraf 的
+// system 等 measurement 带字符串字段（uptime_format），不滤掉时 mean 直接报
+// 「unsupported input type for mean aggregate: string」。
+func TestMetricQueryFluxNumericOnlyGuard(t *testing.T) {
+	const guard = `|> filter(fn: (r) => isNumeric(v: r._value))`
+	for _, aggregate := range []string{"mean", "median", "sum", "rate"} {
+		q := MetricQuery{Measurement: "system", AgentID: "01H", Start: "-1h", Aggregate: aggregate, Window: "1m", Limit: 60}
+		q.normalize()
+		got := q.flux("bucket")
+		// import 必须是 Flux 的第一条语句。
+		if !strings.HasPrefix(got, "import \"json\"\n") {
+			t.Fatalf("%s: 全字段数值聚合应以 json import 开头:\n%s", aggregate, got)
+		}
+		if !strings.Contains(got, guard) {
+			t.Fatalf("%s: 全字段数值聚合缺少字符串字段过滤:\n%s", aggregate, got)
+		}
+		if strings.Index(got, guard) > strings.Index(got, "aggregateWindow") {
+			t.Fatalf("%s: 字符串字段过滤应排在聚合之前:\n%s", aggregate, got)
+		}
+	}
+
+	// 指定了字段：字段白名单已经把字符串字段挡在外面，不再加过滤。
+	withFields := MetricQuery{Measurement: "cpu", AgentID: "01H", Start: "-1h", Aggregate: "mean",
+		Fields: []string{"usage_active"}, Window: "1m"}
+	withFields.normalize()
+	if got := withFields.flux("bucket"); strings.Contains(got, "isNumeric") {
+		t.Fatalf("指定字段时不应再加数值过滤:\n%s", got)
+	}
+
+	// 对字符串列同样成立的聚合不过滤，保持原有语义。
+	for _, aggregate := range []string{"count", "first", "last", "max", "min"} {
+		q := MetricQuery{Measurement: "system", AgentID: "01H", Start: "-1h", Aggregate: aggregate, Window: "1m"}
+		q.normalize()
+		if got := q.flux("bucket"); strings.Contains(got, "isNumeric") {
+			t.Fatalf("%s: 不应加数值过滤:\n%s", aggregate, got)
+		}
+	}
+}

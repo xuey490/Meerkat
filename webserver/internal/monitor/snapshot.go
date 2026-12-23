@@ -331,6 +331,41 @@ func buildCPUStat(series map[string][]MetricPoint) CPUStat {
 	return stat
 }
 
+// CPUUsageSeriesTag 是 cpu 测量里整机汇总序列的 cpu 标签值。
+const cpuUsageSeriesTag = "cpu-total"
+
+// CPUUsagePoints 从 cpu 测量的数据点里提取整机 CPU 使用率序列：只取 cpu-total 汇总序列，
+// 把 usage_idle 换算成 100 - usage_idle（字段名改写为 usage，保留一位小数），口径与平台
+// 总览（buildCPUStat）、资源告警一致。入参应已按字段过滤为 usage_idle；非汇总序列、
+// 非 usage_idle 字段或无法换算的点被丢弃。
+//
+// Telegraf 的 cpu 插件不产出 usage_active 字段，按它查询永远是「暂无数据」。
+//
+// 参数 Parameters:
+//   - points ([]MetricPoint): cpu 测量的数据点（含各核心序列）。
+//
+// 返回 Returns:
+//   - (points []MetricPoint): 整机 CPU 使用率点，顺序与入参一致。
+func CPUUsagePoints(points []MetricPoint) []MetricPoint {
+	out := make([]MetricPoint, 0, len(points))
+	for _, p := range points {
+		if p.Field != "usage_idle" || tagValue(p, "cpu") != cpuUsageSeriesTag {
+			continue
+		}
+		idle, ok := toFloat(p.Value)
+		if !ok {
+			continue
+		}
+		out = append(out, MetricPoint{
+			Time:  p.Time,
+			Field: "usage",
+			Value: math.Round(clampPercent(100-idle)*10) / 10,
+			Tags:  p.Tags,
+		})
+	}
+	return out
+}
+
 // buildMemoryStat 汇总内存用量。
 //
 // 参数 Parameters:
