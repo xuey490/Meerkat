@@ -732,7 +732,9 @@ var defaultBlockedUploadSuffixes = []string{
 }
 
 // legacyDefaultJWTSecret 历史版本硬编码在 webserver.yaml 的默认 JWT 密钥（本次整改已作废）。
-// 保留该值仅用于启动时拒绝沿用，防止从旧备份恢复配置后带着已泄露密钥上线。
+// 保留该值有两个用途：启动时拒绝沿用，防止从旧备份恢复配置后带着已泄露密钥上线；
+// 作为整改前凭据密文的回退派生源（当时 remote.secret_key 为空即回退 jwt.secret），
+// 供 rewrapLegacyCredentials 把旧密文迁移到当前主密钥。
 const legacyDefaultJWTSecret = "312312312312asa@@!!@#!@!!24fffsfsdfsdfdf24fffsfsdfsdfdf24fffsfsdfsdfdf"
 
 // isLoopbackListenAddress 判断监听地址是否仅回环可达。

@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -18,10 +19,14 @@ import (
 	"sync"
 	"time"
 
+	"go.uber.org/zap"
+
 	"github.com/company/monitor-webserver/internal/ai"
 	"github.com/company/monitor-webserver/internal/ai/report"
 	"github.com/company/monitor-webserver/internal/job"
+	"github.com/company/monitor-webserver/internal/remote"
 	"github.com/company/monitor-webserver/internal/resourcealert"
+	"github.com/company/monitor-webserver/pkg/textx"
 )
 
 // panelPortFromAddr 从监听地址（如 ":8090" / "127.0.0.1:8090"）解析端口。
@@ -56,15 +61,17 @@ func platformDataDirs(cfg Config) []string {
 // Collector 管理 HTTPS 使用自签证书：insecureTLS=true 时跳过校验
 // （仅限中心到本机/内网 Collector 的管理面）。adminURL 为空时返回 nil
 // （安全控制器的远程扫描端点会明确提示「通道未装配」）。
+// Collector 配置了 admin_token 时必须携带 X-Collector-Token，否则管理 API 一律 401。
 //
 // 参数 Parameters:
 //   - adminURL (string): Collector 管理 HTTPS 基地址。
+//   - adminToken (string): 管理 API 访问令牌（X-Collector-Token）；空串表示不带。
 //   - insecureTLS (bool): 是否跳过证书校验。
 //   - timeoutSeconds (int): 请求超时（秒）。
 //
 // 返回 Returns:
 //   - trigger (func(string) error): 下发闭包；nil 表示未启用。
-func newScanTrigger(adminURL string, insecureTLS bool, timeoutSeconds int) func(string) error {
+func newScanTrigger(adminURL, adminToken string, insecureTLS bool, timeoutSeconds int) func(string) error {
 	if strings.TrimSpace(adminURL) == "" {
 		return nil
 	}
@@ -83,13 +90,23 @@ func newScanTrigger(adminURL string, insecureTLS bool, timeoutSeconds int) func(
 			return err
 		}
 		req.Header.Set("Content-Type", "application/json")
+		if adminToken != "" {
+			req.Header.Set("X-Collector-Token", adminToken)
+		}
 		resp, err := client.Do(req)
 		if err != nil {
 			return fmt.Errorf("请求 Collector 失败: %w", err)
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode >= 300 {
-			return fmt.Errorf("Collector 返回 HTTP %d（Agent 可能离线）", resp.StatusCode)
+			// 带回 Collector 的错误正文（401 未授权 / 409 Agent 离线等都写在 body 里），
+			// 否则页面只剩一个状态码，排障还得翻日志。
+			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+			message := strings.TrimSpace(string(raw))
+			if message == "" {
+				message = resp.Status
+			}
+			return fmt.Errorf("Collector 返回 HTTP %d: %s", resp.StatusCode, message)
 		}
 		return nil
 	}
@@ -136,10 +153,7 @@ func registerAgentRunner(jobSvc *job.Service, aiSvc *ai.Service) {
 		}
 		summary := status
 		if final := strings.TrimSpace(result.FinalText); final != "" {
-			if len(final) > 200 {
-				final = final[:200] + "…"
-			}
-			summary += "；结论：" + final
+			summary += "；结论：" + textx.Truncate(final, 200)
 		}
 		return job.AgentTaskResult{
 			ReportPath: reportPath,
@@ -147,6 +161,54 @@ func registerAgentRunner(jobSvc *job.Service, aiSvc *ai.Service) {
 			Summary:    summary,
 		}, runErr
 	})
+}
+
+// legacyCipherTargets 列出全部用凭据主密钥整列加密的密文（表名取自各模型的 TableName）。
+var legacyCipherTargets = []struct {
+	// web 是否建在权限库会话上（false 为监控库会话；两库同库但各自独立连接）。
+	web bool
+	// table 表名。
+	table string
+	// column 密文列。
+	column string
+}{
+	{web: true, table: ai.Provider{}.TableName(), column: "api_key_cipher"},
+	{web: true, table: ai.MCPServer{}.TableName(), column: "headers_cipher"},
+	{web: false, table: remote.RemoteEndpoint{}.TableName(), column: "secret_cipher"},
+	{web: false, table: remote.RemoteEndpoint{}.TableName(), column: "passphrase_cipher"},
+}
+
+// rewrapLegacyCredentials 把历史回退密钥加密的凭据一次性迁移到当前加密主密钥。
+//
+// 安全整改前的版本在 remote.secret_key 留空时回退用 jwt.secret（当时是 webserver.yaml
+// 里的硬编码默认值）派生凭据主密钥。整改取消了回退、作废了该默认值，整改前保存的
+// 凭据就此解不开——AI 巡检、告警分析会在取服务商 API Key 时直接报
+// 「cipher: message authentication failed」。旧密钥已知，启动时用它解开再换新密钥封回去，
+// 用户不必逐个重新录入。迁移是幂等的：已是当前密钥封装的行不会被触碰。
+//
+// 必须在各表迁移之后、jobSvc.Start 之前调用（启动即触发的 AI 任务要能取到密钥）。
+func (a *App) rewrapLegacyCredentials() {
+	current := remote.DeriveKey(a.cfg.Remote.SecretKey)
+	legacy := remote.DeriveKey(legacyDefaultJWTSecret)
+	if bytes.Equal(current, legacy) {
+		return
+	}
+	for _, target := range legacyCipherTargets {
+		db := a.monitorDB
+		if target.web {
+			db = a.webDB
+		}
+		count, err := remote.RewrapLegacyCiphers(db, current, legacy, target.table, target.column)
+		if err != nil {
+			a.log.Warn("迁移历史回退密钥加密的凭据失败（相关凭据可能需要重新录入）",
+				zap.String("target", target.table+"."+target.column), zap.Error(err))
+			continue
+		}
+		if count > 0 {
+			a.log.Info("已将历史回退密钥加密的凭据迁移到当前加密主密钥",
+				zap.String("target", target.table+"."+target.column), zap.Int("count", count))
+		}
+	}
 }
 
 // RunAIHousekeeping 周期性清扫：审批留痕过期标记（每分钟一轮）。
