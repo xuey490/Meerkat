@@ -49,8 +49,28 @@ type Service struct {
 	reportsDir string
 	// chatDataDirs 平台数据目录集合（L3 护栏面板自保护用；WireChat 注入）。
 	chatDataDirs []string
-	// mcpServer 对外 MCP Server 门面（参数变化才重建实例）。
+	// eventDeps 事件响应工具的平台依赖（事件自主处置 Runner 用；WireEventRunner 注入）。
+	eventDeps EventRunnerDeps
+	// mcpServer 对外 MCP Server 门面（仅令牌变化才重建实例）。
 	mcpServer mcpFacade
+	// mcpApprovalMu 保护对外 MCP 待审批等待表。
+	mcpApprovalMu sync.Mutex
+	// mcpApprovals 对外 MCP 审批等待表：approval id -> 决定结果通道。
+	mcpApprovals map[string]chan bool
+	// mcpLevelMu 保护对外 MCP 访问级别的在途调用上下文。
+	mcpLevelMu sync.Mutex
+	// mcpLevelCtx 当前访问级别周期上下文；级别降低时取消并重建，中断在途调用。
+	mcpLevelCtx context.Context
+	// mcpLevelCancel 取消当前级别周期上下文的函数。
+	mcpLevelCancel context.CancelFunc
+	// mcpToolMu 保护对外 MCP 作业、保留输出与传输管理器状态。
+	mcpToolMu sync.Mutex
+	// mcpJobs MCP 后台命令作业表：job_id -> 作业。
+	mcpJobs map[string]*mcpJob
+	// mcpOutputs MCP 保留输出表：output_id -> 输出。
+	mcpOutputs map[string]*mcpOutput
+	// mcpTransfers MCP 文件传输任务表：transfer_id -> 传输。
+	mcpTransfers map[string]*mcpTransfer
 }
 
 // New 创建 AI 服务。
@@ -59,7 +79,12 @@ type Service struct {
 //   - db (*gorm.DB): 权限库连接。
 //   - secretText (string): 凭据加密密钥文本；空串时 API Key 读写不可用（与 remote 一致）。
 func New(db *gorm.DB, secretText string) *Service {
-	s := &Service{db: db}
+	s := &Service{
+		db:           db,
+		mcpJobs:      map[string]*mcpJob{},
+		mcpOutputs:   map[string]*mcpOutput{},
+		mcpTransfers: map[string]*mcpTransfer{},
+	}
 	if strings.TrimSpace(secretText) != "" {
 		s.key = remote.DeriveKey(secretText)
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/company/monitor-webserver/internal/ai/report"
+	"github.com/company/monitor-webserver/pkg/textx"
 )
 
 // ReportFile 是一份已归档的报告文件条目。
@@ -178,10 +179,14 @@ func BuildUnattendedReportBody(opt RunOptions, res *UnattendedResult, duration t
 	var b strings.Builder
 	b.WriteString("## 执行摘要\n\n")
 	b.WriteString("| 项目 | 内容 |\n|---|---|\n")
-	b.WriteString("| 状态 | " + status + " |\n")
+	// 失败原因可能带换行或竖线（服务商响应体），压成一行才能留在表格单元格里。
+	b.WriteString("| 状态 | " + oneLine(status, 600) + " |\n")
 	b.WriteString(fmt.Sprintf("| 推理步数 | %d |\n", res.Steps))
 	b.WriteString(fmt.Sprintf("| 工具调用 | %d 次 |\n", len(res.ToolCalls)))
 	b.WriteString(fmt.Sprintf("| 耗时 | %s |\n", duration.Round(time.Second)))
+	if res.Retries > 0 {
+		fmt.Fprintf(&b, "| 模型调用重试 | %d 次（最近原因：%s） |\n", res.Retries, oneLine(res.RetryReason, 200))
+	}
 	if len(res.Skipped) > 0 {
 		b.WriteString("| 因无人值守被拒绝 | " + strings.Join(res.Skipped, "、") + " |\n")
 	}
@@ -199,8 +204,11 @@ func BuildUnattendedReportBody(opt RunOptions, res *UnattendedResult, duration t
 	b.WriteString("| # | 工具 | 参数 | 观察结果 | 状态 |\n|---|---|---|---|---|\n")
 	for i, tc := range res.ToolCalls {
 		state := "完成"
-		if tc.Denied {
+		switch {
+		case tc.Denied:
 			state = "被拒绝"
+		case tc.Failed:
+			state = "失败"
 		}
 		b.WriteString(fmt.Sprintf("| %d | `%s` | `%s` | %s | %s |\n",
 			i+1, tc.Name, oneLine(tc.Args, 120), oneLine(tc.Result, 200), state))
@@ -208,12 +216,11 @@ func BuildUnattendedReportBody(opt RunOptions, res *UnattendedResult, duration t
 	return b.String()
 }
 
-// oneLine 把多行文本压成单行并限长（表格单元格用）。
+// oneLine 把多行文本压成单行并限长（表格单元格用）。限长按字符边界截断：
+// 按字节切会把中文切成非法 UTF-8，报告文件从此无法按 UTF-8 打开。
 func oneLine(text string, max int) string {
+	text = strings.ReplaceAll(text, "\r", " ")
 	text = strings.ReplaceAll(text, "\n", " ")
 	text = strings.ReplaceAll(text, "|", "\\|")
-	if len(text) > max {
-		text = text[:max] + "…"
-	}
-	return text
+	return textx.Truncate(text, max)
 }

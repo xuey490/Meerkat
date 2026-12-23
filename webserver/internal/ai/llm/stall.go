@@ -47,7 +47,7 @@ func (w *stallWatch) fired() bool {
 }
 
 func (w *stallWatch) err() error {
-	return fmt.Errorf("llm: the provider sent nothing for %s; the stream stalled", w.limit)
+	return fmt.Errorf("%w: the provider sent nothing for %s", ErrStreamStalled, w.limit)
 }
 
 // run waits out the quiet period, then re-checks: a touch that landed while the

@@ -518,5 +518,5 @@ func (h *rsHandler) emitText(text string, calls []ToolCall, em *emitter) error {
 }
 
 func (h *rsHandler) eof(em *emitter) error {
-	return errors.New("llm: stream ended before completion")
+	return ErrStreamIncomplete
 }

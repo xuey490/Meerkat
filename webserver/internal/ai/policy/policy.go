@@ -124,22 +124,25 @@ func Effective(specs []tools.Spec, overrides Map) []Entry {
 	for _, s := range specs {
 		d := Decide(s, overrides)
 		out = append(out, Entry{
-			Name:      s.Name,
-			Risk:      s.EffectiveRisk(),
-			Kind:      s.Kind,
-			Override:  overrides[s.Name],
-			Action:    d.Action,
-			Source:    d.Source,
-			Transform: s.Kind == tools.KindExec,
+			Name:        s.Name,
+			Description: s.Description,
+			Risk:        s.EffectiveRisk(),
+			Kind:        s.Kind,
+			Override:    overrides[s.Name],
+			Action:      d.Action,
+			Source:      d.Source,
+			Transform:   s.Kind == tools.KindExec,
 		})
 	}
 	return out
 }
 
-// Entry 是工具权限页的一行：工具、风险、覆盖值与生效决策。
+// Entry 是工具权限页的一行：工具、用途描述、风险、覆盖值与生效决策。
 type Entry struct {
 	// Name 工具名。
 	Name string `json:"name"`
+	// Description 工具用途描述（给管理员阅读）。
+	Description string `json:"description"`
 	// Risk 风险等级（readonly / low_write / high_write）。
 	Risk string `json:"risk"`
 	// Kind 动作类别（read / exec）。

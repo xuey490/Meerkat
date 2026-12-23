@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -15,6 +16,8 @@ import (
 	"github.com/company/monitor-webserver/internal/ai/risk"
 	"github.com/company/monitor-webserver/internal/ai/tools"
 	"github.com/company/monitor-webserver/internal/monitor"
+	"github.com/company/monitor-webserver/internal/remote"
+	"github.com/company/monitor-webserver/pkg/textx"
 )
 
 // ToolCallRecord 是无人值守运行里一次工具调用的留痕（报告附录用）。
@@ -25,8 +28,10 @@ type ToolCallRecord struct {
 	Args string `json:"args"`
 	// Result 观察结果（已限长）。
 	Result string `json:"result"`
-	// Denied 是否被拒绝（策略 / 门控 / 护栏）。
+	// Denied 是否被拒绝执行（策略 / 门控 / 护栏）。
 	Denied bool `json:"denied"`
+	// Failed 工具已放行但执行失败（不是策略拒绝，例如查询时序库出错）。
+	Failed bool `json:"failed"`
 	// At 发生时间。
 	At time.Time `json:"at"`
 }
@@ -41,6 +46,10 @@ type UnattendedResult struct {
 	ToolCalls []ToolCallRecord `json:"toolCalls"`
 	// Skipped 因无人值守被拒绝的工具名列表（去重）。
 	Skipped []string `json:"skipped"`
+	// Retries 模型调用因瞬时失败（流停滞 / 网络抖动 / 服务商过载）自动重试的次数。
+	Retries int `json:"retries"`
+	// RetryReason 最近一次重试对应的失败原因。
+	RetryReason string `json:"retryReason"`
 	// Err 运行失败原因；nil 表示正常收尾。
 	Err error `json:"-"`
 }
@@ -69,6 +78,8 @@ const inspectionPrompt = "你是运维平台的无人值守巡检智能体，按
 func registerPlatformTools(registry *tools.Registry, orch *chatOrchestrator) {
 	deps := orch.deps
 	registerChangeTools(registry, orch)
+	registerMottyTools(registry, orch)
+	registerHostTools(registry, orch)
 
 	registry.Register(tools.Spec{
 		Name: "list_agents", Kind: tools.KindRead, Risk: tools.RiskReadonly,
@@ -82,14 +93,22 @@ func registerPlatformTools(registry *tools.Registry, orch *chatOrchestrator) {
 		if err != nil {
 			return "", nil, err
 		}
+		scope, scoped := mcpHostScopeFromContext(ctx)
 		rows := make([]map[string]any, 0, len(page.List))
 		for _, a := range page.List {
+			if scoped && !scope.Allows(a.ID) {
+				continue
+			}
 			rows = append(rows, map[string]any{
 				"agentId": a.ID, "hostname": a.Hostname, "state": a.OnlineState,
 				"ip": a.CurrentIP, "os": a.OS,
 			})
 		}
-		out, _ := json.Marshal(map[string]any{"agents": rows, "total": page.Total})
+		total := page.Total
+		if scoped {
+			total = int64(len(rows))
+		}
+		out, _ := json.Marshal(map[string]any{"agents": rows, "total": total})
 		return string(out), nil, nil
 	})
 
@@ -121,30 +140,56 @@ func registerPlatformTools(registry *tools.Registry, orch *chatOrchestrator) {
 		if limit <= 0 || limit > 100 {
 			limit = 20
 		}
+		agentID := tools.Arg(args, "agentId")
+		scope, scoped := mcpHostScopeFromContext(ctx)
+		if agentID != "" && scoped && !scope.Allows(agentID) {
+			return "", nil, fmt.Errorf("主机 %s 不在 MCP 主机授权范围内", agentID)
+		}
 		page, err := deps.Monitor.Alerts(monitor.AlertQuery{
 			Page: 1, Size: limit,
 			Scope:   tools.Arg(args, "scope"),
-			AgentID: tools.Arg(args, "agentId"),
+			AgentID: agentID,
 		})
 		if err != nil {
 			return "", nil, err
 		}
 		rows := make([]map[string]any, 0, len(page.List))
 		for _, a := range page.List {
+			if scoped && scope.Restricted() && !scope.Allows(a.AgentID) {
+				continue
+			}
 			rows = append(rows, map[string]any{
 				"id": a.ID, "agentId": a.AgentID, "state": a.State, "metric": a.DedupKey,
 				"target": a.TargetID, "value": a.CurrentValue, "firedAt": a.FirstFiredAt,
 			})
 		}
-		out, _ := json.Marshal(map[string]any{"alerts": rows, "total": page.Total})
+		total := page.Total
+		if scoped && scope.Restricted() {
+			total = int64(len(rows))
+		}
+		out, _ := json.Marshal(map[string]any{"alerts": rows, "total": total})
 		return string(out), nil, nil
 	})
 
 	registry.Register(tools.Spec{
 		Name: "security_status", Kind: tools.KindRead, Risk: tools.RiskReadonly,
-		Description: "Read the LOCAL webserver host security posture: total score, grade and per-module summary (baseline/login/firewall/file-integrity/threats).",
-		Schema:      json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
-	}, func(ctx context.Context, _ json.RawMessage) (string, []llm.Image, error) {
+		Description: "Read security posture. Omit agentId for the webserver host (score + baseline/login/firewall/FIM/threats). Pass agentId to read that monitored server's latest remote baseline scan.",
+		Schema: json.RawMessage(`{"type":"object","properties":{` +
+			`"agentId":{"type":"string","description":"Optional monitored server id; omit for the webserver host."},` +
+			`"agent_id":{"type":"string","description":"Alias of agentId."}` +
+			`},"additionalProperties":false}`),
+	}, func(ctx context.Context, args json.RawMessage) (string, []llm.Image, error) {
+		agentID := strings.TrimSpace(tools.Arg(args, "agentId"))
+		if agentID == "" {
+			agentID = strings.TrimSpace(tools.Arg(args, "agent_id"))
+		}
+		if agentID != "" {
+			if deps.AgentSecurity == nil {
+				return "安全中心未装配，无法读取该主机安全状态。", nil, nil
+			}
+			text, err := deps.AgentSecurity(agentID)
+			return text, nil, err
+		}
 		if deps.SecurityStatus == nil {
 			return "安全中心未装配，无法读取安全状态。", nil, nil
 		}
@@ -211,7 +256,7 @@ func registerPlatformTools(registry *tools.Registry, orch *chatOrchestrator) {
 			return fmt.Sprintf("服务器 %s 的 %s 指标在最近 %d 分钟内没有数据。", agentID, measurement, minutes), nil, nil
 		}
 		var b strings.Builder
-		fmt.Fprintf(&b, "服务器 %s 的 %s 指标（最近 %d 分钟，%d 个点，1 分钟均值）：\n",
+		fmt.Fprintf(&b, "服务器 %s 的 %s 指标（最近 %d 分钟，%d 个点，1 分钟均值，时间为本地时间）：\n",
 			agentID, measurement, minutes, len(points))
 		lastField := ""
 		for _, p := range points {
@@ -221,7 +266,7 @@ func registerPlatformTools(registry *tools.Registry, orch *chatOrchestrator) {
 			} else {
 				b.WriteString("; ")
 			}
-			fmt.Fprintf(&b, "%v(%s)", p.Value, p.Time.Format("15:04"))
+			fmt.Fprintf(&b, "%v(%s)", p.Value, p.Time.Local().Format("15:04"))
 		}
 		b.WriteString("\n")
 		return b.String(), nil, nil
@@ -254,11 +299,7 @@ func registerPlatformTools(registry *tools.Registry, orch *chatOrchestrator) {
 			line := fmt.Sprintf("- %s（%s）：%s，延迟 %dms",
 				p.Name, p.TargetID, p.State, p.LatencyMS)
 			if p.LastError != "" {
-				errText := p.LastError
-				if len(errText) > 160 {
-					errText = errText[:160] + "…"
-				}
-				line += "，最后错误：" + errText
+				line += "，最后错误：" + textx.Truncate(p.LastError, 160)
 			}
 			b.WriteString(line + "\n")
 		}
@@ -310,6 +351,10 @@ func (s *Service) RunUnattendedTask(ctx context.Context, opt RunOptions) (*Unatt
 	}
 	key, err := s.ProviderKey(provider)
 	if err != nil {
+		if errors.Is(err, remote.ErrCipherMismatch) {
+			return nil, fmt.Errorf("AI 服务商「%s」的 API Key 解密失败，请在「AI 服务商」页重新保存 API Key: %w",
+				provider.Name, err)
+		}
 		return nil, err
 	}
 
@@ -354,6 +399,12 @@ func (s *Service) RunUnattendedTask(ctx context.Context, opt RunOptions) (*Unatt
 		SessionID:  "unattended-" + strconvFormatTime(time.Now()),
 		ToolPolicy: toolPolicy,
 		Unattended: true,
+		// 无人值守没有人在旁边点「重试」：服务商一次流停滞不该让整次巡检作废。
+		StreamRetries: unattendedStreamRetries,
+		OnRetry: func(_ int, _ time.Duration, retryErr error) {
+			res.Retries++
+			res.RetryReason = retryErr.Error()
+		},
 		// L3 硬禁止护栏与交互会话、对外 MCP 端点同源：先于策略与门控扫描
 		// 全部调用参数，命中即拒（平台数据目录自保护同样生效）。
 		Guard: guard.NewGuard(s.chatDataDirs),
@@ -366,17 +417,13 @@ func (s *Service) RunUnattendedTask(ctx context.Context, opt RunOptions) (*Unatt
 			}
 			return
 		}
-		record := ToolCallRecord{Name: ev.ToolName, Args: ev.ToolArgs, Result: ev.Text, Denied: ev.IsError, At: time.Now()}
 		if ev.Step > res.Steps {
 			res.Steps = ev.Step
 		}
+		res.ToolCalls = append(res.ToolCalls, toolCallRecord(ev, time.Now()))
 		if ev.IsError && strings.Contains(ev.Text, "已被安全策略拒绝执行") {
 			res.Skipped = appendUnique(res.Skipped, ev.ToolName)
 		}
-		if len(record.Result) > 4096 {
-			record.Result = record.Result[:4096] + "…"
-		}
-		res.ToolCalls = append(res.ToolCalls, record)
 	}
 
 	msgs, err := agent.Run(ctx, agentCfg, nil, prompt, nil, emit)
@@ -385,7 +432,32 @@ func (s *Service) RunUnattendedTask(ctx context.Context, opt RunOptions) (*Unatt
 			res.FinalText = last.Text
 		}
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = fmt.Errorf("巡检超时：已达到任务超时上限，模型或工具调用未在限时内完成: %w", err)
+	}
 	return res, err
+}
+
+// unattendedStreamRetries 是无人值守运行对单轮模型调用的额外重试次数
+// （两次，等待 3s、6s；流停滞本身要等满 2 分钟空闲超时，再多会让任务超时先到）。
+const unattendedStreamRetries = 2
+
+// toolCallRecordMaxBytes 是单条工具观察结果写入报告留痕的字节上限。
+const toolCallRecordMaxBytes = 4096
+
+// toolCallRecord 把一次工具完成事件转成报告留痕。错误事件分成两类：护栏 / 分级策略 /
+// 门控的「未执行」记为被拒绝，工具放行后自身出错（如查询时序库失败）记为失败——
+// 后者不是被策略拦的，混为一谈会误导排查方向。
+func toolCallRecord(ev agent.Event, at time.Time) ToolCallRecord {
+	record := ToolCallRecord{Name: ev.ToolName, Args: ev.ToolArgs, Result: ev.Text, At: at}
+	if ev.IsError {
+		record.Denied = agent.IsDenied(ev.Text)
+		record.Failed = !record.Denied
+	}
+	if len(record.Result) > toolCallRecordMaxBytes {
+		record.Result = textx.Truncate(record.Result, toolCallRecordMaxBytes)
+	}
+	return record
 }
 
 // policyMapOf 从设置值解析按工具策略覆盖表。

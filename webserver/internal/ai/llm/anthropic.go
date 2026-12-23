@@ -659,5 +659,5 @@ func (h *anHandler) emitText(text string, calls []ToolCall, em *emitter) error {
 }
 
 func (h *anHandler) eof(*emitter) error {
-	return errors.New("llm: stream ended before message_stop")
+	return fmt.Errorf("%w: before message_stop", ErrStreamIncomplete)
 }

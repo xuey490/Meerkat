@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -72,15 +73,63 @@ type CatalogEntry struct {
 	ReadOnly bool
 }
 
+// ImageContent 是工具结果里的图片项（Data 为原始字节，编码由 Server 负责）。
+type ImageContent struct {
+	// Data 图片二进制内容。
+	Data []byte
+	// MediaType MIME 类型（如 image/png）。
+	MediaType string
+}
+
+// ToolResult 是一次工具调用的完整结果（文本 + 可选图片 + 可选结构化内容）。
+type ToolResult struct {
+	// Text 给模型/客户端看的文本结果。
+	Text string
+	// IsError 是否执行失败（业务失败也通过此标记返回）。
+	IsError bool
+	// Images 附带图片（如截图类工具）。
+	Images []ImageContent
+	// Structured 结构化结果 JSON（可选；为空时不输出 structuredContent）。
+	Structured json.RawMessage
+}
+
+// RequestMeta 是从 HTTP 请求提取并放入上下文的调用元数据（审计用）。
+type RequestMeta struct {
+	// SessionID 客户端 Mcp-Session-Id。
+	SessionID string
+	// ClientIP 来源 IP（RemoteAddr 的主机部分）。
+	ClientIP string
+	// UserAgent 客户端 User-Agent。
+	UserAgent string
+}
+
+type requestMetaKey struct{}
+
+// WithRequestMeta 把请求元数据放入上下文。
+func WithRequestMeta(ctx context.Context, meta RequestMeta) context.Context {
+	return context.WithValue(ctx, requestMetaKey{}, meta)
+}
+
+// RequestMetaFromContext 从上下文读取请求元数据；缺失时返回零值。
+func RequestMetaFromContext(ctx context.Context) RequestMeta {
+	meta, _ := ctx.Value(requestMetaKey{}).(RequestMeta)
+	return meta
+}
+
 // Config 配置一个 Server。
 type Config struct {
 	// Token 是客户端必须出示的 Bearer Token（≥24 字符可打印 ASCII）。
 	Token string
 	// Catalog 返回当前应发布的工具清单（每次 tools/list 实时取，配置变更即时生效）。
 	Catalog func() []CatalogEntry
-	// Dispatch 执行一次工具调用，返回文本结果与错误标记。
+	// Dispatch 执行一次工具调用，返回文本、图片与可选结构化结果。
 	// 分级授权、L3 护栏与审计都在宿主的 Dispatch 里完成。
-	Dispatch func(ctx context.Context, name string, args json.RawMessage) (text string, isErr bool)
+	Dispatch func(ctx context.Context, name string, args json.RawMessage) ToolResult
+	// RequestGuard 在鉴权之前检查请求来源（Host / Origin 防护）；返回空串放行，
+	// 非空为 403 拒绝原因。为 nil 时不检查。
+	RequestGuard func(r *http.Request) string
+	// OnToolRejected 在 tools/call 因工具未发布/未知被协议层拒绝时回调（审计用）。
+	OnToolRejected func(ctx context.Context, name, reason string)
 	// ServerName 与 Version 出现在 initialize 响应里。
 	ServerName, Version string
 	// Instructions 是 initialize 响应里的使用说明；空串用默认值。
@@ -95,7 +144,9 @@ type Config struct {
 type Server struct {
 	tokenHash [sha256.Size]byte
 	catalog   func() []CatalogEntry
-	dispatch  func(context.Context, string, json.RawMessage) (string, bool)
+	dispatch  func(context.Context, string, json.RawMessage) ToolResult
+	guard     func(r *http.Request) string
+	reject    func(context.Context, string, string)
 	name, ver string
 	guidance  string
 	maxBody   int64
@@ -129,6 +180,8 @@ func New(cfg Config) (*Server, error) {
 		tokenHash: sha256.Sum256([]byte(cfg.Token)),
 		catalog:   cfg.Catalog,
 		dispatch:  cfg.Dispatch,
+		guard:     cfg.RequestGuard,
+		reject:    cfg.OnToolRejected,
 		name:      cfg.ServerName,
 		ver:       cfg.Version,
 		maxBody:   cfg.MaxBody,
@@ -179,6 +232,13 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// Host / Origin 防护在鉴权之前：阻止浏览器跨站请求与 DNS rebinding。
+	if s.guard != nil {
+		if reason := s.guard(r); reason != "" {
+			http.Error(w, "forbidden: "+reason, http.StatusForbidden)
+			return
+		}
+	}
 	// 鉴权在前：端点暴露在面板端口上，只认 Bearer Token（不走面板 JWT）。
 	if !s.authorized(r.Header.Get("Authorization")) {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="meerkat-mcp"`)
@@ -223,14 +283,15 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	if id := r.Header.Get("Mcp-Session-Id"); id != "" {
+	sessionID := r.Header.Get("Mcp-Session-Id")
+	if sessionID != "" {
 		// 会话没有空闲过期：id 不是凭据（每个请求都带 Token），只用于会话归属。
 		// 未知会话按协议回 404 + 自定义码，客户端会自动开新会话。
 		s.mu.Lock()
-		_, ok := s.sessions[id]
+		_, ok := s.sessions[sessionID]
 		if ok {
 			s.seq++
-			s.sessions[id] = s.seq
+			s.sessions[sessionID] = s.seq
 		}
 		s.mu.Unlock()
 		if !ok {
@@ -252,9 +313,15 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			s.mu.Lock()
 			s.addSession(id)
 			s.mu.Unlock()
+			sessionID = id
 			w.Header().Set("Mcp-Session-Id", id)
 		}
 	}
+	ctx = WithRequestMeta(ctx, RequestMeta{
+		SessionID: sessionID,
+		ClientIP:  remoteIP(r.RemoteAddr),
+		UserAgent: r.UserAgent(),
+	})
 	out := s.handleBody(ctx, body)
 	// 客户端已放弃的请求无人应答；服务自身取消（Close）时仍要回包，空 200
 	// 且无 Content-Type 会被客户端当传输错误。
@@ -495,16 +562,34 @@ func (s *Server) toolsList() json.RawMessage {
 	return b
 }
 
-// callResult 是 tools/call 的响应体。
+// callResult 是 tools/call 的响应体，支持文本、图片与结构化内容。
 type callResult struct {
-	Content []textContent `json:"content"`
-	IsError bool          `json:"isError"`
+	Content           []textContent   `json:"content"`
+	IsError           bool            `json:"isError"`
+	StructuredContent json.RawMessage `json:"structuredContent,omitempty"`
 }
 
-// textContent 是工具结果的一项（纯文本）。
+// textContent 是工具结果的一项（文本或 base64 图片）。
 type textContent struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Data     string `json:"data,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
+}
+
+// MarshalJSON 按类型只输出自身字段：文本项即使为空也保留 text；图片项输出 data/mimeType。
+func (c textContent) MarshalJSON() ([]byte, error) {
+	if c.Type == "image" {
+		return json.Marshal(struct {
+			Type     string `json:"type"`
+			Data     string `json:"data"`
+			MimeType string `json:"mimeType"`
+		}{c.Type, c.Data, c.MimeType})
+	}
+	return json.Marshal(struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}{c.Type, c.Text})
 }
 
 // callTool 执行一次 tools/call。只有请求格式问题才是协议错误；
@@ -528,7 +613,11 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (json.Raw
 		}
 	}
 	if !allowed {
-		return nil, &rpcError{codeInvalidParams, "unknown tool: " + p.Name}
+		reason := "unknown tool: " + p.Name
+		if s.reject != nil {
+			s.reject(ctx, p.Name, reason)
+		}
+		return nil, &rpcError{codeInvalidParams, reason}
 	}
 	args := strings.TrimSpace(string(p.Arguments))
 	if args != "" && args != "null" && args[0] != '{' {
@@ -541,22 +630,32 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (json.Raw
 	defer context.AfterFunc(s.base, cancel)()
 
 	type callOutcome struct {
-		text  string
-		isErr bool
+		result ToolResult
 	}
 	done := make(chan callOutcome, 1)
 	go func() {
 		defer func() {
 			if recover() != nil {
-				done <- callOutcome{text: "internal error while running the tool", isErr: true}
+				done <- callOutcome{result: ToolResult{Text: "internal error while running the tool", IsError: true}}
 			}
 		}()
-		text, isErr := s.dispatch(ctx, p.Name, json.RawMessage(args))
-		done <- callOutcome{text: text, isErr: isErr}
+		done <- callOutcome{result: s.dispatch(ctx, p.Name, json.RawMessage(args))}
 	}()
 	select {
 	case res := <-done:
-		encoded, err := json.Marshal(callResult{Content: []textContent{{Type: "text", Text: res.text}}, IsError: res.isErr})
+		content := []textContent{{Type: "text", Text: res.result.Text}}
+		for _, img := range res.result.Images {
+			content = append(content, textContent{
+				Type:     "image",
+				Data:     base64.StdEncoding.EncodeToString(img.Data),
+				MimeType: img.MediaType,
+			})
+		}
+		encoded, err := json.Marshal(callResult{
+			Content:           content,
+			IsError:           res.result.IsError,
+			StructuredContent: res.result.Structured,
+		})
 		if err != nil {
 			return toolResultJSON("cannot encode tool result: " + err.Error()), nil
 		}
@@ -570,8 +669,19 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (json.Raw
 	}
 }
 
-// toolResultJSON 组装一个纯文本工具结果。
+// toolResultJSON 组装一个纯文本错误工具结果。
 func toolResultJSON(text string) json.RawMessage {
 	b, _ := json.Marshal(callResult{Content: []textContent{{Type: "text", Text: text}}, IsError: true})
 	return b
+}
+
+// remoteIP 从 RemoteAddr（host:port 或裸 IP）提取来源 IP。
+func remoteIP(remoteAddr string) string {
+	if remoteAddr == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		return host
+	}
+	return remoteAddr
 }

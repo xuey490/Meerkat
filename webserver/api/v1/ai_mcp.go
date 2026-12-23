@@ -2,6 +2,7 @@ package v1
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -78,15 +79,11 @@ func (h *AiAPI) GetMCPServerConfig(c *gin.Context) {
 
 // UpdateMCPServerConfig 处理 PUT /api/v1/ai/mcp-server：更新对外端点配置。
 func (h *AiAPI) UpdateMCPServerConfig(c *gin.Context) {
-	var body struct {
-		Enabled         bool `json:"enabled"`
-		AllowHighRisk   bool `json:"allowHighRisk"`
-		RegenerateToken bool `json:"regenerateToken"`
-	}
-	if !BindJSON(c, &body) {
+	var patch ai.MCPServerConfigPatch
+	if !BindJSON(c, &patch) {
 		return
 	}
-	cfg, err := h.service.UpdateMCPServerConfig(body.Enabled, body.AllowHighRisk, body.RegenerateToken)
+	cfg, err := h.service.UpdateMCPServerConfig(patch)
 	if err != nil {
 		Fail(c, err, "保存 MCP 端点配置失败")
 		return
@@ -204,6 +201,46 @@ func (h *AiAPI) MCPStatuses(c *gin.Context) {
 		return
 	}
 	OK(c, gin.H{"list": rows, "total": len(rows)})
+}
+
+// ---------------------------------------------------------------------------
+// 对外 MCP 治理：调用审计与审批
+// ---------------------------------------------------------------------------
+
+// ListMCPCalls 处理 GET /api/v1/ai/mcp/calls：对外 MCP 调用审计记录。
+func (h *AiAPI) ListMCPCalls(c *gin.Context) {
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
+	rows, err := h.service.ListMCPCalls(limit, c.Query("tool"), c.Query("session"))
+	if err != nil {
+		Fail(c, err, "查询 MCP 调用记录失败")
+		return
+	}
+	OK(c, gin.H{"list": rows, "total": len(rows)})
+}
+
+// ListMCPApprovals 处理 GET /api/v1/ai/mcp/approvals：待审批的对外 MCP 调用。
+func (h *AiAPI) ListMCPApprovals(c *gin.Context) {
+	rows, err := h.service.ListPendingMCPApprovals()
+	if err != nil {
+		Fail(c, err, "查询 MCP 待审批记录失败")
+		return
+	}
+	OK(c, gin.H{"list": rows, "total": len(rows)})
+}
+
+// DecideMCPApproval 处理 POST /api/v1/ai/mcp/approvals/:id：批准或拒绝一次对外 MCP 调用。
+func (h *AiAPI) DecideMCPApproval(c *gin.Context) {
+	var body struct {
+		Approved bool `json:"approved"`
+	}
+	if !BindJSON(c, &body) {
+		return
+	}
+	if err := h.service.DecideMCPApproval(c.Param("id"), body.Approved, operatorName(c)); err != nil {
+		Fail(c, err, "处理 MCP 审批失败")
+		return
+	}
+	OK(c, nil)
 }
 
 // ---------------------------------------------------------------------------

@@ -695,7 +695,7 @@ func (h *oaHandler) event(ev sseEvent, em *emitter) (bool, error) {
 // eof tolerates servers that omit [DONE] after a finish_reason.
 func (h *oaHandler) eof(em *emitter) error {
 	if !h.finished {
-		return errors.New("llm: stream ended before completion")
+		return ErrStreamIncomplete
 	}
 	return h.finish(em)
 }

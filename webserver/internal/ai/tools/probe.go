@@ -11,13 +11,13 @@ import "encoding/json"
 // 以 capture 包装执行，操作过程用户全程可见；只读工具 L0 免确认，写类工具
 // 按分级授权走确认流程。Windows / 网络设备目标机在执行层明确报错。
 //
-// OpsMini 工具中不移植的部分（平台形态不同，见 doc/aiops-opsmini-porting.md §5.10）：
-// docker_*（R10 红线）、list_websites / list_databases / list_cron_jobs / cron_write
+// OpsMini 工具中不移植的部分（平台形态不同）：
+// docker_*（R10 红线）、list_websites / list_databases / cron_write
 // （OpsMini 面板自身的数据模型）、search_skills / install_skill（SkillHub）、
-// remember / change_history / change_diff（记忆与 sentinel 变更中心）、
-// firewall_rule / block_ip / unblock_ip（远程防火墙写操作）、quarantine / snapshot
-// 系列（隔离区与快照体系）、exec_command（已有同语义的 terminal_exec）。
-// query_metrics 在本平台由时序库工具承担（见 registerPlatformTools）。
+// exec_command（已有同语义的 terminal_exec）。
+// 其余主机工具（探测 / 写 / 计划任务 / 防火墙 / 服务启停 / 隔离封禁快照）由
+// MCP 目录按 agent_id 下发到目标机；remember 写入平台笔记库；
+// query_metrics / change_history / change_diff 见 registerPlatformTools。
 // ---------------------------------------------------------------------------
 
 // 只读探测工具名。
