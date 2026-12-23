@@ -1,0 +1,1 @@
+import{u as e}from"./stores.Ba0GOfDv.js";var t=`/api/v1/online-users`,n={getPage(n){return e({url:`${t}`,method:`get`,params:n})},getOverview(){return e({url:`${t}/overview`,method:`get`})},kick(n){return e({url:`${t}/${n}`,method:`delete`})}};export{n as t};
