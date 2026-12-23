@@ -832,7 +832,8 @@ collector:
 
 **Motty（MCP Server 与 LLM 层移植源，`motty-main/`）**
 
-- `internal/ai/mcp/{server,stdio,bridge,progress}.go`（本仓库只移植了 `server.go`）
+- `internal/ai/mcp/{server,stdio,bridge,progress}.go`（本仓库只移植了 `server.go`；Web 形态确定只走 HTTP MCP，不移植 stdio/bridge/progress）
+- `internal/workbench/ai_hub.go`（访问级别 / 动态切换 / 会话保持 / 降级取消）、`ai_mcp_config.go`（客户端配置模板）、`agent_host_scope_test.go`（按主机范围授权，参考语义）
 
 **Meerkat（我方落点，均在 `webserver/` 下，除非另注）**
 
@@ -871,3 +872,137 @@ collector:
    - 实机端到端冒烟（Collector/Agent/webserver 同版本升级后验证：文件变更 → 快照索引 → 回滚、忽略规则下发、心跳源状态、窗口同期信号）；
    - 自主 AI Runner 接入后消费 `RunRequest.RelatedChanges`；
    - 同步修正 `doc/change-module-porting-plan.md` 中「六源全部对齐 / 快照回滚已落地」等表述，并以 §5.11 为准。
+
+---
+
+## 15. MCP 治理对齐（2026-12-18，向 Motty HTTP 侧靠近）
+
+Web 形态只保留 HTTP MCP（不引入 stdio / bridge / 独立回环端口），在 HTTP 侧补齐以下能力：
+
+| 能力 | 落点 | 说明 |
+| --- | --- | --- |
+| 三档访问级别 `observe / ask / allow-all` | `internal/ai/settings.go`、`mcpserver.go` | 替代旧 `allow_high_risk` 布尔开关；旧库仅存该值且为 on 时自动映射为 `allow-all` |
+| 级别切换保留会话 | `mcpserver.go`、`internal/ai/mcp/server.go` | 仅令牌变化才重建 Server 实例；访问级别通过动态 Catalog/Dispatch 原地下发，`Mcp-Session-Id` 不断；降低级别时取消已放行的在途调用（含等待审批） |
+| 询问级别 Web 审批 | `mcpapprovals.go`、`api/v1/ai_mcp.go`、`internal/ai/mcpapprovals.go` | 落 `sa_ai_approvals`（`run_id` 以 `mcp:` 开头），在「AI 中心 → MCP 管理」页批准/拒绝，10 分钟超时自动拒绝 |
+| 调用审计 | `mcpaudit.go`、`sa_ai_mcp_calls` | 每次 `tools/call`（含被护栏/策略/主机范围/未知工具拒绝）记录级别、风险、决策、参数摘要、耗时、会话、IP、错误原因；MCP 管理页可筛选查看 |
+| 主机授权范围 | `mcphostscope.go`、`sa_ai_mcp_host_grants` | `all / none / selected`；按 `agentId` 过滤平台工具的查询结果并拒绝越权参数；受限时禁用 `agents_security` 全平台汇总；不约束内部 AI 助手 |
+| Host/Origin 防护 | `mcpserver.go`、`internal/ai/mcp/server.go` | 可选 `mcp.allowed_hosts` / `mcp.allowed_origins`；鉴权前校验，浏览器 Origin 需命中白名单/同源/回环 |
+| HTTP 客户端配置模板 | `web/src/views/ai/mcp/index.vue` | 按客户端生成 Claude Code / Claude Desktop·Cursor / VS Code / Windsurf / Codex / CodeBuddy / Cherry / OpenCode 配置，预览隐藏令牌、复制含真实令牌；支持 `mcp.public_url` |
+| 结果能力 | `internal/ai/mcp/server.go` | `tools/call` 支持 `image` content 与 `structuredContent`（工具返回合法 JSON 对象/数组时自动附带） |
+| Web 同源入口 | `web/vite.config.ts`、`setup/server/templates/nginx.conf.tmpl`、`setup/linux/templates/nginx-linux.conf.tmpl` | 增加 `/mcp` 反代（关闭 buffering、长超时），客户端配置示例同源可用 |
+
+### 15.1 Motty 内置 MCP 工具移植矩阵（2026-12-18 第二批）
+
+Motty 的内置工具（`motty-main/internal/ai/tools/*.go`）已在平台工具注册表（`webserver/internal/ai/mcp_tools.go`、`mcp_notes.go`、`mcp_runtime.go`、`mcp_notes.go`）中按 Web 监控平台语义移植：
+
+| Motty 工具 | 平台实现 | 说明 |
+| --- | --- | --- |
+| `list_sessions` / `list_hosts` | ✅ | 活跃 SSH/VNC 会话与纳管 Agent 清单（受主机授权范围约束） |
+| `host_query` | ✅ | 查询纳管主机目录（hosts/groups/read） |
+| `host_edit` | ✅（平台适配） | 维护纳管主机远程连接配置（create/update/delete；凭据加密落库；不支持增删主机/分组） |
+| `host_resources` | ✅（已有） | 平台时序库资源摘要（agentId + minutes） |
+| `host_activity` | ✅ | 查询 `sa_ai_mcp_calls` 外部 MCP 调用审计（按目标主机过滤） |
+| `terminal_read` / `terminal_exec` / `terminal_send` | ✅ | 活跃 SSH 终端读屏/输入/可见终端执行；`terminal_exec` 也支持 agent_id 走主机命令通道 |
+| `terminal_exec_many` | ✅ | 2-8 台主机并行执行同一命令 |
+| `terminal_start` / `terminal_poll` / `terminal_stop` | ✅（平台适配） | 内存作业管理器：异步执行、轮询输出、标记取消（远端命令可能继续运行） |
+| `tool_output_read` | ✅ | 保留输出分页读取（10 分钟过期） |
+| `sftp_list` / `sftp_read` / `sftp_write` / `sftp_remove` | ✅ | 平台 SFTP/Agent 文件通道 |
+| `sftp_stat` / `sftp_checksum` | ✅ | 列父目录取元信息；流式哈希校验（拒绝符号链接） |
+| `sftp_upload` / `sftp_download` / `transfer_status` / `transfer_cancel` | ✅（受限） | 本机路径必须位于 `mcp.transfer_roots` 白名单；支持 fail/replace；resume 与递归暂不支持 |
+| `desktop_screenshot` / `desktop_act` | ✅（仅 native VNC） | 截图支持千分比区域裁剪；动作支持 click/move/type/key/wait（drag/scroll/修饰键暂不支持） |
+| `note_query` / `note_edit` | ✅ | 平台笔记库 `sa_ai_notes` / `sa_ai_note_folders`（search/read/tags/folders/hosts/host_groups；create/update/replace/folder_*） |
+| `rzsz_upload` / `rzsz_download` / `rzsz_status` | ❌ 不移植 | ZMODEM 依赖交互式终端原始字节流；Web 平台统一使用 SFTP 工具替代 |
+| `sftp_upload_selected` / `request_agent_mode` | ❌ 不移植 | 仅 Motty 桌面端 UI 内部/问答模式专用，不属于对外 MCP 目录 |
+
+新增配置项：`mcp.transfer_roots`（本地传输目录白名单，MCP 管理页「Host / Origin 防护」卡片可配置）。新增审计表列 `sa_ai_mcp_calls.target`（自动迁移）。
+
+---
+
+## 16. 事件中心自主 Runner 与捕捉率对齐（2026-12-22，向 OpsMini sentinel/trigger 全面对齐）
+
+> 背景：多机架构下事件中心「有延迟、有漏采」，且缺少 OpsMini 的每事件 AI 报告。经逐源比对，六源变更/auth/net/proc/log/webshell 采集与中心管线参数（Bus 去重 30min、聚合 10min）本已一致；真正差距是 security 家族无生产者、knownFamilies 缺口、多跳传输延迟、自主 AI Runner 缺失。
+
+### 16.1 捕捉率与延迟（P0）
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| security 信号生产者（中心本机） | `securitysvc` `Options.OnSignal` 回调 + `app.go` 装配 | FIM 变更（`security.fim.<path>`，critical 文件升 high）与威胁新发现（`security.threat.<kind>.<name>`，仅新增/重新激活触发）接入事件中心（对齐 OpsMini SecurityMonitor → sentinel 接线） |
+| security 信号生产者（Agent 侧） | `eventcenter.pollAgentScans` | 按水位轮询 `sec_agent_scans`（kind=threat）payload 里的 findings 转信号；首次轮询锚定当前最大 id |
+| knownFamilies 补齐 | `engine.go` | 补 `change`、`file.integrity`（自定义策略可命中） |
+| webshell-respond 默认策略 | `engine.go defaultPolicies` | assist + AutoTools `[quarantine_file,freeze_process,block_ip]`，Cooldown 3600（对齐 OpsMini） |
+| 默认策略补 Verify/MaxTokens | `defaultPolicies` | auth/proc/log-growth 补 OpsMini 同款断言文本；全策略补 MaxTokens（80k–150k） |
+| Bus 丢弃收敛 | `bus.go` | 缓冲 256→1024；满时短暂阻塞重试（8×250ms）再计数丢弃 |
+| 队列截断丢弃修复 | `server/internal/state/perception.go` | >500 行分块循环写入（原先静默截断=永久丢失） |
+| 延迟收敛 | `queue.go` 5s→2s、`service.go` pollSources 60s→15s（首跑 3s）、client 感知上报 tick 10s→5s、`filewatch_linux.go` 60s→20s | 全部对齐 OpsMini 的秒级感知 |
+
+### 16.2 自主 AI Runner + 每事件报告（P1）
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| Runner 实现 | `internal/ai/event_runner.go` `RunEventIncident` | shadow=ModeAsk 全只读；assist=AutoTools 自动 + confirm 动作挂起（落 `sa_ai_approvals` pending、取消运行、事件转 awaiting_approval）；auto=白名单自动。写预算（MaxWrites）与 token 预算运行时记账，超限取消 |
+| 响应工具（8 个） | `registerEventResponseTools` | quarantine_file / restore_quarantine / freeze_process / resume_process / block_ip / unblock_ip / truncate_log / snapshot_path，均为 L1 低危写；经 `app/event_runner_wire.go` 闭包调用事件中心 Do* 方法（复用动作审计与急停检查） |
+| 装配适配 | `app/event_runner_wire.go` `aiEventRunner` | engine.Runner ⇄ ai.Service 双向映射；`setupEventCenter` 调 `SetRunner` 接入 |
+| 报告归档 | `ArchiveReport("自主处置/<title>")` | 复用单文件 HTML 三件套；`Incident.ReportRel`、`Run.Tokens/ReportRel` 新列（AutoMigrate） |
+| 急停联动 | `Engine.Paused` 钩子 | 急停期间自动运行强制降级 shadow（对齐 OpsMini kill-switch） |
+| API | `GET/POST /eventcenter/incidents/:id/report`、`POST .../shadow-review`、`GET /eventcenter/shadow-report`、`GET/PUT /eventcenter/token-budget` | 报告元信息/手动生成（manual 只读分析，运行记 `policy_name=manual`）/影子复核/token 配额 |
+| 前端 | `IncidentsTab.vue`「报告」按钮 + `IncidentDetailDialog.vue`「AI 报告」区块 | 有 reportRel 显示查看/下载（fetch-blob），无报告可一键生成；显示影子复核结论 |
+
+### 16.3 次级对齐（P2）
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| Verify 断言引擎 | `eventcenter/verify.go` | no_new_signal（查信号）/ process_absent / disk_usage_lt（SSH exec）；断言失败重试一次（半超时 ≥60s，prompt 注明勿重复已完成动作）；仍失败→事件 failed + 自动回滚可逆动作（隔离→还原、封禁→解封、冻结→恢复；NoAutoRollback 跳过） |
+| NoModel 语义 | `RunResult.NoModel` | 未配置 AI 服务商不算失败：事件回 open 并给配置指引，不进熔断计数 |
+| shadow-review | `eventcenter/shadow.go` | 30 分钟周期 + 手动端点；would_help（同族信号仍在增长）/ unnecessary（运行后 60 分钟无同族信号）/ unknown；`ec_shadow_reviews` 表；`ShadowReport` 列表接口 |
+| token 配额 | `eventcenter/budget.go` | `ec_token_daily_limit` 设置键 + 今日用量聚合（SUM(ec_runs.tokens)）；Runner 启动前检查，超限 skipped；策略 `MaxTokens` 列为单次上限（默认 200000，OpsMini 同款） |
+| 审批过期清扫 | `service.go sweepSuspensions` | 2 分钟周期：挂起事件的审批记录 rejected/expired → 事件转 skipped、挂起运行闭环（人工处置出口不受影响） |
+
+### 16.4 决策记录与不做项
+
+| 项 | 决策 |
+| --- | --- |
+| assist 审批深度 | 挂起 + 人工处置出口（不做断点续跑——沿用 §5.10 刻意不做的既有决策）；挂起时落审批留痕，管理员在事件详情用现成处置按钮闭环 |
+| 报告打开方式 | 沿用 JWT + fetch-blob（不引入 `?token=` 查询串鉴权面） |
+| Windows 日志暴涨/登录 tail | 不做（OpsMini Windows 侧同样禁用；我方 Windows authwatch 反而更强） |
+| gRPC lockstep 改造 | 本批不动（感知与指标 1:1 交替已保底；协议行为改动风险大，需专项） |
+
+### 16.5 验证记录（2026-12-22）
+
+- `go build ./...` + `go vet ./...`：webserver / server / client（GOOS=linux 与 windows）全部通过。
+- 新增单测全部通过：`eventcenter/verify_test.go`（断言解析/参数清洗/IP 提取/knownFamilies）、`ai/event_runner_test.go`（报告任务名清洗/prompt 组装/写动作判定/AllowList 注册）。
+- 前端 `pnpm type-check` 通过；改动文件 ESLint 干净（存量 2 个 error 在未触碰的 terminal/dangerous-command 页面）。
+- 依赖 PostgreSQL 的存量测试因本机无测试 DSN（`WEBSERVER_TEST_PG_DSN`）失败，与本批无关。
+- 需重启生效：webserver（全部 P0/P1/P2 中心侧）、collector（队列分批写入）、monitor-agent（上报 tick 与 filewatch 间隔，需 Agent 升级）。
+- 端到端冒烟（用户执行）：触发告警/变更 → 事件中心出现事件 → 自动生成报告 → 列表「报告」按钮与详情「AI 报告」区块可打开 → 手动生成/影子复核/token 配额。
+
+### 16.6 事件 ↔ 变更联动与攻击链展示对齐（2026-12-22 第二批）
+
+> 对照截图逐项核对后补齐：opsmini 事件详情的「相关变更（最近 30 分钟）」区块与变更模块抽屉互通、攻击链「覆盖环节」chips 带来源场景小标、策略页 token 额度与影子有效率卡片。
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| 相关变更区块（前端缺失补齐） | `IncidentDetailDialog.vue` | `relatedChanges` 此前只加载未渲染；补「相关变更（最近 30 分钟）（N）」区块：时间 / 类型徽标 / 对象 +增-删 · 相关性 / 「详情」按钮 → **复用变更模块 `ChangeDetailDrawer`**（复核理由 / diff / 回滚 / 已并入攻击链）；底部注明「这些只是时间上接近的变更，不等于原因」 |
+| 攻击链环节来源小标 | 后端 `CampaignSources`（query.go）+ 列表/详情/事件详情三个接口返回 `sources` | 对齐 OpsMini：`sources[campaignId][stage] = families` 由成员事件动态派生（变更成员 → persistence，其余按 stageOfFamily），不落库；前端环节 chips 渲染「持久化·变更」「外联控制·网络外联」 |
+| 事件详情攻击链区块 | `IncidentDetailDialog.vue` | 环节 chips（带小标）+ 置信度徽标 + 叙述（含「覆盖 N 环节、M 事件，置信度 X」） |
+| 攻击链 tab | `CampaignsTab.vue` | 提示文案换为 opsmini 完整版（说明持久化并入规则）；子行改共享指标摘要（前 3 + 余数）；「覆盖环节」列改 chips（带来源小标）；操作列改「查看事件」；链详情弹窗补 chips + 置信度 |
+| 策略页 token 额度 | `PoliciesTab.vue` | 「每日 token 额度」输入 + 「今日已用 N」实时值（token-budget 接口），保存与降噪同卡 |
+| 策略页影子有效率 | `PoliciesTab.vue` + `ShadowStats7d`（shadow.go） | 「影子有效率（近 7 天）」卡片：would_help / unnecessary / unknown 计数 chips + 刷新 + 判定口径说明；shadow-report 接口附带 `stats` |
+
+验证：webserver `go build`/`go vet`/`go test ./internal/eventcenter/` 通过；前端 `vue-tsc --noEmit` 通过、改动文件 ESLint 干净。
+
+### 16.7 自主 Runner 工具全量对齐 + 策略触发修复（2026-12-22 第三批）
+
+> 对照 OpsMini 策略编辑器（工具 chips / Token 上限 / 验证断言说明）与事件处置报告逐项核对后的补齐。
+
+| 项 | 落点 | 说明 |
+| --- | --- | --- |
+| **策略不触发根因修复** | `eventcenter/service.go Run()` | 启动顺序 bug：`Run()` 无条件 `Engine.Runner = ManualRunner{}`，把装配层已挂的 AI Runner 覆盖掉，所有触发都得到「Runner 未接入」。改为仅 `Runner == nil` 时落默认值 |
+| 响应工具补 `restore_snapshot` | `ai/event_runner.go` + `app/event_runner_wire.go` | 响应工具凑齐 OpsMini 全套 10 个；快照语义改为文件级备份（`cp -p` 到 `/var/tmp/meerkat-snap/` + `.orig` 旁路记录原路径），`restore_snapshot{archive}` 校验归档必须位于快照目录下、回读原路径二次校验后 `cp` 回写 |
+| **只读探测工具 9 个新移植** | `registerEventReadTools` | `sys_overview / list_processes / list_ports / list_services / list_disks / list_network / dir_usage / read_file / search_logs`：OpsMini 直读本机，我方改为「参数字符集白名单清洗 → 服务端预组装只读命令 → 事件中心 SSH/Agent 执行通道下发」；此前策略 AllowTools 里引用的这些工具名在 Runner 中并不存在（未注册），模型调用只会得到「工具未注册」 |
+| 验证断言补齐至 5 种 | `eventcenter/verify.go` | 补 `port_listen`（ss 检查端口监听）、`service_active`（systemctl is-active）；`no_new_signal` 排除本事件自身信号（对齐 OpsMini：本事件的信号是触发原因不是回归） |
+| 默认策略对齐 | `engine.go defaultPolicies` | readTools 补 `dir_usage`（与 OpsMini 9 工具一致）；webshell-respond AllowTools 补 `restore_quarantine` / `restore_snapshot` |
+| **策略编辑器升级** | `PoliciesTab.vue` | 允许/拒绝/免确认工具从 JSON 文本框改为**可点击 chips**（19 个工具 = 只读 9 + 响应 10，带悬浮说明与读写区分色）；补 **Token 上限** 输入与**验证断言**输入（含五种类型示例与字段说明）、处置剧本/工具语义说明 |
+
+**升级注意**：`SeedDefaults` 按名跳过已存在的策略（尊重用户修改），因此**升级前已播种的默认策略不会自动获得新工具**（如 dir_usage / restore_snapshot）。在策略页对旧策略点「编辑 → 保存」即可刷新工具清单；或删除旧默认策略后重启重新播种。
+
+验证：`go build ./...` / `go vet ./...` 通过；`internal/ai` 新增 5 组单测（路径清洗/关键词清洗/shQuote/探测工具白名单/快照工具注册）全部通过；前端 `vue-tsc --noEmit` 通过。
