@@ -13,6 +13,8 @@ import (
 
 	"github.com/robfig/cron/v3"
 	"gorm.io/gorm"
+
+	"github.com/company/monitor-webserver/pkg/textx"
 )
 
 // Service 提供计划任务的调度、管理与执行能力。
@@ -397,10 +399,7 @@ func (s *Service) runAgentJob(ctx context.Context, j Job, runner AgentRunner) (s
 	if summary == "" {
 		summary = "巡检完成（无结论文本）"
 	}
-	if len(summary) > 300 {
-		summary = summary[:300] + "…"
-	}
-	msg := summary
+	msg := textx.Truncate(summary, 300)
 	if result.ReportPath != "" {
 		msg += "（报告：" + result.ReportPath + "）"
 	}
@@ -464,16 +463,20 @@ func (s *Service) execute(j Job, triggerBy string) {
 	duration := time.Since(start)
 	jobMsg := fmt.Sprintf("[%s] %s 耗时 %s", triggerBy, msg, duration)
 
+	// 按列宽限长并保证合法 UTF-8：超长或含残缺多字节字符的值会被 PostgreSQL 拒绝
+	// （22001 / 22021）。此前这里忽略写入错误，AI 任务的执行日志就是这样一条都没留下。
 	log := JobLog{
 		Name:          j.Name,
 		Group:         j.Group,
 		InvokeTarget:  j.InvokeTarget,
-		JobMessage:    jobMsg,
+		JobMessage:    textx.TruncateRunes(jobMsg, jobLogMessageMaxRunes),
 		Status:        status,
-		ExceptionInfo: exception,
+		ExceptionInfo: textx.TruncateRunes(exception, jobLogExceptionMaxRunes),
 		CreatedAt:     time.Now(),
 	}
-	_ = s.db.Create(&log)
+	if err := s.db.Create(&log).Error; err != nil {
+		slog.Error("计划任务执行日志写入失败", "job_id", j.ID, "job_name", j.Name, "err", err)
+	}
 }
 
 // bookkeepAgentRun 更新 AI 任务的连续失败计数；达到阈值自动停用任务并记录原因。

@@ -59,6 +59,8 @@ type Campaigner struct {
 	// 避免 eventcenter 反向依赖 change 包。只有「复核判定 suspicious 且对象是
 	// 持久化机制」时返回 stage；其余返回 false，变更保持独立事件。
 	ChangeStage func(inc Incident) (string, bool)
+	// Notify 攻击链升级为 critical 时的通知钩子（app 层注入通知服务；nil 表示不通知）。
+	Notify func(camp Campaign, incidents []Incident)
 }
 
 // NewCampaigner builds a correlator.
@@ -313,6 +315,7 @@ func (c *Campaigner) link(camp *Campaign, inc Incident, stage string, score floa
 		}
 	}
 
+	prevSev := camp.Severity
 	sev := camp.Severity
 	if SeverityRank(inc.Severity) > SeverityRank(sev) {
 		sev = inc.Severity
@@ -354,6 +357,11 @@ func (c *Campaigner) link(camp *Campaign, inc Incident, stage string, score floa
 		return
 	}
 	c.DB.Model(&Incident{}).Where("id = ?", inc.ID).Update("campaign_id", camp.ID)
+	if prevSev != SeverityCritical && camp.Severity == SeverityCritical && c.Notify != nil {
+		var list []Incident
+		c.DB.Where("campaign_id = ?", camp.ID).Order("first_seen").Find(&list)
+		c.Notify(*camp, list)
+	}
 }
 
 // create opens a new campaign from a seed incident.

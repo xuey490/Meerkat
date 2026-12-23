@@ -263,6 +263,43 @@ func (s *Service) Send(message resourcealert.NotifyMessage) resourcealert.Notify
 	return result
 }
 
+// Broadcast 向全部启用中的通知渠道广播一条消息（不依赖告警规则绑定）。
+//
+// 事件中心自主处置的「等待确认 / 处置完成」通知走这里：它不属于某条资源
+// 告警规则，但同样需要留痕在 alert_notifications（发送日志可排障）。
+func (s *Service) Broadcast(message resourcealert.NotifyMessage) resourcealert.NotifyResult {
+	result := resourcealert.NotifyResult{}
+	channels, err := s.store.EnabledChannels()
+	if err != nil {
+		s.logger.Error("查询启用中的通知渠道失败", "error", err)
+		return result
+	}
+	for _, channel := range channels {
+		sendErr := s.dispatch(channel, message)
+		record := Notification{
+			AlertID: message.AlertID, RuleID: message.RuleID, ChannelID: channel.ID,
+			ChannelType: channel.Type, Event: message.Event, CreatedAt: time.Now(),
+		}
+		if sendErr != nil {
+			record.Status = StatusFailed
+			record.ErrorMessage = sendErr.Error()
+			result.Errors = append(result.Errors, ChannelTypeLabel(channel.Type)+": "+sendErr.Error())
+			s.logger.Warn("事件中心通知发送失败",
+				"channel", channel.Name, "type", channel.Type, "error", sendErr)
+		} else {
+			record.Status = StatusSent
+			result.Channels = append(result.Channels, channel.Type)
+			if channel.Type != ChannelPanel {
+				result.Delivered = true
+			}
+		}
+		if logErr := s.store.LogNotification(&record); logErr != nil {
+			s.logger.Warn("写入通知发送日志失败", "error", logErr)
+		}
+	}
+	return result
+}
+
 // dispatch 把消息发往单个渠道。
 //
 // 参数 Parameters:

@@ -162,14 +162,19 @@ type Incident struct {
 	PolicyName  string    `gorm:"column:policy_name;size:96" json:"policyName"`
 	Mode        string    `gorm:"column:mode;size:16" json:"mode"`
 	SessionID   string    `gorm:"column:session_id;size:64" json:"sessionId"`
-	Summary     string    `gorm:"column:summary;type:text" json:"summary"`
-	VerifyState string    `gorm:"column:verify_state;size:24" json:"verifyState"`
+	// ReportRel 是本次处置运行的归档报告（相对 reports_dir 的路径，HTML）。
+	// 空表示尚未生成过报告；前端据此显示「报告」入口（对齐 OpsMini report_rel）。
+	ReportRel   string `gorm:"column:report_rel;size:256" json:"reportRel"`
+	Summary     string `gorm:"column:summary;type:text" json:"summary"`
+	VerifyState string `gorm:"column:verify_state;size:24" json:"verifyState"`
 	// CampaignID links incidents that look like stages of the same intrusion.
 	// Empty means "stands on its own" — that is the normal case.
 	CampaignID string `gorm:"column:campaign_id;size:32;index" json:"campaignId"`
 	// ShadowVerdict is the automated retrospective on a shadow run:
 	// would_help / unnecessary / unknown. Empty until reviewed.
 	ShadowVerdict string `gorm:"column:shadow_verdict;size:24" json:"shadowVerdict"`
+	// ActionChecks 是最近一次运行的验证断言结果 JSON（快照，详情页直接展示）。
+	ActionChecks string `gorm:"column:action_checks;type:text" json:"actionChecks"`
 	// ApprovalID links to sa_ai_approvals when the run is suspended waiting
 	// for a human. Empty in every other state.
 	ApprovalID string     `gorm:"column:approval_id;size:128;index" json:"approvalId"`
@@ -196,10 +201,13 @@ type TriggerPolicy struct {
 	MaxWrites   int    `gorm:"column:max_writes" json:"maxWrites"`
 	MaxSteps    int    `gorm:"column:max_steps" json:"maxSteps"`
 	MaxSeconds  int    `gorm:"column:max_seconds" json:"maxSeconds"`
-	AllowTools  string `gorm:"column:allow_tools;type:text" json:"allowTools"`
-	DenyTools   string `gorm:"column:deny_tools;type:text" json:"denyTools"`
-	AutoTools   string `gorm:"column:auto_tools;type:text" json:"autoTools"`
-	Verify      string `gorm:"column:verify;type:text" json:"verify"`
+	// MaxTokens 是单次处置运行的 token 预算上限（0 = 用 Runner 默认值）。
+	// 超出预算的运行按预算耗尽处理（skipped/failed），防止异常事件烧穿配额。
+	MaxTokens  int    `gorm:"column:max_tokens" json:"maxTokens"`
+	AllowTools string `gorm:"column:allow_tools;type:text" json:"allowTools"`
+	DenyTools  string `gorm:"column:deny_tools;type:text" json:"denyTools"`
+	AutoTools  string `gorm:"column:auto_tools;type:text" json:"autoTools"`
+	Verify     string `gorm:"column:verify;type:text" json:"verify"`
 	// NoAutoRollback disables the automatic undo when verification fails.
 	NoAutoRollback bool   `gorm:"column:no_auto_rollback" json:"noAutoRollback"`
 	Notify         string `gorm:"column:notify;size:128" json:"notify"`
@@ -230,15 +238,21 @@ type Run struct {
 	Steps      int    `gorm:"column:steps" json:"steps"`
 	Tools      int    `gorm:"column:tools" json:"tools"`
 	Writes     int    `gorm:"column:writes" json:"writes"`
+	// Tokens 是本次运行的 token 消耗（输入+输出合计；0 表示未统计）。
+	Tokens int `gorm:"column:tokens" json:"tokens"`
+	// ReportRel 是本次运行归档的报告路径（相对 reports_dir）。
+	ReportRel string `gorm:"column:report_rel;size:256" json:"reportRel"`
 	// Attempt counts the tries for this incident: 1 = first pass, 2 = the one
 	// retry allowed after a failed verification.
-	Attempt    int        `gorm:"column:attempt" json:"attempt"`
-	Skipped    string     `gorm:"column:skipped;type:text" json:"skipped"`
-	Summary    string     `gorm:"column:summary;type:text" json:"summary"`
-	Error      string     `gorm:"column:error;size:512" json:"error"`
-	Operator   string     `gorm:"column:operator;size:64" json:"operator"`
-	StartedAt  time.Time  `gorm:"column:started_at" json:"startedAt"`
-	FinishedAt *time.Time `gorm:"column:finished_at" json:"finishedAt,omitempty"`
+	Attempt int `gorm:"column:attempt" json:"attempt"`
+	// ActionChecks 是运行后验证断言的结果 JSON（空 = 未配置验证）。
+	ActionChecks string     `gorm:"column:action_checks;type:text" json:"actionChecks"`
+	Skipped      string     `gorm:"column:skipped;type:text" json:"skipped"`
+	Summary      string     `gorm:"column:summary;type:text" json:"summary"`
+	Error        string     `gorm:"column:error;size:512" json:"error"`
+	Operator     string     `gorm:"column:operator;size:64" json:"operator"`
+	StartedAt    time.Time  `gorm:"column:started_at" json:"startedAt"`
+	FinishedAt   *time.Time `gorm:"column:finished_at" json:"finishedAt,omitempty"`
 }
 
 // TableName 返回运行记录表名。
@@ -262,12 +276,38 @@ type ActionLog struct {
 	Operator   string `gorm:"column:operator;size:64" json:"operator"`
 	DurationMS int64  `gorm:"column:duration_ms" json:"durationMs"`
 	// Source 记录动作来源：ai（AI 助手审批镜像）/ eventcenter（事件处置）/ manual。
-	Source    string    `gorm:"column:source;size:24" json:"source"`
+	Source string `gorm:"column:source;size:24" json:"source"`
+	// Undone 标记该可逆动作是否已被回滚（自动验证失败回滚或人工回滚）。
+	Undone bool `gorm:"column:undone" json:"undone"`
+	// UndoneAt 回滚时间。
+	UndoneAt *time.Time `gorm:"column:undone_at" json:"undoneAt,omitempty"`
+	// UndoError 最近一次回滚失败的原因；回滚成功后为空。
+	UndoError string    `gorm:"column:undo_error;size:512" json:"undoError,omitempty"`
 	CreatedAt time.Time `gorm:"column:created_at" json:"createdAt"`
 }
 
 // TableName 返回动作审计表名。
 func (ActionLog) TableName() string { return "ec_actions" }
+
+// Suspension 保存一次挂起运行（awaiting_approval）的续跑现场。
+//
+// 对齐 OpsMini aiagent 的会话持久化：运行停在需人工确认的动作处时，把
+// 已有消息历史与待确认工具调用落库，人工批准/拒绝后从这里继续推理，而不是
+// 重新跑一遍（重新跑会重复执行已完成的取证动作）。
+type Suspension struct {
+	// ApprovalID 主键：与 sa_ai_approvals.id / ec_incidents.approval_id 对应。
+	ApprovalID string `gorm:"column:approval_id;primaryKey;size:128" json:"approvalId"`
+	// IncidentID 所属事件。
+	IncidentID string `gorm:"column:incident_id;size:32;index" json:"incidentId"`
+	// RunID 所属运行记录主键。
+	RunID uint `gorm:"column:run_id" json:"runId"`
+	// StateJSON 续跑现场（历史消息、待确认调用索引、计数器与预算等）。
+	StateJSON string    `gorm:"column:state_json;type:text" json:"stateJson"`
+	CreatedAt time.Time `gorm:"column:created_at" json:"createdAt"`
+}
+
+// TableName 返回挂起现场表名。
+func (Suspension) TableName() string { return "ec_suspensions" }
 
 // QuarantineItem is a file moved out of the way instead of being deleted. The
 // original path, checksum and mode are kept so it can be restored verbatim.
@@ -379,6 +419,10 @@ func Migrate(db *gorm.DB) error {
 		&BlockedIP{},
 		&Campaign{},
 		&Setting{},
+		// 影子复核记录（shadow-review）。
+		&ShadowReview{},
+		// 挂起运行的续跑现场（审批通过/拒绝后继续执行）。
+		&Suspension{},
 		// 感知信号队列：与 collector 侧 state.PerceptionSignalRow 同一张表
 		//（collector 写、本包拉干）。两边都做 AutoMigrate，先启动者建表。
 		&PerceptionQueueRow{},
