@@ -55,9 +55,9 @@ type authStateWindows struct {
 // wevtEvent 是 wevtutil XML 输出里的一条事件（只取需要的字段）。
 type wevtEvent struct {
 	System struct {
-		EventID      uint32 `xml:"EventID"`
+		EventID       uint32 `xml:"EventID"`
 		EventRecordID uint64 `xml:"EventRecordID"`
-		TimeCreated  struct {
+		TimeCreated   struct {
 			SystemTime string `xml:"SystemTime,attr"`
 		} `xml:"TimeCreated"`
 	} `xml:"System"`
@@ -293,27 +293,23 @@ func (w *authWatcherWindows) handleEvent(ev *wevtEvent, recordID uint64) *Signal
 	recentFails := len(w.state.Fails[ip])
 	_, seen := w.state.SeenIP[ip]
 
-	var severity, reason string
+	severity, reason := SeverityInfo, "常规登录"
 	switch {
-	case seen && recentFails >= 5:
-		severity, reason = SeverityHigh, "爆破后成功登录"
+	case recentFails >= 5:
+		severity, reason = SeverityCritical, "爆破后成功登录"
 	case !seen && offHours:
 		severity, reason = SeverityHigh, "非工作时段 + 首次出现的来源地址"
 	case !seen:
 		severity, reason = SeverityMedium, "首次出现的来源地址"
 	case offHours:
 		severity, reason = SeverityMedium, "非工作时段登录"
-	default:
-		// 常规登录：只记 IP 集合，不产信号（与 Linux 版一致的取舍）。
-		w.state.SeenIP[ip] = now.Format(time.RFC3339)
-		return nil
 	}
 	sig := newSignal(SignalKindAuth, FamilyAuth, FingerprintLogin, ip, severity,
 		"Windows 登录："+user+" 来自 "+ip+"（"+reason+"）").
 		withEvidence(map[string]any{
 			"user": user, "ip": ip, "new_ip": !seen, "off_hours": offHours,
 			"recent_failures": recentFails, "logon_type": logonType,
-			"event_id": 4624, "record_id": recordID,
+			"reason": reason, "event_id": 4624, "record_id": recordID,
 		}).
 		withTags("mitre:T1078", "scenario:windows_login")
 	if !seen {

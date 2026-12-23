@@ -518,7 +518,9 @@ func perceptionWorker(ctx context.Context, cfg config.Config, worker *perception
 	}
 	go worker.Run(ctx)
 
-	drain := time.NewTicker(10 * time.Second)
+	// 5s 一轮（对齐 OpsMini 的秒级感知）：队列 Peek 是纯内存操作，高频空转
+	// 开销可忽略；收益是感知信号从采集到上报的等待从平均 5s 降到 2.5s。
+	drain := time.NewTicker(5 * time.Second)
 	defer drain.Stop()
 	for {
 		select {
