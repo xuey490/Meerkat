@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>部署指南 · Meerkat 服务器集群监控平台</title>
+  <meta name="description" content="Meerkat 部署指南：Windows 与 Ubuntu 一键部署、发布包打包、Agent 分发包接入、端口清单、日常运维命令与常见问题。">
+  <meta name="theme-color" content="#0a1226">
+  <link rel="icon" type="image/svg+xml" href="assets/img/favicon.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+  <script>document.documentElement.classList.add('js');</script>
+</head>
+<body class="page-deploy">
+  <div class="scroll-progress" aria-hidden="true"></div>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html" aria-label="Meerkat 首页">
+        <img src="assets/img/favicon.svg" alt="" width="38" height="38">
+        <span class="brand-text"><strong>Meerkat</strong><small>服务器集群监控平台</small></span>
+      </a>
+
+      <nav class="main-nav" id="mainNav" aria-label="主导航">
+        <a href="index.html">首页</a>
+        <a href="intro.html">产品介绍</a>
+        <a href="deploy.html" class="active" aria-current="page">部署指南</a>
+        <a href="docs.html">简易文档</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="header-social">
+          <a class="icon-link github" href="https://github.com/xuey490/Meerkat" target="_blank" rel="noopener noreferrer" aria-label="GitHub 开源仓库" title="GitHub 开源仓库">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+          </a>
+          <a class="icon-link gitee" href="https://gitee.com/fsscms/Meerkat" target="_blank" rel="noopener noreferrer" aria-label="Gitee 开源仓库" title="Gitee 开源仓库">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11.984 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.016 0zm6.09 5.333c.328 0 .593.266.592.593v1.482a.594.594 0 0 1-.593.592H9.777c-.982 0-1.778.796-1.778 1.778v5.63c0 .327.266.592.593.592h5.63c.982 0 1.778-.796 1.778-1.778v-.296a.593.593 0 0 0-.592-.593h-4.15a.592.592 0 0 1-.592-.592v-1.482a.593.593 0 0 1 .593-.592h6.815c.327 0 .593.265.593.592v3.408a4 4 0 0 1-4 4H5.926a.593.593 0 0 1-.593-.593V9.778a4.444 4.444 0 0 1 4.445-4.444h8.296Z"/></svg>
+          </a>
+        </div>
+        <a class="btn btn-primary btn-sm" href="https://monitor.phpframe.org/" target="_blank" rel="noopener noreferrer">在线演示</a>
+        <button class="nav-toggle" type="button" aria-label="打开导航菜单" aria-controls="mainNav" aria-expanded="false">
+          <span></span><span></span><span></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Page hero -->
+    <section class="page-hero">
+      <div class="container">
+        <nav class="breadcrumb" aria-label="面包屑">
+          <a href="index.html">首页</a><span>/</span><span>部署指南</span>
+        </nav>
+        <span class="eyebrow">DEPLOYMENT GUIDE · 部署指南</span>
+        <h1>从空白机器，<br>到<span class="hl">第一台主机上线</span>。</h1>
+        <p class="lead">Meerkat 提供 Windows 与 Ubuntu 两套正式发布包，也保留源码开发脚本。按下面的顺序操作：先装中心机，再用中心机生成的 Agent 分发包接入被监控机。</p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="#windows">Windows 一键部署</a>
+          <a class="btn btn-secondary" href="#linux">Ubuntu 部署</a>
+          <a class="btn btn-secondary" href="#dev">源码开发模式</a>
+        </div>
+        <div class="hero-meta">
+          <span class="tag">Windows Server 2016+</span>
+          <span class="tag">Ubuntu 20.04+</span>
+          <span class="tag">无 Docker</span>
+          <span class="tag">管理员 / root 权限</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Paths -->
+    <section class="section-tight">
+      <div class="container">
+        <div class="path-grid">
+          <a class="path-card featured reveal" href="#windows">
+            <div class="path-top">
+              <span class="path-ico" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none"><path d="M4 5.5l7-1v7H4v-6zM12 4.3l8-1.2v8.4h-8V4.3zM4 12.5h7v7l-7-1v-6zM12 12.5h8v8.4l-8-1.2v-7.2z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+              </span>
+              <span class="path-badge">推荐 · WINDOWS</span>
+            </div>
+            <h3>Windows 发布包</h3>
+            <p>适合 Windows Server 2016+ / Win10+。解压后运行 install.ps1 一键安装，monitor.cmd 管理全生命周期。</p>
+            <span class="path-link">查看 Windows 步骤</span>
+          </a>
+
+          <a class="path-card reveal" href="#linux">
+            <div class="path-top">
+              <span class="path-ico" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="4.5" width="17" height="15" rx="2.6" stroke="currentColor" stroke-width="1.7"/><path d="M7 9.5l3 2.5-3 2.5M12.5 14.5H17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+              <span class="path-badge">UBUNTU 20.04+</span>
+            </div>
+            <h3>Ubuntu 发布包</h3>
+            <p>适合 Ubuntu 20.04 / 22.04 / 24.04 x86_64。systemd 托管，monitor.sh 使用同一套管理动词。</p>
+            <span class="path-link">查看 Ubuntu 步骤</span>
+          </a>
+
+          <a class="path-card reveal" href="#dev">
+            <div class="path-top">
+              <span class="path-ico" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none"><path d="M8.5 8L4 12l4.5 4M15.5 8L20 12l-4.5 4M13.5 5.5l-3 13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </span>
+              <span class="path-badge">DEV MODE</span>
+            </div>
+            <h3>源码开发模式</h3>
+            <p>适合本地开发与联调。用仓库脚本安装依赖、编译三端并启动，不含发布包的自动升级与回滚。</p>
+            <span class="path-link">查看开发模式</span>
+          </a>
+        </div>
+
+        <div class="callout blue reveal" style="margin-top:20px">
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="7.2" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v4.2M10 6.4v.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <div><strong>部署前请知道：</strong>本项目不使用 Docker。Windows 用计划任务 + 原生服务托管，Linux 用 systemd；正式部署中只有控制台端口（默认 <code>8088</code>）与 Collector gRPC（默认 <code>9500</code>）对外开放，其余组件只监听回环地址。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Windows -->
+    <section class="section section-white deploy-section" id="windows">
+      <div class="container">
+        <div class="section-head reveal">
+          <div>
+            <span class="eyebrow">01 / WINDOWS 正式部署</span>
+            <h2>Windows 中心机：<br>解压、安装、体检。</h2>
+          </div>
+          <p>适用于 64 位 Windows 10 / Windows Server 2016 及以上，需要管理员权限。发布包需解压后运行，不要直接在 zip 里执行；机器名与安装路径建议只使用英文字母、数字和 <code>.</code> <code>_</code> <code>-</code>。</p>
+        </div>
+
+        <div class="steps">
+          <div class="step reveal">
+            <span class="step-num">01</span>
+            <div class="step-body">
+              <h3>在开发机打包发布包</h3>
+              <p>已有发布包可跳过这一步。打包脚本会编译 Go 程序、构建前端、收集第三方组件并生成服务端 / Agent 分发包。</p>
+              <div class="code-block">
+                <div class="code-head"><span class="code-lang">PowerShell</span><button class="copy-btn" type="button" data-copy>复制</button></div>
+<pre><code>powershell -ExecutionPolicy Bypass -File .\setup\build-release.ps1
+
+# 默认 -OS All，产物位于 setup\release\：
+#   monitor-server-&lt;版本&gt;-win-x64.zip
+#   monitor-server-&lt;版本&gt;-linux-x64.tar.gz
+#   monitor-agent-&lt;版本&gt;-win-x64.zip / -linux-x64.tar.gz
+#   SHA256SUMS.txt</code></pre>
+              </div>
+            </div>
+          </div>
+
+          <div class="step reveal">
+            <span class="step-num">02</span>
+            <div class="step-body">
+              <h3>安装中心机</h3>
+              <p>把 <code>monitor-server-&lt;版本&gt;-win-x64.zip</code> 拷到中心机并解压，在解压目录以管理员身份运行：</p>
+              <div class="code-block">
+                <div class="code-head"><span class="code-lang">PowerShell · 管理员</span><button class="copy-btn" type="button" data-copy>复制</button></div>
+<pre><code># 基本安装：-ServerAddress 是 Agent 访问中心所用的 IP 或域名
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -ServerAddress 10.0.0.5
+
+# 或双击 install.cmd；无人值守并顺带把本机纳入监控：
+.\install.ps1 -ServerAddress 10.0.0.5 -WithLocalAgent -Yes</code></pre>
+              </div>
+              <div class="callout">
+                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 2.8l7 12.2H3L10 2.8z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 8v3.4M10 13.6v.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+                <div><strong>关于初始密码：</strong>控制台账号固定为 <code>admin</code>，密码没有默认值。首次安装会随机生成 12 位密码，只在安装完成时打印一次，同时写入 <code>config\INITIAL-ADMIN-PASSWORD.txt</code>（仅 SYSTEM 与管理员可读）。首次登录改完密码后请删除该文件。</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="step reveal">
+            <span class="step-num">03</span>
+            <div class="step-body">
+              <h3>接入被监控机</h3>
+              <p>服务端安装完成后，<code>bundle\</code> 下会生成带证书和中心地址的 Agent 分发包。把它拷到被监控机解压，以管理员身份运行，无需任何参数：</p>
+              <div class="code-block">
+                <div class="code-head"><span class="code-lang">PowerShell · 被监控机管理员</span><button class="copy-btn" type="button" data-copy>复制</button></div>
+<pre><code>powershell -ExecutionPolicy Bypass -File .\install.ps1
+
+# 如中心地址有变化，可显式指定：
+# .\install.ps1 -ServerAddress 10.0.0.5</code></pre>
+              </div>
+              <div class="callout blue">
+                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="7.2" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v4.2M10 6.4v.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                <div><strong>为什么不用原始 Agent 包？</strong><code>build-release.ps1</code> 打出的原始 Agent 包不带证书。日常分发一律用服务端 <code>bundle\</code> 下的分发包；装好后 1~2 分钟，控制台「服务器列表」就会出现这台机器。</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="step reveal">
+            <span class="step-num">04</span>
+            <div class="step-body">
+              <h3>验证与日常管理</h3>
+              <p>服务端默认安装在 <code>C:\monitor</code>，Agent 默认安装在 <code>C:\monitor-agent</code>。在安装目录以管理员运行管理命令：</p>
+              <div class="code-block">
+                <div class="code-head"><span class="code-lang">PowerShell · 管理员</span><button class="copy-btn" type="button" data-copy>复制</button></div>
+<pre><code>cd C:\monitor
+.\monitor.cmd status      # 五个组件全部 running
+.\monitor.cmd doctor      # 体检：磁盘、端口暴露面、数据库、控制台反代、证书、密钥
+.\monitor.cmd open        # 打开控制台，用初始密码登录</code></pre>
+              </div>
+              <p style="margin-top:10px">控制台默认地址为 <code>http://&lt;中心机IP&gt;:8088</code>。完整参数与目录说明见仓库本地 <code>setup/docs/deploy-server.md</code> 与 <code>setup/docs/deploy-agent.md</code>。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Linux -->
+    <section class="section deploy-section" id="linux">
+      <div class="container">
+        <div class="section-head reveal">
+          <div>
+            <span class="eyebrow">02 / UBUNTU 正式部署</span>
+            <h2>Ubuntu：同一套思路，<br>换成 systemd。</h2>
+          </div>
+          <p>适用于 Ubuntu 20.04 / 22.04 / 24.04（x86_64），需要 root 权限。发布包、一键安装、monitor.sh 管理命令与升级回滚机制与 Windows 版保持一致，无需 Docker。</p>
+        </div>
+
+        <div class="steps">
+          <div class="step reveal">
+            <span class="step-num">01</span>
+            <div class="step-body">
+              <h3>安装服务端（Ubuntu）</h3>
+              <p>解压 Linux 服务端发布包后执行安装脚本。默认安装到 <code>/opt/meerkat</code>，nginx 控制台监听 <code>8088</code>，Collector gRPC 监听 <code>9500</code>。</p>
+              <div class="code-block">
+                <div class="code-head"><span class="code-lang">Bash · root</span><button class="copy-btn" type="button" data-copy>复制</button></div>
+<pre><code>tar xzf monitor-server-&lt;版本&gt;-linux-x64.tar.gz
+cd monitor-server-&lt;版本&gt;-linux-x64
+sudo bash install.sh --server-address &lt;本机IP或域名&gt;
+
+# 常用可选参数
+#   --install-root /opt/meerkat      --console-port 8088
+#   --admin-password &lt;初始密码&gt;      --with-local-agent
+#   --influx-retention-days 30       --yes</code></pre>
+              </div>
+            </div>
+          </div>
+
+          <div class="step reveal">
+            <span class="step-num">02</span>
+            <div class="step-body">
+              <h3>安装 Agent（Ubuntu）</h3>
+              <p>使用服务端 <code>bundle/</code> 下生成的 Agent 分发包，中心地址与证书已内置，零参数安装：</p>
+              <div class="code-block">
+                <div class="code-head"><span class="code-lang">Bash · root</span><button class="copy-btn" type="button" data-copy>复制</button></div>
+<pre><code>tar xzf monitor-agent-&lt;版本&gt;-linux-x64.tar.gz
+cd monitor-agent-&lt;版本&gt;-linux-x64
+sudo bash install.sh
+
+# 可选：环境标签与数据库采集
+#   --environment prod --site bj --role app
+#   --postgres-address "postgres://user:pass@127.0.0.1:5432/db?sslmode=disable"</code></pre>
+              </div>
+              <p style="margin-top:10px">Agent 默认安装到 <code>/opt/meerkat-agent</code>，由 systemd 单元 <code>meerkat-agent</code> 托管；日志位于 <code>/var/log/meerkat/</code> 并按天轮转。</p>
+            </div>
+          </div>
+
+          <div class="step reveal">
+            <span class="step-num">03</span>
+            <div class="step-body">
+              <h3>验证与管理（Ubuntu）</h3>
+              <div class="code-block">
+                <div class="code-head"><span class="code-lang">Bash · root</span><button class="copy-btn" type="button" data-copy>复制</button></div>
+<pre><code>cd /opt/meerkat
+./monitor.sh status
+./monitor.sh doctor
+./monitor.sh logs collector -Tail 100</code></pre>
+              </div>
+              <div class="callout green">
+                <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 2.8l6 2.3v4.4c0 3.7-2.5 6.4-6 8.1-3.5-1.7-6-4.4-6-8.1V5.1l6-2.3z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M7.4 10.2l1.8 1.8 3.4-3.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <div><strong>四种组合均已验证：</strong>Windows × Windows、Windows × Linux、Linux × Linux、Linux × Windows。服务端安装完成后，<code>bundle/</code> 下会同时生成两平台 Agent 分发包，被监控机零参数安装。</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Dev mode -->
+    <section class="section section-white deploy-section" id="dev">
+      <div class="container">
+        <div class="section-head reveal">
+          <div>
+            <span class="eyebrow">03 / 源码开发模式</span>
+            <h2>改代码、跑联调，<br>用仓库脚本。</h2>
+          </div>
+          <p>如果只是本地开发或验证源码，可直接用仓库里的脚本。它们会安装依赖、编译三端并启动原生进程，不包含发布包的自动升级与回滚。开发环境与生产环境请勿混用密码与证书。</p>
+        </div>
+
+        <div class="doc-grid-2">
+          <div class="doc-panel reveal">
+            <h3>Windows 开发环境</h3>
+            <p>首次执行 <code>setup-windows.ps1</code> 会检查依赖、安装前端依赖、生成证书并编译三端；脚本不会自动启动 InfluxDB。</p>
+            <div class="code-block">
+              <div class="code-head"><span class="code-lang">PowerShell</span><button class="copy-btn" type="button" data-copy>复制</button></div>
+<pre><code>powershell -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1
+
+# 启动中心机（PostgreSQL / InfluxDB / Collector / webserver / 前端）
+powershell -File .\scripts\windows\server\start.ps1
+
+# 启动 Agent + Telegraf
+powershell -File .\scripts\windows\agent\start.ps1</code></pre>
+            </div>
+            <div class="callout">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 2.8l7 12.2H3L10 2.8z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M10 8v3.4M10 13.6v.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+              <div>开发脚本未设置 <code>WEBSERVER_ADMIN_PASSWORD</code> 时，初始 admin 密码为 <code>Monitor123!</code>，仅用于本机开发；生产环境请务必修改。</div>
+            </div>
+          </div>
+
+          <div class="doc-panel reveal">
+            <h3>Linux 开发环境（Ubuntu / Debian 系）</h3>
+            <p><code>setup-linux.sh</code> 会安装 Go 1.27.1 并编译到 <code>dist/linux-&lt;arch&gt;/</code>；它不会自动启动 InfluxDB，由 <code>server/start.sh</code> 负责。</p>
+            <div class="code-block">
+              <div class="code-head"><span class="code-lang">Bash</span><button class="copy-btn" type="button" data-copy>复制</button></div>
+<pre><code>chmod +x scripts/setup-linux.sh scripts/linux/**/*.sh
+./scripts/setup-linux.sh
+
+# 启动中心机与 Agent
+./scripts/linux/server/start.sh
+./scripts/linux/agent/start.sh
+
+# 前端开发服务器（:3000）
+cd web &amp;&amp; pnpm install &amp;&amp; pnpm dev</code></pre>
+            </div>
+            <p style="margin-top:10px">生产环境前端用 <code>pnpm build</code> 生成 <code>web/dist</code>，再由 Nginx 托管并把 API 反代到 <code>:8090</code>。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Ports -->
+    <section class="section deploy-section" id="ports">
+      <div class="container">
+        <div class="section-head reveal">
+          <div>
+            <span class="eyebrow">04 / 端口与组件</span>
+            <h2>装完之后，<br>确认这些端口。</h2>
+          </div>
+          <p>正式部署中只有控制台端口与 gRPC 端口对外开放，安装时会自动创建防火墙规则（<code>-NoFirewall</code> / <code>--no-firewall</code> 可跳过）。其余组件只监听回环地址，不直接暴露到网络。</p>
+        </div>
+
+        <div class="table-wrap reveal">
+          <table>
+            <thead>
+              <tr><th>组件</th><th>默认监听</th><th>所在机器</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>nginx 控制台</strong></td><td><code>0.0.0.0:8088</code></td><td>中心机</td><td>托管前端 + 反代 Web API，<strong>对外开放</strong></td></tr>
+              <tr><td><strong>Collector gRPC</strong></td><td><code>0.0.0.0:9500</code></td><td>中心机</td><td>Agent 接入（mTLS），<strong>对外开放</strong></td></tr>
+              <tr><td><strong>Web API</strong></td><td><code>127.0.0.1:8090</code></td><td>中心机</td><td>登录 / 接口 / SSE，仅回环</td></tr>
+              <tr><td><strong>Collector 管理 API</strong></td><td><code>127.0.0.1:18080</code></td><td>中心机</td><td>自签 HTTPS 内部管理接口</td></tr>
+              <tr><td><strong>PostgreSQL</strong></td><td><code>127.0.0.1:5432</code></td><td>中心机</td><td>元数据 / 控制台业务库，可复用外部实例</td></tr>
+              <tr><td><strong>InfluxDB</strong></td><td><code>127.0.0.1:8086</code></td><td>中心机</td><td>时序指标库，安装时可指定 org / bucket</td></tr>
+              <tr><td><strong>monitor-agent</strong></td><td><code>127.0.0.1:9510</code> / <code>9511</code></td><td>被监控机</td><td>接收 Telegraf 指标 / 健康检查</td></tr>
+              <tr><td><strong>Telegraf → Agent</strong></td><td><code>127.0.0.1:9510</code></td><td>被监控机</td><td>仅本机回环，不写成中心地址</td></tr>
+              <tr><td><strong>Vite 开发服务器</strong></td><td><code>:3000</code></td><td>开发机</td><td>仅 <code>pnpm dev</code> 时使用</td></tr>
+              <tr><td><strong>目标机 RDP / VNC</strong></td><td><code>3389</code> / <code>5900+N</code></td><td>被控机器</td><td>远程桌面连接的目标端口</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p style="margin:14px 0 0;color:var(--muted);font-size:13px">注：管理 API 在旧文档里写作 8080，代码默认与一键部署均为 <code>18080</code>。</p>
+      </div>
+    </section>
+
+    <!-- Ops -->
+    <section class="section section-white deploy-section" id="ops">
+      <div class="container">
+        <div class="section-head reveal">
+          <div>
+            <span class="eyebrow">05 / 日常运维</span>
+            <h2>一套动词，<br>管理整个生命周期。</h2>
+          </div>
+          <p>安装目录下的 <code>monitor.cmd</code>（Windows）与 <code>monitor.sh</code>（Linux）提供同一套子命令。升级前自动备份，失败自动回滚；默认保留第三方组件版本。</p>
+        </div>
+
+        <div class="table-wrap reveal">
+          <table>
+            <thead>
+              <tr><th>命令</th><th>作用</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>status</code> / <code>start</code> / <code>stop</code> / <code>restart</code></td><td>查看状态、启停组件；Agent 安装目录下同理</td></tr>
+              <tr><td><code>logs &lt;组件&gt;</code></td><td>查看滚动日志；Linux 可加 <code>-Tail N</code>、<code>-Follow</code></td></tr>
+              <tr><td><code>doctor</code></td><td>体检：磁盘、端口暴露面、数据库、时序库、控制台反代、证书、密钥</td></tr>
+              <tr><td><code>open</code></td><td>打开控制台（Windows）</td></tr>
+              <tr><td><code>upgrade -Package &lt;新包&gt;</code></td><td>升级并自动备份，失败自动回滚；显式加 <code>-UpgradeThirdParty</code> 才替换第三方组件</td></tr>
+              <tr><td><code>rollback</code></td><td>回滚到升级前版本</td></tr>
+              <tr><td><code>backup</code></td><td>备份程序、配置与数据库导出，默认保留最近 5 份</td></tr>
+              <tr><td><code>bundle</code></td><td>重新生成带证书与中心地址的 Agent 分发包，可用 <code>-OS linux|windows|all</code></td></tr>
+              <tr><td><code>reissue-certs -Address &lt;地址列表&gt;</code></td><td>重签服务端证书，新增访问地址时使用</td></tr>
+              <tr><td><code>set-server &lt;地址&gt;</code></td><td>仅 Agent：切换中心地址；跨中心还需用新中心分发包更新证书</td></tr>
+              <tr><td><code>uninstall [-Purge]</code></td><td>卸载；<code>-Purge</code> 同时删除配置与数据（不可恢复）</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="section deploy-section" id="faq">
+      <div class="container">
+        <div class="section-head reveal">
+          <div>
+            <span class="eyebrow">06 / 常见问题</span>
+            <h2>部署时最容易遇到的<br>几个问题。</h2>
+          </div>
+          <p>更完整的故障排查见仓库本地 <code>setup/docs/troubleshooting.md</code>，配置项与命令速查可继续查看<a href="docs.html" style="color:var(--blue);font-weight:700">简易文档</a>。</p>
+        </div>
+
+        <div class="faq reveal">
+          <details open>
+            <summary>控制台初始密码是多少？忘记了怎么办？</summary>
+            <div class="faq-body">
+              <p>正式安装包没有默认密码。首次安装随机生成 12 位密码，只在安装完成时打印一次，同时写入 <code>config\INITIAL-ADMIN-PASSWORD.txt</code>。忘记密码时，在任意新版发布包目录对已安装的机器执行 <code>.\install.ps1 -AdminPassword 新密码 -Yes</code>，会走一次升级流程完成重置。</p>
+              <p>只有仓库开发脚本在未设置 <code>WEBSERVER_ADMIN_PASSWORD</code> 时使用默认值 <code>Monitor123!</code>，请勿用于生产环境。</p>
+            </div>
+          </details>
+          <details>
+            <summary>安装 Agent 时提示“certs 里缺少 Agent 证书”？</summary>
+            <div class="faq-body">
+              <p>说明使用了 <code>build-release.ps1</code> 打出的原始 Agent 包，它默认不带证书。请改用服务端 <code>bundle\</code> 下生成的分发包，或在服务端执行 <code>monitor.cmd bundle</code> 重新生成。确实要用原始包时，把服务端 <code>config\certs\</code> 下的 <code>ca.pem</code>、<code>client.pem</code>、<code>client-key.pem</code> 拷到被监控机，并用 <code>-ServerAddress</code> + <code>-CertsDir</code> 安装。</p>
+            </div>
+          </details>
+          <details>
+            <summary>跨机部署时 Agent 连不上 Collector？</summary>
+            <div class="faq-body">
+              <p>依次检查：Agent 的 <code>server_address</code> 是否为中心 IP 或域名 + <code>9500</code>；中心防火墙是否放行 TCP <code>9500</code>；服务端证书 SAN 是否包含 Agent 实际访问的地址。新增访问地址后，用 <code>monitor.cmd reissue-certs -Address &lt;新地址列表&gt;</code> 重签证书，并让 Agent 使用新分发包。</p>
+            </div>
+          </details>
+          <details>
+            <summary>需要安装 Docker 或 guacd 吗？</summary>
+            <div class="faq-body">
+              <p>都不需要。Meerkat 全部以原生进程 / 服务托管，不使用 Docker。RDP 与 VNC 默认都是 native 模式，由 webserver 内置协议栈直接连接目标机的 3389 / 5900 端口，无需 guacd；只有把 <code>guac.rdp_mode</code> 或 <code>guac.vnc_mode</code> 显式设为 <code>guacd</code> 时才需要部署 guacd。</p>
+            </div>
+          </details>
+          <details>
+            <summary>升级会覆盖我手工改过的配置吗？</summary>
+            <div class="faq-body">
+              <p>安装器只覆盖“未被手工修改”的文件；手工改过的配置会保留，并生成 <code>*.new</code> 供对照。升级前会自动备份程序、配置与数据库导出，失败自动回滚。PostgreSQL 跨主版本始终保留旧版本，需要单独迁移数据目录。</p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- CTA band -->
+    <section class="section section-tight" style="padding-top:0">
+      <div class="container">
+        <div class="cta-band reveal">
+          <div>
+            <h2>装好了？接着看简易文档。</h2>
+            <p>配置项、常用命令、端口清单、安全设置与排障速查都整理在文档页，方便日常随手翻。</p>
+          </div>
+          <div class="cta-actions">
+            <a class="btn btn-light" href="docs.html">打开简易文档</a>
+            <a class="btn btn-outline-light" href="https://github.com/xuey490/Meerkat/blob/main/README.md" target="_blank" rel="noopener noreferrer">完整 README</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="index.html" aria-label="Meerkat 首页">
+            <img src="assets/img/favicon.svg" alt="" width="38" height="38">
+            <span class="brand-text"><strong>Meerkat</strong><small>服务器集群监控平台</small></span>
+          </a>
+          <p>像狐獴一样站岗，让服务器集群的异常更早被看见。开源、可私有化部署的实时监控与安全运维平台。</p>
+        </div>
+        <div class="footer-col">
+          <h4>产品</h4>
+          <a href="index.html">首页</a>
+          <a href="intro.html">产品介绍</a>
+          <a href="deploy.html">部署指南</a>
+          <a href="docs.html">简易文档</a>
+        </div>
+        <div class="footer-col">
+          <h4>资源</h4>
+          <a href="https://github.com/xuey490/Meerkat" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
+          <a href="https://gitee.com/fsscms/Meerkat" target="_blank" rel="noopener noreferrer">Gitee 镜像</a>
+          <a href="https://github.com/xuey490/Meerkat/blob/main/README.md" target="_blank" rel="noopener noreferrer">完整 README</a>
+        </div>
+        <div class="footer-col">
+          <h4>社区</h4>
+          <a href="https://github.com/xuey490/Meerkat/issues" target="_blank" rel="noopener noreferrer">问题反馈</a>
+          <a href="https://github.com/xuey490/Meerkat/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Apache-2.0 许可证</a>
+          <a href="https://monitor.phpframe.org/" target="_blank" rel="noopener noreferrer">在线演示</a>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© <span data-year>2026</span> Meerkat Monitor · 以 Apache License 2.0 开源</span>
+        <span>截图取自本地演示环境，数据仅作示例。</span>
+      </div>
+    </div>
+  </footer>
+
+  <button class="back-to-top" type="button" aria-label="回到顶部" title="回到顶部">
+    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 15.5V4.5M5 9.5l5-5 5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+
+  <script src="assets/js/main.js" defer></script>
+</body>
+</html>

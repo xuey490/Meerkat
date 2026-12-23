@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>简易文档 · Meerkat 服务器集群监控平台</title>
+  <meta name="description" content="Meerkat 简易文档：快速开始、核心概念、配置说明、常用命令、端口清单、安全与远程桌面、故障排查与更多文档入口。">
+  <meta name="theme-color" content="#0a1226">
+  <link rel="icon" type="image/svg+xml" href="assets/img/favicon.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+  <script>document.documentElement.classList.add('js');</script>
+</head>
+<body class="page-docs">
+  <div class="scroll-progress" aria-hidden="true"></div>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="index.html" aria-label="Meerkat 首页">
+        <img src="assets/img/favicon.svg" alt="" width="38" height="38">
+        <span class="brand-text"><strong>Meerkat</strong><small>服务器集群监控平台</small></span>
+      </a>
+
+      <nav class="main-nav" id="mainNav" aria-label="主导航">
+        <a href="index.html">首页</a>
+        <a href="intro.html">产品介绍</a>
+        <a href="deploy.html">部署指南</a>
+        <a href="docs.html" class="active" aria-current="page">简易文档</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="header-social">
+          <a class="icon-link github" href="https://github.com/xuey490/Meerkat" target="_blank" rel="noopener noreferrer" aria-label="GitHub 开源仓库" title="GitHub 开源仓库">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+          </a>
+          <a class="icon-link gitee" href="https://gitee.com/fsscms/Meerkat" target="_blank" rel="noopener noreferrer" aria-label="Gitee 开源仓库" title="Gitee 开源仓库">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11.984 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.016 0zm6.09 5.333c.328 0 .593.266.592.593v1.482a.594.594 0 0 1-.593.592H9.777c-.982 0-1.778.796-1.778 1.778v5.63c0 .327.266.592.593.592h5.63c.982 0 1.778-.796 1.778-1.778v-.296a.593.593 0 0 0-.592-.593h-4.15a.592.592 0 0 1-.592-.592v-1.482a.593.593 0 0 1 .593-.592h6.815c.327 0 .593.265.593.592v3.408a4 4 0 0 1-4 4H5.926a.593.593 0 0 1-.593-.593V9.778a4.444 4.444 0 0 1 4.445-4.444h8.296Z"/></svg>
+          </a>
+        </div>
+        <a class="btn btn-primary btn-sm" href="https://monitor.phpframe.org/" target="_blank" rel="noopener noreferrer">在线演示</a>
+        <button class="nav-toggle" type="button" aria-label="打开导航菜单" aria-controls="mainNav" aria-expanded="false">
+          <span></span><span></span><span></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Page hero -->
+    <section class="page-hero docs-top">
+      <div class="container">
+        <nav class="breadcrumb" aria-label="面包屑">
+          <a href="index.html">首页</a><span>/</span><span>简易文档</span>
+        </nav>
+        <span class="eyebrow">CHEATSHEET · 简易文档</span>
+        <h1>把日常要用的，<br>放在<span class="hl">一页里</span>。</h1>
+        <p class="lead">这是一份面向使用者的速查文档：核心概念、配置项、常用命令、端口、安全设置与排障。更完整的说明请回到仓库 README 与本地 <code>setup/docs/</code>。</p>
+      </div>
+    </section>
+
+    <div class="container docs-layout">
+      <!-- Sidebar -->
+      <aside class="docs-side">
+        <nav class="docs-nav" aria-label="文档目录">
+          <span class="docs-nav-title">ON THIS PAGE</span>
+          <a href="#quickstart" class="is-active">快速开始</a>
+          <a href="#concepts">核心概念</a>
+          <a href="#config">配置说明</a>
+          <a href="#commands">常用命令</a>
+          <a href="#ports">端口清单</a>
+          <a href="#security">安全与远程桌面</a>
+          <a href="#troubleshoot">故障排查</a>
+          <a href="#more">更多文档</a>
+        </nav>
+        <div class="docs-side-note">
+          <strong>需要完整手册？</strong>
+          README 覆盖架构、编译、部署、配置与全部脚本参数。
+          <a href="https://github.com/xuey490/Meerkat/blob/main/README.md" target="_blank" rel="noopener noreferrer">打开 README ↗</a>
+        </div>
+      </aside>
+
+      <!-- Main content -->
+      <div class="docs-main">
+        <!-- Quickstart -->
+        <section class="doc-section" id="quickstart">
+          <span class="eyebrow">01 / QUICKSTART</span>
+          <h2>快速开始</h2>
+          <p>第一次接触项目，先记住三件事：<strong>中心机装服务端，被监控机装 Agent，浏览器打开控制台。</strong> 下面这些速查卡覆盖了最常见的日常问题，按 <code>/</code> 可以直接搜索。</p>
+
+          <div class="doc-search">
+            <input id="docSearch" type="search" placeholder="搜索速查卡：密码、端口、证书…" aria-label="搜索速查卡" autocomplete="off">
+            <kbd>/</kbd>
+          </div>
+
+          <div class="quick-cards">
+            <div class="quick-card">
+              <strong>控制台地址</strong>
+              <span>正式部署：<code>http://&lt;中心机&gt;:8088</code><br>开发环境：<code>http://localhost:3000</code></span>
+            </div>
+            <div class="quick-card">
+              <strong>正式安装初始密码</strong>
+              <span>账号 <code>admin</code>，密码随机 12 位，只在安装完成时打印一次，同时写入 <code>config\INITIAL-ADMIN-PASSWORD.txt</code>。</span>
+            </div>
+            <div class="quick-card">
+              <strong>重置 admin 密码</strong>
+              <span>在任意新版发布包目录对已安装机器执行：<code>.\install.ps1 -AdminPassword 新密码 -Yes</code>，走一次升级流程完成重置。</span>
+            </div>
+            <div class="quick-card">
+              <strong>重新生成 Agent 分发包</strong>
+              <span>Windows：<code>monitor.cmd bundle</code><br>Linux：<code>./monitor.sh bundle</code><br>可加 <code>-OS linux|windows|all</code>。</span>
+            </div>
+            <div class="quick-card">
+              <strong>升级与回滚</strong>
+              <span><code>monitor.cmd upgrade -Package &lt;新包.zip&gt;</code>；升级前自动备份，失败自动回滚，也可手动执行 <code>rollback</code>。</span>
+            </div>
+            <div class="quick-card">
+              <strong>新增访问地址 / 证书</strong>
+              <span><code>monitor.cmd reissue-certs -Address &lt;IP或域名&gt;</code> 重签服务端证书，再用新分发包更新 Agent。</span>
+            </div>
+            <div class="quick-card">
+              <strong>本地开发默认密码</strong>
+              <span>仅开发脚本在未设置 <code>WEBSERVER_ADMIN_PASSWORD</code> 时使用 <code>Monitor123!</code>，生产环境务必修改。</span>
+            </div>
+            <div class="quick-card">
+              <strong>体检命令</strong>
+              <span>Windows：<code>monitor.cmd doctor</code><br>Linux：<code>./monitor.sh doctor</code><br>检查磁盘、端口暴露面、数据库、证书与密钥。</span>
+            </div>
+            <div class="quick-card">
+              <strong>日志位置</strong>
+              <span>正式部署：<code>C:\monitor\logs\</code> 或 <code>/var/log/meerkat/</code>；开发脚本：<code>/tmp/*.log</code> 与安装目录 <code>logs\</code>。</span>
+            </div>
+          </div>
+          <div class="quick-empty">没有匹配的速查卡，换个关键词试试（按 Esc 清空）。</div>
+
+          <h3>数据怎么流动</h3>
+          <div class="doc-flow" aria-label="数据流">
+            <span>Telegraf</span><i>→</i><span>monitor-agent</span><i>— mTLS gRPC →</i><span>Collector</span><i>→</i><span>PostgreSQL / InfluxDB</span><i>→</i><span>webserver</span><i>→</i><span>Vue 控制台</span>
+          </div>
+
+          <div class="doc-grid-2">
+            <div class="doc-panel">
+              <h3>中心机（Server）</h3>
+              <p>安装服务端发布包，运行 PostgreSQL、InfluxDB、Collector、webserver 与 nginx 控制台。默认安装目录：<code>C:\monitor</code> 或 <code>/opt/meerkat</code>。</p>
+              <div class="code-block">
+                <div class="code-head"><span class="code-lang">管理命令</span><button class="copy-btn" type="button" data-copy>复制</button></div>
+<pre><code># Windows
+cd C:\monitor
+.\monitor.cmd status
+
+# Linux
+cd /opt/meerkat
+./monitor.sh status</code></pre>
+              </div>
+            </div>
+            <div class="doc-panel">
+              <h3>被监控机（Agent）</h3>
+              <p>只需要 <code>monitor-agent</code> 与 <code>Telegraf</code>，不需要 PostgreSQL、InfluxDB、Collector 或 webserver。使用服务端生成的分发包，零参数安装。</p>
+              <div class="code-block">
+                <div class="code-head"><span class="code-lang">安装命令</span><button class="copy-btn" type="button" data-copy>复制</button></div>
+<pre><code># Windows（管理员）
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+
+# Ubuntu（root）
+sudo bash install.sh</code></pre>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Concepts -->
+        <section class="doc-section" id="concepts">
+          <span class="eyebrow">02 / CONCEPTS</span>
+          <h2>核心概念</h2>
+          <p>六个角色，各司其职。先认清谁负责什么，排障时就能快速定位该看哪一层。</p>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>角色</th><th>源码目录</th><th>默认端口 / 产物</th><th>职责</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><strong>Telegraf</strong></td><td><code>Telegraf/</code></td><td>输出到本机 <code>:9510</code></td><td>采集 CPU / 内存 / 磁盘 / 网络 / 进程 / 端口等指标</td></tr>
+                <tr><td><strong>monitor-agent</strong></td><td><code>client/</code></td><td><code>:9510</code> 接收 / <code>:9511</code> 健康检查</td><td>接收指标、本地 SQLite 积压、mTLS gRPC 上报</td></tr>
+                <tr><td><strong>Collector</strong></td><td><code>server/</code></td><td><code>:9500</code> gRPC / <code>:18080</code> 管理 API</td><td>接入 Agent，写入 PostgreSQL 与 InfluxDB</td></tr>
+                <tr><td><strong>webserver</strong></td><td><code>webserver/</code></td><td><code>:8090</code></td><td>登录、菜单、监控 API、SSE 与远程运维后端</td></tr>
+                <tr><td><strong>Vue 控制台</strong></td><td><code>web/</code></td><td>开发 <code>:3000</code> / 生产 <code>:8088</code></td><td>浏览器管理界面，生产由 nginx 托管并同源反代</td></tr>
+                <tr><td><strong>存储</strong></td><td>—</td><td>PG <code>:5432</code> / InfluxDB <code>:8086</code></td><td>PostgreSQL 存资产、告警与事件；InfluxDB 存时序指标</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Config -->
+        <section class="doc-section" id="config">
+          <span class="eyebrow">03 / CONFIGURATION</span>
+          <h2>配置说明</h2>
+          <p>配置分为“正式发布包”和“源码开发”两套路径。正式环境由安装器把配置渲染为绝对路径，密钥不写进配置文件，而由守护进程从 <code>config/secrets</code> 注入环境变量。</p>
+
+          <h3>源码开发路径（仓库内）</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>配置文件</th><th>关键项</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>server/configs/server.local.yaml</code></td><td><code>postgres.*</code>、<code>influx.url/token/org/bucket</code>、<code>tls</code> 证书路径、<code>grpc_address</code>、<code>admin_token</code></td></tr>
+                <tr><td><code>webserver/configs/webserver.yaml</code></td><td>PG / Influx、<code>jwt.secret</code>、<code>http_address</code>（<code>:8090</code>）、<code>collector.admin_url</code> / <code>admin_token</code>、<code>guac.*</code></td></tr>
+                <tr><td><code>client/configs/agent.yaml</code></td><td><code>agent_id</code>（全局唯一）、<code>server_address</code>（中心 <code>IP:9500</code>）、<code>ca_file</code> / <code>cert_file</code> / <code>key_file</code></td></tr>
+                <tr><td><code>Telegraf/telegraf.conf</code></td><td>输出固定为 <code>http://127.0.0.1:9510/v1/telegraf/metrics</code>，标签环境变量与 Agent 保持一致</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>生产推荐环境变量</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>环境变量</th><th>用途</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>MONITOR_INFLUX_TOKEN</code></td><td>InfluxDB 访问 Token（org 默认 <code>hkc</code>、bucket 默认 <code>bucket</code>，以实际安装参数为准）</td></tr>
+                <tr><td><code>WEBSERVER_JWT_SECRET</code></td><td>webserver 签发登录 JWT 的密钥</td></tr>
+                <tr><td><code>WEBSERVER_ADMIN_PASSWORD</code></td><td>首次创建 admin 用户时使用的密码</td></tr>
+                <tr><td><code>MONITOR_POSTGRES_PASSWORD</code></td><td>PostgreSQL 业务账号密码</td></tr>
+                <tr><td><code>MONITOR_COLLECTOR_ADMIN_TOKEN</code></td><td>webserver 调用 Collector 管理 API 的共享 Token</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="callout blue" style="margin-top:18px">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="7.2" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v4.2M10 6.4v.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            <div><strong>正式发布包路径：</strong>Windows 配置位于 <code>C:\monitor\config\server\</code> 与 <code>C:\monitor\config\agent\</code>，证书在 <code>config\certs\</code>，密钥在 <code>config\secrets\</code>；Linux 对应 <code>/opt/meerkat/config/</code> 与 <code>/opt/meerkat-agent/config/</code>。手工改过的配置升级时会保留，并生成 <code>*.new</code> 供对照。</div>
+          </div>
+        </section>
+
+        <!-- Commands -->
+        <section class="doc-section" id="commands">
+          <span class="eyebrow">04 / COMMANDS</span>
+          <h2>常用命令</h2>
+          <p>生产环境统一用 <code>monitor.cmd</code>（Windows）与 <code>monitor.sh</code>（Linux）；源码开发用 <code>scripts/</code> 下的启停脚本。两者不要混用。</p>
+
+          <div class="doc-grid-2">
+            <div class="doc-panel">
+              <h3>Windows · monitor.cmd</h3>
+              <div class="code-block">
+                <div class="code-head"><span class="code-lang">PowerShell · 管理员</span><button class="copy-btn" type="button" data-copy>复制</button></div>
+<pre><code>cd C:\monitor
+.\monitor.cmd status
+.\monitor.cmd doctor
+.\monitor.cmd logs collector
+.\monitor.cmd restart
+.\monitor.cmd bundle -OS linux
+.\monitor.cmd upgrade -Package .\monitor-server-新版本-win-x64.zip
+.\monitor.cmd rollback</code></pre>
+              </div>
+            </div>
+
+            <div class="doc-panel">
+              <h3>Linux · monitor.sh</h3>
+              <div class="code-block">
+                <div class="code-head"><span class="code-lang">Bash · root</span><button class="copy-btn" type="button" data-copy>复制</button></div>
+<pre><code>cd /opt/meerkat
+./monitor.sh status
+./monitor.sh doctor
+./monitor.sh logs collector -Tail 100
+./monitor.sh restart
+./monitor.sh bundle -OS windows
+./monitor.sh upgrade -Package ./monitor-server-新版本-linux-x64.tar.gz
+./monitor.sh rollback</code></pre>
+              </div>
+            </div>
+          </div>
+
+          <h3>源码开发启停脚本</h3>
+          <div class="code-block">
+            <div class="code-head"><span class="code-lang">Windows / Linux</span><button class="copy-btn" type="button" data-copy>复制</button></div>
+<pre><code># Windows 开发环境
+powershell -File .\scripts\windows\server\start.ps1
+powershell -File .\scripts\windows\agent\start.ps1
+powershell -File .\scripts\windows\server\stop.ps1
+
+# Linux 开发环境
+./scripts/linux/server/start.sh
+./scripts/linux/agent/start.sh
+./scripts/linux/server/stop.sh</code></pre>
+          </div>
+        </section>
+
+        <!-- Ports -->
+        <section class="doc-section" id="ports">
+          <span class="eyebrow">05 / PORTS</span>
+          <h2>端口清单</h2>
+          <p>快速核对哪个端口属于谁、是否应该对外开放。正式部署只放行控制台与 gRPC。</p>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>端口</th><th>组件</th><th>范围</th></tr>
+              </thead>
+              <tbody>
+                <tr><td><code>8088</code></td><td>nginx 控制台（托管前端 + 反代 API）</td><td><strong>对外开放</strong></td></tr>
+                <tr><td><code>9500</code></td><td>Collector gRPC（mTLS）</td><td><strong>对外开放</strong></td></tr>
+                <tr><td><code>8090</code></td><td>webserver API</td><td>中心机回环</td></tr>
+                <tr><td><code>18080</code></td><td>Collector 管理 API（自签 HTTPS）</td><td>中心机回环（旧文档写 8080）</td></tr>
+                <tr><td><code>5432</code></td><td>PostgreSQL</td><td>中心机回环</td></tr>
+                <tr><td><code>8086</code></td><td>InfluxDB</td><td>中心机回环</td></tr>
+                <tr><td><code>9510</code> / <code>9511</code></td><td>monitor-agent（收指标 / 健康检查）</td><td>被监控机回环</td></tr>
+                <tr><td><code>3000</code></td><td>Vite 开发服务器</td><td>开发机</td></tr>
+                <tr><td><code>3389</code> / <code>5900+N</code></td><td>目标机 RDP / VNC Server</td><td>被控机器</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Security -->
+        <section class="doc-section" id="security">
+          <span class="eyebrow">06 / SECURITY</span>
+          <h2>安全与远程桌面</h2>
+          <p>几条容易混淆、但很重要的规则。配置错误往往不是功能问题，而是证书、地址或模式选错。</p>
+
+          <div class="doc-grid-2">
+            <div class="doc-panel">
+              <h3>mTLS 与证书</h3>
+              <p>Agent 与 Collector 之间使用 mTLS gRPC。各机复制同一套 <code>ca.pem</code> + <code>client.pem</code> + <code>client-key.pem</code>（测试环境可共用一张 client 证）。服务端证书 SAN 必须包含 Agent 实际访问的地址；新增地址后重签证书并更新 Agent 分发包。</p>
+              <div class="code-block">
+                <div class="code-head"><span class="code-lang">重新签发证书</span><button class="copy-btn" type="button" data-copy>复制</button></div>
+<pre><code>.\monitor.cmd reissue-certs -Address 10.0.0.5,monitor.example.com</code></pre>
+              </div>
+            </div>
+
+            <div class="doc-panel">
+              <h3>远程桌面（RDP / VNC）</h3>
+              <p>默认都是 native 模式，webserver 内置 RDP 协议栈与 RFB 客户端直连目标机，不需要 guacd。RealVNC RA2 公钥按 TOFU 固定在 <code>logs/vnc-host-pins.json</code>，公钥变化会拒绝连接并告警。目标机上必须真的运行着 RDP / VNC 服务。</p>
+              <div class="code-block">
+                <div class="code-head"><span class="code-lang">webserver.yaml</span><button class="copy-btn" type="button" data-copy>复制</button></div>
+<pre><code>guac:
+  enabled: true
+  rdp_mode: "native"   # native（默认）| guacd
+  vnc_mode: "native"   # native（默认）| guacd</code></pre>
+              </div>
+            </div>
+
+            <div class="doc-panel">
+              <h3>高危命令与会话审计</h3>
+              <p>SSH 终端内置高危命令过滤，降低误操作与高危操作带来的风险。SSH / RDP / VNC 会话统一归档，记录操作人、来源 IP、时长、输入输出与断开原因，支持命令流与录像回放。</p>
+            </div>
+
+            <div class="doc-panel">
+              <h3>变更只作线索</h3>
+              <p>变更管理记录配置、软件包、服务、账号、防火墙、定时任务六类变更，使用哈希链校验完整性。变更记录只提供线索，<strong>永远不会直接触发自动处置</strong>，避免攻击者通过修改配置诱导 Agent。</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Troubleshoot -->
+        <section class="doc-section" id="troubleshoot">
+          <span class="eyebrow">07 / TROUBLESHOOTING</span>
+          <h2>故障排查</h2>
+          <p>先看体检，再看日志，最后按链路逐段确认。大部分问题能在“Agent → 9500 → Collector → 存储 → 控制台”这条链路上定位。</p>
+
+          <div class="trouble-list">
+            <div class="trouble-item">
+              <strong>控制台打不开</strong>
+              <p>执行 <code>monitor.cmd status</code> 确认五个组件是否全部 running；确认中心机防火墙已放行 <code>8088</code>；查看 <code>logs\webserver\</code> 与 nginx 日志。开发环境则确认前端 <code>:3000</code> 与 webserver <code>:8090</code> 都在运行。</p>
+            </div>
+            <div class="trouble-item">
+              <strong>服务器列表看不到新 Agent</strong>
+              <p>在 Agent 机器执行 <code>monitor.cmd doctor</code>，检查到中心 <code>9500</code> 的 TCP、证书 SAN、Telegraf 采集与积压队列；确认安装的是服务端 <code>bundle\</code> 下生成的分发包，而不是不带证书的原始包。</p>
+            </div>
+            <div class="trouble-item">
+              <strong>主机在线，但显示 Telegraf 异常</strong>
+              <p>检查 Telegraf 服务是否运行、<code>telegraf.conf</code> 输出是否为 <code>http://127.0.0.1:9510/v1/telegraf/metrics</code>、Agent 是否监听 <code>9510</code>；查看 Agent 日志与 Windows 事件查看器中的 Telegraf 记录。</p>
+            </div>
+            <div class="trouble-item">
+              <strong>远程桌面连不上</strong>
+              <p>确认目标机自身的 RDP / VNC 服务在运行、中心机到目标机端口可达、账号密码正确。RealVNC 若提示公钥变化，检查 <code>logs/vnc-host-pins.json</code> 是否因目标机重装而改变；确认无误后再决定是否清理旧固定项并重新信任。</p>
+            </div>
+            <div class="trouble-item">
+              <strong>证书过期 / 切换中心机</strong>
+              <p>用 <code>monitor.cmd reissue-certs</code> 重签并重新生成分发包。Agent 从中心 A 换到中心 B 时，除 <code>set-server</code> 改地址外，必须用 B 生成的分发包升级一次以更新证书，否则 TLS 校验失败、Agent 无法上报。</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- More -->
+        <section class="doc-section" id="more">
+          <span class="eyebrow">08 / MORE</span>
+          <h2>更多文档</h2>
+          <p>这份速查只覆盖日常高频操作。需要架构、编译、脚本参数与完整排障时，请查阅以下资料。</p>
+
+          <div class="link-cards">
+            <a class="link-card" href="https://github.com/xuey490/Meerkat/blob/main/README.md" target="_blank" rel="noopener noreferrer">
+              <div><strong>GitHub README</strong><span>完整手册：架构、编译、部署、配置与脚本</span></div>
+            </a>
+            <a class="link-card" href="https://github.com/xuey490/Meerkat/blob/main/webserver/README.md" target="_blank" rel="noopener noreferrer">
+              <div><strong>webserver 文档</strong><span>HTTP API、远程桌面承载模式与 SSE</span></div>
+            </a>
+            <a class="link-card" href="deploy.html">
+              <div><strong>部署指南（本站）</strong><span>Windows / Ubuntu 一键部署与开发模式</span></div>
+            </a>
+            <a class="link-card" href="https://github.com/xuey490/Meerkat/issues" target="_blank" rel="noopener noreferrer">
+              <div><strong>问题反馈</strong><span>GitHub Issues：Bug、建议与使用问题</span></div>
+            </a>
+            <a class="link-card" href="https://github.com/xuey490/Meerkat/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">
+              <div><strong>Apache-2.0 许可证</strong><span>项目开源许可证全文</span></div>
+            </a>
+            <a class="link-card" href="https://gitee.com/fsscms/Meerkat" target="_blank" rel="noopener noreferrer">
+              <div><strong>Gitee 镜像</strong><span>国内访问更快的仓库镜像</span></div>
+            </a>
+          </div>
+
+          <div class="callout green" style="margin-top:20px">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 2.8l6 2.3v4.4c0 3.7-2.5 6.4-6 8.1-3.5-1.7-6-4.4-6-8.1V5.1l6-2.3z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M7.4 10.2l1.8 1.8 3.4-3.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <div><strong>发布包内的文档：</strong>部署、升级、运维、排障、证书与 Linux 说明位于本地 <code>setup/docs/</code>（随发布包与本地工作区提供），包括 <code>deploy-server.md</code>、<code>deploy-agent.md</code>、<code>upgrade.md</code>、<code>operations.md</code>、<code>troubleshooting.md</code>、<code>linux.md</code> 与 <code>certificates.md</code>。</div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="index.html" aria-label="Meerkat 首页">
+            <img src="assets/img/favicon.svg" alt="" width="38" height="38">
+            <span class="brand-text"><strong>Meerkat</strong><small>服务器集群监控平台</small></span>
+          </a>
+          <p>像狐獴一样站岗，让服务器集群的异常更早被看见。开源、可私有化部署的实时监控与安全运维平台。</p>
+        </div>
+        <div class="footer-col">
+          <h4>产品</h4>
+          <a href="index.html">首页</a>
+          <a href="intro.html">产品介绍</a>
+          <a href="deploy.html">部署指南</a>
+          <a href="docs.html">简易文档</a>
+        </div>
+        <div class="footer-col">
+          <h4>资源</h4>
+          <a href="https://github.com/xuey490/Meerkat" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
+          <a href="https://gitee.com/fsscms/Meerkat" target="_blank" rel="noopener noreferrer">Gitee 镜像</a>
+          <a href="https://github.com/xuey490/Meerkat/blob/main/README.md" target="_blank" rel="noopener noreferrer">完整 README</a>
+        </div>
+        <div class="footer-col">
+          <h4>社区</h4>
+          <a href="https://github.com/xuey490/Meerkat/issues" target="_blank" rel="noopener noreferrer">问题反馈</a>
+          <a href="https://github.com/xuey490/Meerkat/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Apache-2.0 许可证</a>
+          <a href="https://monitor.phpframe.org/" target="_blank" rel="noopener noreferrer">在线演示</a>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© <span data-year>2026</span> Meerkat Monitor · 以 Apache License 2.0 开源</span>
+        <span>截图取自本地演示环境，数据仅作示例。</span>
+      </div>
+    </div>
+  </footer>
+
+  <button class="back-to-top" type="button" aria-label="回到顶部" title="回到顶部">
+    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M10 15.5V4.5M5 9.5l5-5 5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+
+  <script src="assets/js/main.js" defer></script>
+</body>
+</html>
