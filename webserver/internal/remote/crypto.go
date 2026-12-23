@@ -7,11 +7,19 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 )
 
 // ErrSecretUnavailable 表示凭据加密密钥未配置（或未派生成功）。
 var ErrSecretUnavailable = errors.New("remote secret key is not configured")
+
+// ErrCipherMismatch 表示密文无法用当前主密钥解开。
+//
+// 典型成因是加密主密钥被更换：存储的密文还是旧密钥封装的。GCM 解密失败的原生错误
+// （cipher: message authentication failed）不含任何上下文，包一层哨兵让上层能据此
+// 给出「请重新录入」之类的指引，而不是把底层报错原样甩给用户。
+var ErrCipherMismatch = errors.New("凭据密文无法用当前加密主密钥解开（主密钥可能已变更）")
 
 // DeriveKey 把任意长度的密钥文本派生为 AES-256-GCM 所需的 32 字节密钥。
 //
@@ -65,7 +73,7 @@ func EncryptSecret(key []byte, plaintext string) (string, error) {
 //
 // 返回 Returns:
 //   - plaintext (string): 明文。
-//   - err (error): 解密失败时返回非 nil。
+//   - err (error): 密钥未配置返回 ErrSecretUnavailable；解密失败返回包裹 ErrCipherMismatch 的错误。
 func DecryptSecret(key []byte, encoded string) (string, error) {
 	if encoded == "" {
 		return "", nil
@@ -91,7 +99,7 @@ func DecryptSecret(key []byte, encoded string) (string, error) {
 	nonce, ciphertext := raw[:gcm.NonceSize()], raw[gcm.NonceSize():]
 	plain, err := gcm.Open(nil, nonce, ciphertext, nil)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %v", ErrCipherMismatch, err)
 	}
 	return string(plain), nil
 }
