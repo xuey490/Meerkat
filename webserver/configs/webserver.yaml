@@ -130,7 +130,7 @@ jwt:
 
 # 登录验证码。enabled 缺省为 true；置为 false 后登录接口跳过验证码校验。
 captcha:
-  enabled: true
+  enabled: false
   length: 4
   ttl_seconds: 180
   max_items: 1000
