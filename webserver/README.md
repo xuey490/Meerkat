@@ -806,6 +806,23 @@ InfluxDB，也没有文件日志设施。
 
 ---
 
+### Kubernetes 集群状态与节点运维
+
+监控中心新增 Kubernetes 集群入口，提供 Node/工作负载/Pod 状态、容器日志、
+cordon/uncordon/drain、重启/扩缩容和分步 worker 加入/移出。
+集群绑定已安装 Agent 的 Linux 或 Windows 接入机；kubeconfig 留在该机，中心不直连 API Server。
+Windows 可通过本机 kubectl 管理 Docker Desktop/kind/minikube，路径可填
+`C:\Users\用户名\.kube\config`，Context 使用实际名称（如 `docker-desktop`）；
+Agent 运行账户须有文件访问权限，且 PATH 可找到 kubectl.exe。
+读取优先 Agent，仅 Linux 传输不可用且已配置 SSH 时降级；写操作结果未知时不重放。
+Windows 接入支持状态、日志和 kubectl 运维；kubeadm 加入/移出剧本仍要求 Linux 接入机/目标机。
+当前只开放固定动作，不接受任意 kubectl、`kubectl run` 或 YAML 部署。后期受控部署计划见运维说明。
+
+接口统一为 `/api/v1/monitor/k8s/clusters` 及其子资源，
+权限为 `monitor:k8s:view`、`monitor:k8s:operate`、`monitor:k8s:admin`。
+启动时幂等创建 `k8s_clusters`/`k8s_ops` 和菜单种子；不修改 Agent/Collector 协议。
+部署、权限、API 与验收步骤见 [Kubernetes 运维说明](../doc/k8s-operations.md)。
+
 ## 6. 目录
 
 ```text
@@ -824,6 +841,7 @@ internal/
   service/               应用服务：校验、事务编排、VO 组装
   captcha/               验证码仓储与位图渲染
   monitor/               监控只读查询（PostgreSQL + InfluxDB）
+  k8s/                   Kubernetes 集群登记、实时状态、日志与 worker 生命周期任务
   eventhub/              SSE 广播中心
   app/                   装配根：配置、两库、迁移种子、控制台横幅
     sql/                 内嵌 DDL 与种子数据（001/002/003）

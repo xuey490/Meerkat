@@ -1,5 +1,13 @@
 根据 `README.md`、`client/` 目录结构以及部署文档，单独部署 **agent-monitor** 到 Linux 的最小化步骤如下（不使用一键脚本）：
 
+Kubernetes 接入复用现有 `host_control`：不新增 Agent 端口或证书。
+接入机可为 Linux 或 Windows，需安装 kubectl，Agent 服务账户需能访问指定 kubeconfig。
+Windows 使用已有 exec 能力（不需要 pty），需 PowerShell 5.1+ 和可找到 kubectl.exe 的服务账户 PATH；
+建议填写 `C:\Users\用户名\.kube\config` 绝对路径及实际 context，不依赖交互用户的默认配置。
+worker join/reset 仍要求 Linux 接入机和目标机；目标需已安装 kubeadm/kubelet 且执行账户具有 root 权限。
+仅查询 K8s 不要求每台 worker 都持有集群 kubeconfig。
+详见 [Kubernetes 运维说明](../doc/k8s-operations.md)。
+
 ---
 
 ## Linux Agent 最小部署清单
@@ -207,19 +215,20 @@ curl -i -X POST http://127.0.0.1:9510/v1/telegraf/metrics \
 不需要：PostgreSQL、InfluxDB、Collector、webserver、Node.js、Go（仅编译机需要）。
 ---
 
-## 8. 本机控制通道（免配置终端，Linux）
+## 8. 本机控制通道（Linux/Windows）
 
-Linux 上 `monitor-agent` 默认启用 `host_control`，主动连接 Collector 的 `HostControl.Session`
+Linux/Windows 上 `monitor-agent` 默认启用 `host_control`，主动连接 Collector 的 `HostControl.Session`
 （复用 `server_address:9500` mTLS，不新增端口）。当主机**没有配置 SSH 连接信息**时，
-平台自动降级使用 Agent 本机 pty（root shell）、一次性 exec 与文件操作；**配置了 SSH 的主机仍优先走 SSH**。
+通用远程控制使用 Agent 的一次性 exec 与文件操作；Linux 额外支持本机 pty（root shell）。
+**通用远程控制配置了 SSH 的主机仍优先走 SSH**；K8s 使用上文单独说明的 Agent 优先策略。
 
 ```yaml
 host_control:
-  enabled: true       # 默认 true；仅 Linux 生效，显式 false 可关闭
+  enabled: true       # 默认 true；Linux/Windows 生效，显式 false 可关闭
   shell: ""           # 空表示自动选择 /bin/bash → /bin/sh
   max_sessions: 8     # 并发 pty 会话上限
 ```
 
 - 注意：通过一键部署脚本安装的 Agent 以 root 运行，因此本机 pty 即 root shell；
   若按旧文档手工创建 `monitor-agent` 降权用户运行，则 pty 仅获得该用户权限。
-- Windows 暂不提供本机 pty（保持现有 SSH/RDP/VNC）。
+- Windows 支持 exec/fs，但暂不提供本机 pty（交互桌面保持现有 SSH/RDP/VNC）。

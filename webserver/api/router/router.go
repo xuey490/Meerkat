@@ -58,6 +58,8 @@ type Deps struct {
 	Remote *v1.RemoteAPI
 	// Batch 批量管理控制器（批量上传文件 / 批量执行脚本 / 记录）。
 	Batch *v1.BatchAPI
+	// K8s 集群状态、日志与受控节点运维。
+	K8s *v1.K8sAPI
 	// AlertRules 资源告警规则控制器（CPU/内存/负载/磁盘阈值，三层作用域）。
 	AlertRules *v1.AlertRuleAPI
 	// AlertNotify 告警通知渠道控制器（面板/邮件/企微/钉钉/飞书/Webhook）。
@@ -169,6 +171,7 @@ func New(deps Deps) *gin.Engine {
 		deps.AlertRules.Register, deps.AlertNotify.Register, deps.Changes.Register,
 		deps.DangerousCommand.Register, deps.Job.Register, deps.JobLog.Register,
 		deps.Ai.Register, deps.Security.Register, deps.EventCenter.Register, deps.Batch.Register,
+		deps.K8s.Register,
 	} {
 		if register == nil {
 			continue
