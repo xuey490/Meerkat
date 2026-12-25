@@ -54,6 +54,10 @@ func TestScanWindowsFilesUsesOptions(t *testing.T) {
 	write(conf, "key=value\n")
 	write(excluded, "noise\n")
 	write(big, strings.Repeat("x", 128))
+	gpg := filepath.Join(watchDir, "RPM-GPG-KEY-k8s")
+	if err := os.WriteFile(gpg, []byte{'G', 'P', 'G', 0x00, 0xff, 0x01}, 0o644); err != nil {
+		t.Fatalf("write %s: %v", gpg, err)
+	}
 
 	opts := DefaultOptions(t.TempDir())
 	opts.WatchDirs = []string{watchDir}
@@ -78,6 +82,12 @@ func TestScanWindowsFilesUsesOptions(t *testing.T) {
 	}
 	if contents[hosts] == "" {
 		t.Fatalf("应保存脱敏正文供下一轮 diff")
+	}
+	if _, ok := snap[gpg]; !ok {
+		t.Fatalf("二进制文件仍应进入哈希快照: %v", keysOf(snap))
+	}
+	if _, ok := contents[gpg]; ok {
+		t.Fatalf("二进制文件不应保存正文: %q", contents[gpg])
 	}
 }
 

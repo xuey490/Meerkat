@@ -55,6 +55,17 @@ func (w *Worker) collectFiles() []Signal {
 			labels = append(labels, "filtered_text")
 		}
 		if !existed {
+			if _, ok := contents[path]; !ok || IsBinaryText(newClean) {
+				sig := newSignal("change", FamilyChange, "files.added:"+path, path, SeverityInfo,
+					baseName(path)+"（新增文件，二进制或无可展示正文）").
+					withEvidence(map[string]any{
+						"source": "files", "changeKind": ChangeKindConfig, "action": "added",
+						"objectKey": path, "objectType": "file", "objectLabel": baseName(path),
+						"path": path, "hash_to": hash, "actor": actor,
+					}).withTags("source:files")
+				signals = append(signals, sig)
+				continue
+			}
 			// 新出现的文件：正文最有价值的地方——webshell 落进配置目录、
 			// 冒出来的 sudoers 条目，都要让人直接读到内容。
 			body, added, removed, _ := MakeDiff("", newClean)
@@ -74,8 +85,8 @@ func (w *Worker) collectFiles() []Signal {
 			signals = append(signals, sig)
 			continue
 		}
-		if oldClean == "" {
-			// 上一轮没有正文（刚升级/超大文件/不可读）：退化为哈希对比，
+		if oldClean == "" || IsBinaryText(oldClean) || IsBinaryText(newClean) {
+			// 上一轮没有正文（刚升级/超大文件/不可读/二进制）：退化为哈希对比，
 			// 如实说明，而不是假装知道改了什么。
 			sig := newSignal("change", FamilyChange, "files.changed:"+path, path, SeverityInfo,
 				baseName(path)+" 被修改（无历史正文，仅哈希对比）").

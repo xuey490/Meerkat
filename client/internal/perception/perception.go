@@ -271,7 +271,13 @@ func diff(source, changeKind, familyPrefix string, prev, cur Snapshot) (signals 
 		// 通用 diff 也产出文本差异：services / accounts / firewall / cron 的
 		// 值都是多行文本（systemd-timers 的 timerIdentity、iptables 规则集等），
 		// 只有 +N −M 与正文才能让人看出「到底改了哪一行」。
-		body, added, removed, truncated := MakeDiff(prev[key], cur[key])
+		body, added, removed, truncated := "", 0, 0, false
+		oldVal, newVal := prev[key], cur[key]
+		if !IsBinaryText(oldVal) && !IsBinaryText(newVal) {
+			body, added, removed, truncated = MakeDiff(oldVal, newVal)
+		} else {
+			oldVal, newVal = "", ""
+		}
 		sig := newSignal("change", FamilyChange, familyPrefix+".changed:"+key, key, SeverityInfo,
 			fmt.Sprintf("%s 变更：%s", sourceLabel(source), key))
 		labels := mergedLabels(changeKind, key, cur[key])
@@ -279,7 +285,7 @@ func diff(source, changeKind, familyPrefix string, prev, cur Snapshot) (signals 
 			"source": source, "changeKind": changeKind, "action": "changed", "actor": defaultActorFor(changeKind, key),
 			"objectKey": key, "objectType": objectTypeOfKind(changeKind),
 			"fields": fieldOf(key), "labels": labels,
-			"old": prev[key], "new": cur[key],
+			"old": oldVal, "new": newVal,
 			"added": added, "removed": removed, "truncated": truncated,
 			"body": truncStr(body, diffBodyCap),
 		}).withTags(tagWithLabels("source:"+source, labels)))
@@ -287,11 +293,17 @@ func diff(source, changeKind, familyPrefix string, prev, cur Snapshot) (signals 
 	for _, key := range capList(added) {
 		// 新增同样给正文：新服务 / 新账号 / 新定时任务的内容是最值得读的，
 		// 只给「新增了 X」而不给内容，等于让人再去服务器上翻一遍。
-		body, addedN, removedN, truncated := MakeDiff("", cur[key])
-		if changeKind == ChangeKindCron {
-			if line := firstNonEmptyLine(cur[key]); line != "" {
-				body = "新增任务：" + line + "\n" + body
+		body, addedN, removedN, truncated := "", 0, 0, false
+		newVal := cur[key]
+		if !IsBinaryText(newVal) {
+			body, addedN, removedN, truncated = MakeDiff("", newVal)
+			if changeKind == ChangeKindCron {
+				if line := firstNonEmptyLine(newVal); line != "" {
+					body = "新增任务：" + line + "\n" + body
+				}
 			}
+		} else {
+			newVal = ""
 		}
 		sig := newSignal("change", FamilyChange, familyPrefix+".added:"+key, key, SeverityInfo,
 			fmt.Sprintf("%s 新增：%s", sourceLabel(source), key))
@@ -300,7 +312,7 @@ func diff(source, changeKind, familyPrefix string, prev, cur Snapshot) (signals 
 			"source": source, "changeKind": changeKind, "action": "added", "actor": defaultActorFor(changeKind, key),
 			"objectKey": key, "objectType": objectTypeOfKind(changeKind),
 			"fields": fieldOf(key), "labels": labels,
-			"new":   cur[key],
+			"new":   newVal,
 			"added": addedN, "removed": removedN, "truncated": truncated,
 			"body": truncStr(body, diffBodyCap),
 		}).withTags(tagWithLabels("source:"+source, labels)))
