@@ -28,6 +28,8 @@ type AgentControlClient struct {
 	timeout time.Duration
 	// client 普通 JSON 请求客户端。
 	client *http.Client
+	// execClient 命令请求仅由请求上下文限时，不继承普通请求的响应头/总超时。
+	execClient *http.Client
 	// streamClient 长连接双向流客户端（无总超时，仅限制响应头等待）。
 	streamClient *http.Client
 }
@@ -54,11 +56,14 @@ func NewAgentControlClient(adminURL string, insecureTLS bool, timeoutSeconds int
 		TLSClientConfig:       tlsConfig,
 		ResponseHeaderTimeout: 15 * time.Second,
 	}
+	execTransport := transport.Clone()
+	execTransport.ResponseHeaderTimeout = 0
 	return &AgentControlClient{
 		baseURL:      strings.TrimRight(adminURL, "/"),
 		token:        strings.TrimSpace(token),
 		timeout:      time.Duration(timeoutSeconds) * time.Second,
 		client:       &http.Client{Timeout: time.Duration(timeoutSeconds) * time.Second, Transport: transport},
+		execClient:   &http.Client{Transport: execTransport},
 		streamClient: &http.Client{Transport: transport},
 	}
 }
@@ -116,7 +121,7 @@ type ExecResult struct {
 //   - ctx (context.Context): 请求上下文。
 //   - agentID (string): Agent 标识。
 //   - command (string): shell 命令行。
-//   - timeout (time.Duration): 目标机执行超时；<=0 默认 15 秒。
+//   - timeout (time.Duration): 目标机执行超时；<=0 默认 15 秒，限制在 1..600 秒。
 //
 // 返回 Returns:
 //   - result (*ExecResult): 执行结果。
@@ -129,11 +134,14 @@ func (c *AgentControlClient) Exec(ctx context.Context, agentID, command string, 
 	if seconds <= 0 {
 		seconds = 1
 	}
+	if seconds > 600 {
+		seconds = 600
+	}
 	reqBody := map[string]any{"command": command, "timeout_seconds": seconds}
 	var resp ExecResult
-	reqCtx, cancel := context.WithTimeout(ctx, timeout+8*time.Second)
+	reqCtx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second+8*time.Second)
 	defer cancel()
-	if err := c.doJSON(reqCtx, http.MethodPost, "/api/v1/agents/"+url.PathEscape(agentID)+"/control/exec", reqBody, &resp); err != nil {
+	if err := c.doJSONWithClient(reqCtx, c.execClient, 8<<20, http.MethodPost, "/api/v1/agents/"+url.PathEscape(agentID)+"/control/exec", reqBody, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -197,6 +205,11 @@ func (c *AgentControlClient) FS(ctx context.Context, agentID, op, path, newPath 
 
 // doJSON 发送 JSON 请求并解析 JSON 响应。
 func (c *AgentControlClient) doJSON(ctx context.Context, method, path string, requestBody any, out any) error {
+	return c.doJSONWithClient(ctx, c.client, 1<<20, method, path, requestBody, out)
+}
+
+// doJSONWithClient 使用指定客户端与响应字节上限；超限显式报错，绝不解析截断的 JSON。
+func (c *AgentControlClient) doJSONWithClient(ctx context.Context, client *http.Client, limit int64, method, path string, requestBody any, out any) error {
 	var body io.Reader
 	if requestBody != nil {
 		raw, err := json.Marshal(requestBody)
@@ -215,14 +228,17 @@ func (c *AgentControlClient) doJSON(ctx context.Context, method, path string, re
 	if c.token != "" {
 		req.Header.Set("X-Collector-Token", c.token)
 	}
-	resp, err := c.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("请求 Collector 主机控制接口失败: %w", err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return err
+	}
+	if int64(len(raw)) > limit {
+		return fmt.Errorf("Collector response too large: exceeds %d bytes", limit)
 	}
 	if resp.StatusCode >= 300 {
 		message := strings.TrimSpace(string(raw))

@@ -238,13 +238,32 @@ func (s *Service) DeleteAgentState(ctx context.Context, agentID string) error {
 //   - exitCode (int): 命令退出码；执行异常时为 -1。
 //   - err (error): 控制通道不可用或执行异常时返回非 nil。
 func (s *Service) AgentExec(agentID, command string, timeout time.Duration) (string, int, error) {
+	return s.AgentExecContext(context.Background(), agentID, command, timeout)
+}
+
+// AgentExecContext 经 Agent 控制通道执行命令，不自动切换 SSH 或重试。
+//
+// 参数 Parameters:
+//   - ctx (context.Context): 调用方取消/截止时间；不可为 nil。
+//   - agentID, command (string): 目标资产与待执行命令。
+//   - timeout (time.Duration): <=0 默认 15 秒，Agent 超时限制在 1..600 秒。
+//
+// 返回 Returns:
+//   - output (string): 合并输出。
+//   - exitCode (int): 命令退出码，通道异常为 -1。
+//   - err (error): 未配置通道、请求取消、超时、输出超限或启动失败时非 nil；
+//     命令非零退出本身不是错误，取消可用 errors.Is 判断。
+func (s *Service) AgentExecContext(ctx context.Context, agentID, command string, timeout time.Duration) (string, int, error) {
+	if err := ctx.Err(); err != nil {
+		return "", -1, err
+	}
 	if s.agentCtl == nil {
 		return "", -1, errors.New("未配置 Collector 管理地址（collector.admin_url），Agent 控制通道不可用")
 	}
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
-	result, err := s.agentCtl.Exec(context.Background(), agentID, command, timeout)
+	result, err := s.agentCtl.Exec(ctx, agentID, command, timeout)
 	if err != nil {
 		return "", -1, err
 	}
