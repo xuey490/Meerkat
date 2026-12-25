@@ -111,6 +111,19 @@ func TestSanitizeLine(t *testing.T) {
 	}
 }
 
+// TestStoreableDiffBody 防止二进制差异正文写入 PostgreSQL text。
+func TestStoreableDiffBody(t *testing.T) {
+	if got := StoreableDiffBody("@@ -1 +1 @@\n-a\n+b\n"); got != "@@ -1 +1 @@\n-a\n+b\n" {
+		t.Fatalf("普通 diff 被改写: %q", got)
+	}
+	if got := StoreableDiffBody("gpg\x00key"); got != binaryDiffPlaceholder {
+		t.Fatalf("含 NUL 的正文应替换为占位说明, got %q", got)
+	}
+	if got := StoreableDiffBody(string([]byte{0xff, 0xfe, 'a'})); got != binaryDiffPlaceholder {
+		t.Fatalf("非法 UTF-8 应替换为占位说明, got %q", got)
+	}
+}
+
 // TestMakeDiff 验证 diff 的增删计数与截断行为。
 func TestMakeDiff(t *testing.T) {
 	body, added, removed, truncated := MakeDiff("a\nb\nc\n", "a\nB\nc\n")

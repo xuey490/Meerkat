@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // errEmptyPattern 表示忽略规则为空。
@@ -194,6 +195,17 @@ func SanitizeText(text string) (string, bool, int) {
 		filtered += f
 	}
 	return strings.Join(lines, "\n"), redacted, filtered
+}
+
+const binaryDiffPlaceholder = "(二进制内容，不展示差异正文)"
+
+// StoreableDiffBody 保证差异正文可写入 PostgreSQL text。
+// NUL 与非法 UTF-8 会触发 SQLSTATE 22021，并把乱码打进运行日志。
+func StoreableDiffBody(body string) string {
+	if body == "" || (utf8.ValidString(body) && !strings.ContainsRune(body, 0)) {
+		return body
+	}
+	return binaryDiffPlaceholder
 }
 
 // keyNamePattern 提取 "key = value" 的键名，用于生成 Fields（「哪些设置变了」）。

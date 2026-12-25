@@ -42,6 +42,18 @@ func TestSanitizeRedactsSecrets(t *testing.T) {
 	}
 }
 
+func TestIsBinaryContent(t *testing.T) {
+	if IsBinaryText("worker_processes 4;\n") || IsBinaryBytes([]byte("hosts\n")) {
+		t.Fatal("普通配置文本不应判为二进制")
+	}
+	if !IsBinaryBytes([]byte{'G', 'P', 'G', 0x00, 0x01}) {
+		t.Fatal("含 NUL 的内容应判为二进制")
+	}
+	if !IsBinaryBytes([]byte{0xff, 0xfe, 0x00, 0x61}) {
+		t.Fatal("非法 UTF-8 应判为二进制")
+	}
+}
+
 func TestIsBlocked(t *testing.T) {
 	for _, p := range []string{"/etc/shadow", "/root/.ssh/authorized_keys", "/etc/ssl/private/server.key", "/root/app/.env"} {
 		if !IsBlocked(p) {

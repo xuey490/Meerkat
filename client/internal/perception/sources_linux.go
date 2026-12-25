@@ -130,6 +130,9 @@ func hashEntry(snap Snapshot, contents map[string]string, path string, opts Opti
 		return
 	}
 	snap[path] = hashBytes(raw)
+	if IsBinaryBytes(raw) {
+		return // ponytail: 二进制只记哈希，不生成文本 diff；升级路径是按类型单独展示
+	}
 	clean, _, _ := SanitizeTextFiltered(string(raw))
 	contents[path] = clean
 }

@@ -1,9 +1,11 @@
 package perception
 
 import (
+	"bytes"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // 本文件对标 OpsMini internal/change/sanitize.go：
@@ -55,6 +57,17 @@ func IsBlocked(path string) bool {
 		}
 	}
 	return false
+}
+
+// IsBinaryBytes 报告内容是否不能当文本 diff。含 NUL 或非法 UTF-8 即视为二进制：
+// PostgreSQL text 拒绝 0x00，面板上也会显示成乱码。
+func IsBinaryBytes(raw []byte) bool {
+	return bytes.IndexByte(raw, 0) >= 0 || !utf8.Valid(raw)
+}
+
+// IsBinaryText 是 IsBinaryBytes 的字符串形式。空串视为文本。
+func IsBinaryText(s string) bool {
+	return IsBinaryBytes([]byte(s))
 }
 
 // secretPatterns 把配置行里内嵌的凭据打码。

@@ -189,6 +189,7 @@ func (s *Service) Ingest(input SignalInput) (*ChangeEvent, *ChangeReview, error)
 	if filtered > 0 {
 		body += "\n(已过滤可疑提示文本)\n"
 	}
+	body = StoreableDiffBody(body)
 	if body != "" || hashFrom != "" || hashTo != "" {
 		event.Diff = &Diff{
 			Changed:   hashFrom != hashTo || evidence.Added > 0 || evidence.Removed > 0,

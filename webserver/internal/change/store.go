@@ -343,6 +343,7 @@ func (s *Store) appendDiffLocked(rec *ChangeEvent, d *Diff) {
 	if d == nil || strings.TrimSpace(d.Body) == "" {
 		return
 	}
+	d.Body = StoreableDiffBody(d.Body)
 	if s.diffQuotaBytes > 0 {
 		var used int64
 		s.db.Model(&ChangeDiff{}).Select("COALESCE(SUM(LENGTH(body)),0)").Scan(&used)

@@ -142,6 +142,10 @@ func hashWindowsFile(snap Snapshot, contents map[string]string, path string, opt
 	if err != nil {
 		return
 	}
+	if IsBinaryBytes(raw) {
+		snap[path] = hashBytes(raw) // ponytail: 二进制只记哈希，不生成文本 diff
+		return
+	}
 	clean, _, _ := SanitizeTextFiltered(string(raw))
 	snap[path] = hashBytes([]byte(clean))
 	contents[path] = clean
@@ -186,6 +190,15 @@ func (w *Worker) collectFiles() []Signal {
 			labels = append(labels, "filtered_text")
 		}
 		if !existed {
+			if _, ok := contents[path]; !ok || IsBinaryText(newClean) {
+				signals = append(signals, newSignal("change", FamilyChange, "files.added:"+path, path, SeverityInfo,
+					baseName(path)+"（新增文件，二进制或无可展示正文）").withEvidence(map[string]any{
+					"source": "files", "changeKind": ChangeKindConfig, "action": "added",
+					"objectKey": path, "objectType": "file", "objectLabel": baseName(path),
+					"path": path, "hash_to": hash, "actor": actor,
+				}).withTags("source:files"))
+				continue
+			}
 			body, added, removed, _ := MakeDiff("", newClean)
 			signals = append(signals, newSignal("change", FamilyChange, "files.added:"+path, path, SeverityInfo,
 				baseName(path)+"（新增文件）").withEvidence(map[string]any{
@@ -197,7 +210,7 @@ func (w *Worker) collectFiles() []Signal {
 			}).withTags(tagWithLabels("source:files", labels)))
 			continue
 		}
-		if oldClean == "" {
+		if oldClean == "" || IsBinaryText(oldClean) || IsBinaryText(newClean) {
 			signals = append(signals, newSignal("change", FamilyChange, "files.changed:"+path, path, SeverityInfo,
 				baseName(path)+" 被修改（无历史正文，仅哈希对比）").withEvidence(map[string]any{
 				"source": "files", "changeKind": ChangeKindConfig, "action": "changed",
