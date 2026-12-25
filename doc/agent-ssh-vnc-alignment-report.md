@@ -1,5 +1,10 @@
 # OpsMini 免 SSH 控制台原理分析与 Meerkat Agent 对齐评估报告
 
+> Kubernetes 补充：Linux/Windows 接入机均可复用现有 hostctl exec；Linux 采用 Agent 优先、只读传输失败才 SSH 降级，
+> Windows 经编码 PowerShell 执行本机 kubectl，不使用 Linux shell/SSH 降级。
+> 集群变更结果未知时不重试，kubeadm 剧本仍限 Linux。原有 SSH/VNC/终端通道顺序保持不变。
+> 具体部署与节点运维见 [Kubernetes 运维说明](k8s-operations.md)。
+
 > 日期：2026-12-15  
 > 范围：`opsmini-main` 代码分析、`192.168.1.18` 现场核验、Meerkat（`client/` + `server/` + `webserver/` + `web/`）现状评估与改造建议。  
 > **实施状态（2026-12-15）**：P1（Linux Agent 本机 pty/exec 控制流 + webserver SSH 优先/Agent 降级终端）与 P2（进程/服务/文件/账户查询同一路由策略）已落地并通过静态验证；VNC 保持现状未改动。详见 §9。

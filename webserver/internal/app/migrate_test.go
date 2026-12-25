@@ -124,3 +124,32 @@ INSERT INTO demo (note) VALUES ('it''s ok');
 		t.Fatalf("第二条语句应保留转义引号: %q", statements[1])
 	}
 }
+
+// TestK8sMenuSeeds 验证集群菜单和最小角色授权可重复安装，不把 admin 权限授予运维。
+func TestK8sMenuSeeds(t *testing.T) {
+	db := newTestDB(t)
+	for range 2 {
+		if err := Migrate(db, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var routes []model.SysMenu
+	if err := db.Where("id IN ?", []int{114, 115}).Find(&routes).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(routes) != 2 {
+		t.Fatalf("Kubernetes routes missing: %+v", routes)
+	}
+	for _, tt := range []struct {
+		role, menu int
+		want       int64
+	}{{1, 1143, 1}, {2, 1142, 1}, {2, 1143, 0}, {3, 114, 1}, {3, 1142, 0}, {3, 1143, 0}} {
+		var count int64
+		if err := db.Table("sa_system_role_menu").Where("role_id = ? AND menu_id = ?", tt.role, tt.menu).Count(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		if count != tt.want {
+			t.Errorf("role=%d menu=%d count=%d want=%d", tt.role, tt.menu, count, tt.want)
+		}
+	}
+}

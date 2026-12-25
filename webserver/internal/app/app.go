@@ -31,6 +31,7 @@ import (
 	"github.com/company/monitor-webserver/internal/eventhub"
 	"github.com/company/monitor-webserver/internal/iploc"
 	"github.com/company/monitor-webserver/internal/job"
+	"github.com/company/monitor-webserver/internal/k8s"
 	"github.com/company/monitor-webserver/internal/logic"
 	"github.com/company/monitor-webserver/internal/loginguard"
 	"github.com/company/monitor-webserver/internal/logx"
@@ -71,6 +72,8 @@ type App struct {
 	remote *remote.Service
 	// batch 批量管理服务（批量上传文件、批量执行脚本与记录）。
 	batch *batch.Service
+	// k8s 集群登记、状态和 worker 生命周期任务。
+	k8s *k8s.Service
 	// jobSvc 计划任务服务。
 	jobSvc *job.Service
 	// aiSvc AI 服务（大模型服务商管理与助手设置）。
@@ -324,6 +327,7 @@ func (a *App) setupRemoteAndJobs(recordingDir string, zapLog *zap.Logger) (*remo
 		cfg.Collector.AdminURL, cfg.Collector.InsecureTLS, cfg.Collector.TimeoutSeconds, cfg.Collector.AdminToken))
 	// 批量管理服务：复用 remote 的 SSH / Agent 控制通道路由。
 	a.batch = batch.New(a.monitorDB, a.remote)
+	a.k8s = k8s.New(a.monitorDB, a.remote)
 	a.jobSvc = job.New(a.monitorDB, a.webDB, cfg.Influx.URL, cfg.Influx.Token, cfg.Influx.Organization, cfg.Influx.Bucket,
 		cfg.BackupDir, job.PostgresConfig{
 			Host: cfg.Postgres.Host, Port: cfg.Postgres.Port, User: cfg.Postgres.User,
@@ -350,6 +354,9 @@ func (a *App) runStartupMigrations(zapLog *zap.Logger) error {
 	}
 	// 批量管理表迁移（幂等；同时把上次异常退出遗留的 running 任务标记为失败）。
 	if err := a.batch.Migrate(); err != nil {
+		return err
+	}
+	if err := a.k8s.Migrate(); err != nil {
 		return err
 	}
 	// 远程桌面对账：进程被强杀时 defer 不会执行，会把会话永久留在 active，
@@ -883,6 +890,7 @@ func (a *App) newRouter() *gin.Engine {
 		Monitor:          v1.NewMonitorAPI(a.monitor, a.events).WithAgentPurger(a.PurgeAgent).WithDocker(a.remote),
 		Remote:           v1.NewRemoteAPI(a.remote),
 		Batch:            v1.NewBatchAPI(a.batch),
+		K8s:              v1.NewK8sAPI(a.k8s),
 		AlertRules:       v1.NewAlertRuleAPI(a.resourceAlert).WithNotify(a.alertNotify),
 		AlertNotify:      v1.NewNotifyAPI(a.alertNotify),
 		Changes:          v1.NewChangeAPI(a.changeSvc, a.pushChangeSettings),
@@ -1004,6 +1012,11 @@ func postgresDSN(cfg PostgresConfig) string {
 
 // Close 释放时序库客户端、验证码清理协程、Redis 连接与计划任务调度器（幂等）。
 func (a *App) Close() {
+	if a.k8s != nil {
+		if err := a.k8s.Close(); err != nil {
+			slog.Error("Kubernetes 任务退出状态持久化失败", "error", err)
+		}
+	}
 	if a.changeSvc != nil {
 		a.changeSvc.Stop()
 	}

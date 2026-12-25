@@ -47,6 +47,7 @@ func TestMonitorAdminRoutesRegisteredWithoutDB(t *testing.T) {
 	v1.NewBatchAPI(nil).Register(group, guard)
 	v1.NewJobLogAPI(nil).Register(group, guard)
 	v1.NewMonitorAPI(nil, nil).Register(group, guard)
+	v1.NewK8sAPI(nil).Register(group, guard)
 
 	registered := make(map[string]bool, len(engine.Routes()))
 	for _, route := range engine.Routes() {
@@ -69,6 +70,12 @@ func TestMonitorAdminRoutesRegisteredWithoutDB(t *testing.T) {
 		"GET /api/v1/monitor/batch/executions",
 		"GET /api/v1/monitor/batch/executions/:id",
 		"DELETE /api/v1/monitor/batch/executions/:ids",
+		"GET /api/v1/monitor/k8s/clusters",
+		"POST /api/v1/monitor/k8s/clusters/:clusterID/nodes/join",
+		"POST /api/v1/monitor/k8s/clusters/:clusterID/nodes/:name/drain",
+		"POST /api/v1/monitor/k8s/clusters/:clusterID/nodes/:name/remove",
+		"GET /api/v1/monitor/k8s/clusters/:clusterID/pods/:ns/:name/logs",
+		"GET /api/v1/monitor/agents/:id/k8s",
 	}
 	for _, route := range expected {
 		if !registered[route] {

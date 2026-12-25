@@ -38,6 +38,7 @@ var seedFiles = []string{
 	"sql/009_session_audit_merge_seed.sql",
 	"sql/010_batch_menu_seed.sql",
 	"sql/011_docker_menu_seed.sql",
+	"sql/012_k8s_menu_seed.sql",
 }
 
 // superAdminRoleCode 是内置超级管理员角色编码，与 003_system_seed.sql 保持一致。
