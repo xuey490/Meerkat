@@ -126,7 +126,11 @@ jobs:
       matrix:
         module: [client, server, webserver]
     steps:
+      # --new 的 diff 过滤需要完整历史：浅克隆下 revgrep 回退 `git diff HEAD~`
+      # 会因 bad revision 失败，退化为不过滤、上报全部存量问题
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version: "1.27"
