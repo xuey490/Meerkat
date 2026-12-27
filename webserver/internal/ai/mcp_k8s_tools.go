@@ -15,7 +15,7 @@ import (
 func registerK8sTools(registry *tools.Registry, orch *chatOrchestrator) {
 	k8sOrUnavailable := func() error {
 		if orch.deps.K8s == nil {
-			return fmt.Errorf("Kubernetes 服务不可用")
+			return fmt.Errorf("k8s 服务不可用")
 		}
 		return nil
 	}

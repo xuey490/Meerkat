@@ -127,9 +127,7 @@ func podView(raw objectJSON) Pod {
 		NodeName: raw.Spec.NodeName, Phase: raw.Status.Phase, Reason: raw.Status.Reason,
 		CreatedAt: raw.Metadata.CreationTimestamp, Containers: []string{}, Conditions: []Condition{},
 		TotalContainers: len(raw.Spec.Containers)}
-	for _, condition := range raw.Status.Conditions {
-		p.Conditions = append(p.Conditions, condition)
-	}
+	p.Conditions = append(p.Conditions, raw.Status.Conditions...)
 	for _, container := range raw.Spec.Containers {
 		p.Containers = append(p.Containers, container.Name)
 	}
