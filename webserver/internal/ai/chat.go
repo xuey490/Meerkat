@@ -17,6 +17,7 @@ import (
 	"github.com/company/monitor-webserver/internal/ai/policy"
 	"github.com/company/monitor-webserver/internal/ai/risk"
 	"github.com/company/monitor-webserver/internal/ai/tools"
+	"github.com/company/monitor-webserver/internal/k8s"
 	"github.com/company/monitor-webserver/internal/monitor"
 	"github.com/company/monitor-webserver/internal/remote"
 )
@@ -27,6 +28,8 @@ type ChatDeps struct {
 	Remote *remote.Service
 	// Monitor 指标查询（host_resources 工具）。
 	Monitor *monitor.Service
+	// K8s 集群只读查询；nil 表示未装配 Kubernetes。
+	K8s *k8s.Service
 	// DesktopScreenshot VNC 截图：返回 PNG 字节与尺寸描述；nil 表示 VNC 会话不可用。
 	DesktopScreenshot func(sessionID uint) (png []byte, width, height int, err error)
 	// DesktopAct VNC 输入注入：action = click/double_click/right_click/move/type/key。

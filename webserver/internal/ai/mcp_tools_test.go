@@ -29,6 +29,7 @@ func TestMottyToolsRegistered(t *testing.T) {
 		"query_metrics", "query_services", "change_history", "change_diff",
 		"sys_overview", "list_processes", "list_ports", "list_disks", "list_network",
 		"list_services", "dir_usage", "read_file", "search_logs", "list_cron_jobs",
+		"k8s_list_clusters", "k8s_overview", "k8s_nodes", "k8s_pods", "k8s_logs",
 	}
 	writeNames := []string{
 		"host_edit", "terminal_exec", "terminal_send", "terminal_start", "terminal_stop",

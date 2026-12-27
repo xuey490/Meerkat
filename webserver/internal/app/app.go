@@ -437,6 +437,7 @@ func (a *App) setupSecurityAndAI() error {
 	a.aiSvc.WireChat(ai.ChatDeps{
 		Remote:   a.remote,
 		Monitor:  a.monitor,
+		K8s:      a.k8s,
 		DataDirs: platformDataDirs(cfg),
 		SecurityStatus: func() (string, error) {
 			return a.securitySvc.SecurityStatusMarkdown(context.Background())
