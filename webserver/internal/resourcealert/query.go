@@ -36,6 +36,10 @@ type metricQuery struct {
 	// 这一步不能省：/proc/stat 的 ctxt、/proc/diskstats 的 io_time、网卡的 err_in
 	// 都是累计值，直接和阈值比只会得到「永久告警」——数值只增不减。
 	derivative bool
+	// groupBy 在聚合前按这些 tag 重分组；Pod 指标用来把同一 Pod 的多个容器加总。
+	groupBy []string
+	// sum 为 true 时聚合窗口用 sum 而不是 mean。
+	sum bool
 }
 
 // metricQueries 是指标到 Flux 取数方式的映射。
@@ -107,6 +111,22 @@ var metricQueries = map[string]metricQuery{
 	MetricZombieCount: {
 		measurement: "processes",
 		field:       "zombie",
+	},
+	MetricPodCPU: {
+		measurement: "kubernetes_pod_container",
+		field:       "cpu_usage_nanocores",
+		keepTags:    []string{"namespace", "pod_name"},
+		groupTag:    "pod_name",
+		groupBy:     []string{"namespace", "pod_name"},
+		sum:         true,
+	},
+	MetricPodMemory: {
+		measurement: "kubernetes_pod_container",
+		field:       "memory_working_set_bytes",
+		keepTags:    []string{"namespace", "pod_name"},
+		groupTag:    "pod_name",
+		groupBy:     []string{"namespace", "pod_name"},
+		sum:         true,
 	},
 }
 
@@ -275,10 +295,22 @@ func (q *Querier) buildQuery(spec QuerySpec, mq metricQuery) string {
 	if mq.derivative {
 		derivative = "\n  |> derivative(unit: 1s, nonNegative: true)"
 	}
+	group := ""
+	if len(mq.groupBy) > 0 {
+		cols := []string{`"_measurement"`, `"_field"`, `"agent_id"`}
+		for _, tag := range mq.groupBy {
+			cols = append(cols, strconv.Quote(tag))
+		}
+		group = fmt.Sprintf("\n  |> group(columns: [%s])", strings.Join(cols, ", "))
+	}
+	fn := "mean"
+	if mq.sum {
+		fn = "sum"
+	}
 	return fmt.Sprintf(`from(bucket: %q)
   |> range(start: -%ds)
-  |> filter(fn: (r) => r._measurement == %q and r._field == %q%s)%s
-  |> aggregateWindow(every: %ds, fn: mean, createEmpty: false)%s
+  |> filter(fn: (r) => r._measurement == %q and r._field == %q%s)%s%s
+  |> aggregateWindow(every: %ds, fn: %s, createEmpty: false)%s
   |> keep(columns: [%s])
   |> limit(n: %d)`,
 		q.bucket,
@@ -287,7 +319,9 @@ func (q *Querier) buildQuery(spec QuerySpec, mq metricQuery) string {
 		mq.field,
 		mq.extraFilter,
 		agentFilter,
+		group,
 		int(spec.Step.Seconds()),
+		fn,
 		derivative,
 		strings.Join(columns, ", "),
 		q.maxPoints)

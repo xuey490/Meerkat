@@ -38,6 +38,8 @@ func TestConvertValue口径(t *testing.T) {
 		{MetricLoadPerCore, 20, 4, 5}, // load1 / 核数
 		{MetricLoadPerCore, 4, 0, 4},  // 核数缺失时按 1 处理，避免除零
 		{MetricDiskUsage, 93, 4, 93},  // 磁盘不需要换算
+		{MetricPodCPU, 250e6, 4, 250}, // nanocores → 毫核
+		{MetricPodMemory, 2 << 20, 4, 2},
 	}
 	for _, c := range cases {
 		if got := ConvertValue(c.metric, c.raw, c.cores); got != c.want {

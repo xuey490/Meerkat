@@ -62,6 +62,10 @@ const (
 	MetricCronFail = "cron_fail"
 	// MetricBackupFail 备份任务失败数（口径：中心 sa_job_log 中备份类任务失败数）。
 	MetricBackupFail = "backup_fail"
+	// MetricPodCPU Pod CPU（口径：kubernetes_pod_container.cpu_usage_nanocores 按 Pod 求和后换算为毫核）。
+	MetricPodCPU = "pod_cpu"
+	// MetricPodMemory Pod 内存（口径：kubernetes_pod_container.memory_working_set_bytes 按 Pod 求和后换算为 MiB）。
+	MetricPodMemory = "pod_memory"
 )
 
 // 指标数据来源常量。
@@ -333,6 +337,20 @@ var metricSpecs = []MetricSpec{
 		Platforms: []string{PlatformLinux},
 		Explain:   "主机侧统计非 0 退出码容器数",
 		Defaults:  RuleDefaults{Warning: 0, Critical: 1, ForSeconds: 60, BreachRatio: DefaultBreachRatio, Enabled: true},
+	},
+	{
+		Key: MetricPodCPU, Name: "Pod CPU", Unit: "毫核", Source: SourceInflux,
+		Operator: OperatorGTE, Category: CategoryContainer, PerMount: true,
+		Platforms: []string{PlatformLinux, PlatformWindows},
+		Explain:   "节点 Telegraf kubernetes 插件的 cpu_usage_nanocores，按 namespace/Pod 把容器加总后换算为毫核；未启用插件时无数据",
+		Defaults:  RuleDefaults{Warning: 500, Critical: 1000, ForSeconds: 300, BreachRatio: DefaultBreachRatio, Enabled: false},
+	},
+	{
+		Key: MetricPodMemory, Name: "Pod 内存", Unit: "MiB", Source: SourceInflux,
+		Operator: OperatorGTE, Category: CategoryContainer, PerMount: true,
+		Platforms: []string{PlatformLinux, PlatformWindows},
+		Explain:   "节点 Telegraf kubernetes 插件的 memory_working_set_bytes，按 namespace/Pod 把容器加总后换算为 MiB；未启用插件时无数据",
+		Defaults:  RuleDefaults{Warning: 512, Critical: 1024, ForSeconds: 300, BreachRatio: DefaultBreachRatio, Enabled: false},
 	},
 
 	// --- 事件 ---
