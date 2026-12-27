@@ -1,9 +1,11 @@
-# Meerkat CI：三个 Go 模块 + 前端的构建与测试门禁。
+# Meerkat CI：三个 Go 模块的构建与测试门禁。
 # 依赖服务说明：webserver 的 PG 集成测试（pgtest）需要真实 PostgreSQL——
 # 它按「独立 schema + search_path」隔离用例，不需要建库权限，
 # 因此 go-webserver job 内置 postgres service 容器并注入 WEBSERVER_TEST_PG_DSN。
 # lint 说明：三个模块尚有存量 lint 欠账（约 140 条，staticcheck/unused 等历史问题），
 # golangci-lint 以 --new 只卡本次变更引入的问题；存量欠账由后续专项清理。
+# 前端说明：web/ 前端源码未入库（web/.gitignore 仅保留 dist 构建产物），
+# checkout 后没有 package.json 与 src，前端 job 无法运行；待源码入库后再启用。
 name: ci
 
 on:
@@ -85,35 +87,37 @@ jobs:
           go vet ./...
           go test ./...
 
-  web:
-    name: web / frontend
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
-      # setup-node 的 pnpm 缓存要求 store 目录已存在；冷 runner 上目录尚未创建，
-      # 不预建会以「Some specified paths were not resolved」直接失败
-      - name: prepare pnpm store
-        run: mkdir -p "$(pnpm store path --silent)"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-      - name: install
-        working-directory: web
-        run: pnpm install --frozen-lockfile
-      - name: lint
-        working-directory: web
-        run: pnpm lint:eslint
-      - name: test
-        working-directory: web
-        run: pnpm test
-      - name: type-check & build
-        working-directory: web
-        run: pnpm build
+  # 前端源码未入库（web/.gitignore 仅保留 dist 构建产物），checkout 后无法
+  # pnpm install / lint / test，此 job 暂不启用；源码入库后恢复以下内容：
+  # web:
+  #   name: web / frontend
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - uses: pnpm/action-setup@v4
+  #       with:
+  #         version: 9
+  #     # setup-node 的 pnpm 缓存要求 store 目录已存在；冷 runner 上目录尚未创建，
+  #     # 不预建会以「Some specified paths were not resolved」直接失败
+  #     - name: prepare pnpm store
+  #       run: mkdir -p "$(pnpm store path --silent)"
+  #     - uses: actions/setup-node@v4
+  #       with:
+  #         node-version: 22
+  #         cache: pnpm
+  #         cache-dependency-path: web/pnpm-lock.yaml
+  #     - name: install
+  #       working-directory: web
+  #       run: pnpm install --frozen-lockfile
+  #     - name: lint
+  #       working-directory: web
+  #       run: pnpm lint:eslint
+  #     - name: test
+  #       working-directory: web
+  #       run: pnpm test
+  #     - name: type-check & build
+  #       working-directory: web
+  #       run: pnpm build
 
   lint:
     name: golangci-lint
