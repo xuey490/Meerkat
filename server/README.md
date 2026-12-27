@@ -8,6 +8,8 @@ This directory contains the first server-side ingestion path:
 - PostgreSQL outbox-backed Metric Writer for InfluxDB 2 line-protocol writes;
 - State and alert evaluator workers.
 
+Kubernetes cluster inventory is not collected here. The webserver reads live cluster state through Agent hostctl exec on a registered access host; see `doc/k8s-operations.md`.
+
 ## Local setup
 
 1. Copy `configs/server.local.example.yaml` to `configs/server.local.yaml`.
