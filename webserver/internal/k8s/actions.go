@@ -3,9 +3,7 @@ package k8s
 import (
 	"context"
 	"errors"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/company/monitor-webserver/internal/apperr"
 )
@@ -19,31 +17,21 @@ func drainArgs(name string, deleteEmptyDirData bool) []string {
 	return args
 }
 
-// NodeAction 执行 cordon/uncordon/drain；名称与动作白名单验证，变更只走 Agent。
-// deleteEmptyDirData 仅为 drain 显式选择；未知结果持久化且阻塞后续变更。
-// 失败返回参数、冲突或执行错误；不回退 SSH、不重试。
-func (s *Service) NodeAction(ctx context.Context, id uint, name, action string, deleteEmptyDirData bool) error {
+// NodeAction 创建 cordon/uncordon/drain 持久任务，由服务生命周期内的后台 worker 执行一次；
+// 相同活动请求返回原任务。名称与动作白名单验证，变更只走 Agent。
+// deleteEmptyDirData 仅为 drain 显式选择；actor 只作审计归属。
+// 返回参数、冲突或数据库错误；远端失败或结果未知写入任务，不回退 SSH、不重试。
+func (s *Service) NodeAction(ctx context.Context, id uint, name, action string, actor Actor, deleteEmptyDirData bool) (*Operation, error) {
 	if err := names(name); err != nil {
-		return err
+		return nil, err
 	}
 	if action != "cordon" && action != "uncordon" && action != "drain" {
-		return apperr.Invalid("节点操作仅支持 cordon/uncordon/drain")
+		return nil, apperr.Invalid("节点操作仅支持 cordon/uncordon/drain")
 	}
 	if deleteEmptyDirData && action != "drain" {
-		return apperr.Invalid("deleteEmptyDirData 只适用于 drain")
+		return nil, apperr.Invalid("deleteEmptyDirData 只适用于 drain")
 	}
-	return s.mutation(ctx, id, action, func(ctx context.Context, c *Cluster) error {
-		agentID, _, err := s.access(ctx, c, false)
-		if err != nil {
-			return err
-		}
-		args, timeout := []string{action, name}, 45*time.Second
-		if action == "drain" {
-			args, timeout = drainArgs(name, deleteEmptyDirData), longTimeout
-		}
-		_, _, err = s.clusterExec(ctx, c, agentID, kubectl(c, args...), false, timeout)
-		return err
-	})
+	return s.start(ctx, id, taskInput{kind: action, nodeName: name, actor: actor, deleteData: deleteEmptyDirData})
 }
 
 // workloadKind 将受支持的外部类型归一为固定 kubectl resource，拒绝任意资源。
@@ -60,47 +48,55 @@ func workloadKind(kind string) string {
 	}
 }
 
-// WorkloadAction 执行 restart 或 scale；DaemonSet 不允许 scale，replicas 限0..100000。
-// 持久化独占任务，不重试不回退；返回参数、冲突、执行或检查点错误。
-func (s *Service) WorkloadAction(ctx context.Context, id uint, kind, namespace, name, action string, replicas int) error {
+// WorkloadAction 创建 restart 或 scale 持久任务；DaemonSet 不允许 scale，replicas 限 0..100000。
+// 任务目标与参数随任务持久化，不重试不回退；返回参数、冲突或数据库错误。
+func (s *Service) WorkloadAction(ctx context.Context, id uint, kind, namespace, name, action string, replicas int, actor Actor) (*Operation, error) {
 	if err := names(namespace, name); err != nil {
-		return err
+		return nil, err
 	}
 	kind = workloadKind(kind)
 	if kind == "" || (action != "restart" && action != "scale") {
-		return apperr.Invalid("工作负载类型或动作无效")
+		return nil, apperr.Invalid("工作负载类型或动作无效")
 	}
-	if action == "scale" && (kind == "daemonset" || replicas < 0 || replicas > 100000) {
-		return apperr.Invalid("副本数必须在0..100000；DaemonSet 不支持扩缩容")
+	params := TaskParams{Kind: kind, Namespace: namespace, Name: name}
+	if action == "scale" {
+		if kind == "daemonset" || replicas < 0 || replicas > 100000 {
+			return nil, apperr.Invalid("副本数必须在0..100000；DaemonSet 不支持扩缩容")
+		}
+		params.Replicas = &replicas
 	}
-	return s.mutation(ctx, id, action, func(ctx context.Context, c *Cluster) error {
-		agentID, _, err := s.access(ctx, c, false)
-		if err != nil {
-			return err
-		}
-		args := []string{"rollout", "restart", kind, name, "--namespace", namespace}
-		if action == "scale" {
-			args = []string{"scale", kind, name, "--namespace", namespace, "--replicas=" + strconv.Itoa(replicas)}
-		}
-		_, _, err = s.clusterExec(ctx, c, agentID, kubectl(c, args...), false, 45*time.Second)
-		return err
-	})
+	return s.start(ctx, id, taskInput{kind: action, actor: actor, params: params})
 }
 
-// DeletePod 正常优雅删除单个 Pod，不使用 force；失败不重试、不回退 SSH。
-// 参数、身份、并发或执行错误向上传递，未知结果保留任务锁。
-func (s *Service) DeletePod(ctx context.Context, id uint, namespace, name string) error {
+// validImage 只接受常见镜像引用字符，拒绝选项、空白和路径穿越。
+func validImage(image string) bool {
+	return imagePattern.MatchString(image) && !strings.Contains(image, "..") && !strings.Contains(image, "://")
+}
+
+// Deploy 创建固定参数的 Deployment；不接受 YAML、任意 kubectl 或自定义命令。
+// 同名工作负载已存在时由 kubectl 失败并记入任务，不改为 apply。
+func (s *Service) Deploy(ctx context.Context, id uint, namespace, name, image string, replicas int, actor Actor) (*Operation, error) {
 	if err := names(namespace, name); err != nil {
-		return err
+		return nil, err
 	}
-	return s.mutation(ctx, id, "delete-pod", func(ctx context.Context, c *Cluster) error {
-		agentID, _, err := s.access(ctx, c, false)
-		if err != nil {
-			return err
-		}
-		_, _, err = s.clusterExec(ctx, c, agentID, kubectl(c, "delete", "pod", "--namespace", namespace, name, "--wait=false"), false, 45*time.Second)
-		return err
-	})
+	if !validImage(image) {
+		return nil, apperr.Invalid("镜像引用无效")
+	}
+	if replicas < 0 || replicas > 100000 {
+		return nil, apperr.Invalid("副本数必须在0..100000")
+	}
+	return s.start(ctx, id, taskInput{kind: "deploy", actor: actor, params: TaskParams{
+		Kind: "deployment", Namespace: namespace, Name: name, Image: image, Replicas: &replicas,
+	}})
+}
+
+// DeletePod 创建正常优雅删除单个 Pod 的持久任务，不使用 force；失败不重试、不回退 SSH。
+// 参数、身份、并发或数据库错误向上传递；远端结果未知时任务保留集群锁。
+func (s *Service) DeletePod(ctx context.Context, id uint, namespace, name string, actor Actor) (*Operation, error) {
+	if err := names(namespace, name); err != nil {
+		return nil, err
+	}
+	return s.start(ctx, id, taskInput{kind: "delete-pod", actor: actor, params: TaskParams{Namespace: namespace, Name: name}})
 }
 
 // controlPlane 检查 Kubernetes 新旧控制面角色，绝不允许 worker 剧本处理控制面。

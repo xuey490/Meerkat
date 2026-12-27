@@ -13,26 +13,56 @@ import (
 )
 
 // StartJoin 持久化 worker 加入任务并在服务生命周期内后台运行；相同活动请求返回原任务。
-// targetAgentID 必须显式指定 Linux Agent；actorID 仅作审计归属，不代表已通过权限检查。
+// targetAgentID 必须显式指定 Linux Agent；actor 仅作审计归属，不代表已通过权限检查。
 // 调用前 API 须鉴权；参数/并发/数据库错误返回非 nil，不执行任意用户命令。
-func (s *Service) StartJoin(ctx context.Context, id uint, targetAgentID string, actorID uint) (*Operation, error) {
-	return s.start(ctx, id, "join", "", targetAgentID, actorID, false)
+func (s *Service) StartJoin(ctx context.Context, id uint, targetAgentID string, actor Actor) (*Operation, error) {
+	return s.start(ctx, id, taskInput{kind: "join", targetAgentID: targetAgentID, actor: actor})
 }
 
 // StartRemove 持久化移除任务：drain → delete Node → reset；同请求幂等复用活动任务。
 // nodeName 和 targetAgentID 均须明确指定，实时 UUID 必须唯一匹配且不得为控制面/接入机。
 // deleteEmptyDirData 默认 false；返回参数、并发或数据库错误，后台失败写入任务。
-func (s *Service) StartRemove(ctx context.Context, id uint, nodeName, targetAgentID string, actorID uint, deleteEmptyDirData bool) (*Operation, error) {
+func (s *Service) StartRemove(ctx context.Context, id uint, nodeName, targetAgentID string, actor Actor, deleteEmptyDirData bool) (*Operation, error) {
 	if err := names(nodeName); err != nil {
 		return nil, err
 	}
-	return s.start(ctx, id, "remove", nodeName, targetAgentID, actorID, deleteEmptyDirData)
+	return s.start(ctx, id, taskInput{kind: "remove", nodeName: nodeName, targetAgentID: targetAgentID,
+		actor: actor, deleteData: deleteEmptyDirData})
+}
+
+// taskInput 是一次持久任务的完整输入；kind 决定剧本，字段均已在公开方法中验证。
+type taskInput struct {
+	kind          string
+	nodeName      string
+	targetAgentID string
+	actor         Actor
+	deleteData    bool
+	params        TaskParams
+	paramsJSON    string
+}
+
+// sameTask 判断已占锁的活动任务是否来自同一集群的完全相同请求，用于幂等返回而不是重复变更。
+func (in taskInput) sameTask(clusterID uint, op Operation) bool {
+	return op.ClusterID == clusterID && op.Kind == in.kind && op.TargetAgentID == in.targetAgentID &&
+		op.DeleteEmptyDirData == in.deleteData && op.ParamsJSON == in.paramsJSON &&
+		(in.nodeName == "" || op.NodeName == in.nodeName)
 }
 
 // start 原子预留集群/目标唯一锁，提交后启动一次 worker，不重放已持久化任务。
-func (s *Service) start(ctx context.Context, id uint, kind, nodeName, targetAgentID string, actorID uint, deleteData bool) (*Operation, error) {
-	if _, err := s.agent(ctx, targetAgentID); err != nil {
-		return nil, err
+// join/remove 要求目标为 Linux 主机且不是接入机并额外占用目标锁；kubectl 任务只占用集群锁。
+// 相同活动请求幂等返回原任务；参数、并发或数据库错误返回时不执行远端命令。
+func (s *Service) start(ctx context.Context, id uint, in taskInput) (*Operation, error) {
+	playbook := in.kind == "join" || in.kind == "remove"
+	if playbook {
+		if _, err := s.agent(ctx, in.targetAgentID); err != nil {
+			return nil, err
+		}
+	}
+	if in.params != (TaskParams{}) {
+		var err error
+		if in.paramsJSON, err = marshalParams(in.params); err != nil {
+			return nil, err
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -49,13 +79,16 @@ func (s *Service) start(ctx context.Context, id uint, kind, nodeName, targetAgen
 			}
 			return err
 		}
-		if targetAgentID == c.AccessAgentID || targetAgentID == c.BackupAccessAgentID {
+		if playbook && (in.targetAgentID == c.AccessAgentID || in.targetAgentID == c.BackupAccessAgentID) {
 			return apperr.Forbidden("目标不能是主/备用接入 Agent")
 		}
-		lookup := tx.Where("active_cluster = ? OR active_target = ?", id, targetAgentID).Take(&op).Error
+		locked, args := "active_cluster = ?", []any{id}
+		if in.targetAgentID != "" {
+			locked, args = locked+" OR active_target = ?", append(args, in.targetAgentID)
+		}
+		lookup := tx.Where(locked, args...).Take(&op).Error
 		if lookup == nil {
-			if op.ClusterID == id && op.Kind == kind && op.TargetAgentID == targetAgentID &&
-				(kind == "join" || op.NodeName == nodeName) && op.DeleteEmptyDirData == deleteData {
+			if in.sameTask(id, op) {
 				return nil
 			}
 			return apperr.Conflict("集群或目标已有活动/未知任务，禁止并发和重复变更")
@@ -66,17 +99,48 @@ func (s *Service) start(ctx context.Context, id uint, kind, nodeName, targetAgen
 		if s.executor == nil {
 			return apperr.Unavailable("远程执行器未配置", nil)
 		}
-		osType, err := s.executor.AgentOSContext(ctx, c.AccessAgentID)
-		if err != nil {
-			return apperr.Unavailable("无法确认接入机操作系统", err)
+		if c.ApprovalRequired && requiresApproval(in.kind) {
+			// 待审批任务不占用集群锁也不设执行租约，批准时再按普通任务抢锁；相同请求复用同一条。
+			var waiting []Operation
+			if err := tx.Where("cluster_id = ? AND status = ?", id, statusAwaitingApproval).Find(&waiting).Error; err != nil {
+				return err
+			}
+			for _, existing := range waiting {
+				if in.sameTask(id, existing) {
+					op = existing
+					return nil
+				}
+			}
+			params := in.params
+			op = Operation{ClusterID: id, Kind: in.kind, NodeName: in.nodeName, TargetAgentID: in.targetAgentID,
+				ActorID: in.actor.ID, ClientIP: clip(in.actor.ClientIP, 64), DeleteEmptyDirData: in.deleteData,
+				ParamsJSON: in.paramsJSON, Status: statusAwaitingApproval, Step: "awaiting_approval", Owner: s.owner,
+				LeaseUntil: time.Now().UTC(), Output: "awaiting_approval: 集群已开启变更审批，批准前不执行任何命令\n"}
+			if in.paramsJSON != "" {
+				op.Params = &params
+			}
+			return tx.Create(&op).Error
 		}
-		if osType != "linux" {
-			return apperr.Invalid("kubeadm 加入/移出剧本须使用 Linux 接入机；Windows 接入机可执行状态、日志和 kubectl 运维")
+		var activeTarget *string
+		if playbook {
+			osType, err := s.executor.AgentOSContext(ctx, c.AccessAgentID)
+			if err != nil {
+				return apperr.Unavailable("无法确认接入机操作系统", err)
+			}
+			if osType != "linux" {
+				return apperr.Invalid("kubeadm 加入/移出剧本须使用 Linux 接入机；Windows 接入机可执行状态、日志和 kubectl 运维")
+			}
+			activeTarget = &in.targetAgentID
 		}
-		op = Operation{ClusterID: id, Kind: kind, NodeName: nodeName, TargetAgentID: targetAgentID,
-			ActorID: actorID, DeleteEmptyDirData: deleteData, Status: "pending", Step: "queued",
-			Owner: s.owner, ActiveCluster: &id, ActiveTarget: &targetAgentID,
+		op = Operation{ClusterID: id, Kind: in.kind, NodeName: in.nodeName, TargetAgentID: in.targetAgentID,
+			ActorID: in.actor.ID, ClientIP: clip(in.actor.ClientIP, 64), DeleteEmptyDirData: in.deleteData,
+			ParamsJSON: in.paramsJSON, Status: "pending", Step: "queued",
+			Owner: s.owner, ActiveCluster: &id, ActiveTarget: activeTarget,
 			LeaseUntil: time.Now().UTC().Add(12 * time.Minute)}
+		if in.paramsJSON != "" {
+			params := in.params
+			op.Params = &params
+		}
 		if err := tx.Create(&op).Error; err != nil {
 			// ActiveTarget 的 DB 唯一约束覆盖两个集群同时抢同一主机的情况。
 			return apperr.Wrap(apperr.KindConflict, "创建任务失败，集群或目标可能已被占用", err)
@@ -110,10 +174,10 @@ func (s *Service) Operation(ctx context.Context, clusterID, operationID uint) (*
 }
 
 // Operations 返回集群最近100条任务，便于重新打开页面后查找未知/活动检查点。
-// ctx 控制 DB 查询；集群不存在、任务过期更新或查询失败时返回错误。
+// 集群注销后仍按 cluster_id 返回保留任务；任务过期更新或查询失败时返回错误。
 func (s *Service) Operations(ctx context.Context, clusterID uint) ([]Operation, error) {
-	if _, err := s.cluster(ctx, clusterID); err != nil {
-		return nil, err
+	if clusterID == 0 {
+		return nil, apperr.Invalid("集群 ID 无效")
 	}
 	db := s.db.WithContext(ctx)
 	if err := s.expire(db); err != nil {
@@ -121,6 +185,18 @@ func (s *Service) Operations(ctx context.Context, clusterID uint) ([]Operation, 
 	}
 	rows := []Operation{}
 	err := db.Where("cluster_id = ?", clusterID).Order("id DESC").Limit(100).Find(&rows).Error
+	return rows, err
+}
+
+// RetainedOperations 返回已注销集群留下的最近100条任务，供列表页继续审计。
+func (s *Service) RetainedOperations(ctx context.Context) ([]Operation, error) {
+	db := s.db.WithContext(ctx)
+	if err := s.expire(db); err != nil {
+		return nil, err
+	}
+	rows := []Operation{}
+	err := db.Where("cluster_id NOT IN (?)", db.Model(&Cluster{}).Select("id")).
+		Order("id DESC").Limit(100).Find(&rows).Error
 	return rows, err
 }
 
@@ -167,17 +243,25 @@ func (s *Service) finish(op *Operation, status string, failure error) error {
 }
 
 // worker 仅运行本次新建任务；进程重启不会从不确定的变更步骤自动恢复。
+// join/remove 走节点剧本，其余类型执行单个固定 kubectl 变更；两者共用检查点、租约与终态规则。
 func (s *Service) worker(c Cluster, op Operation) {
 	defer s.wg.Done()
 	ctx, cancel := context.WithTimeout(s.ctx, 35*time.Minute)
 	defer cancel()
 	attempted := false
-	err := s.checkpoint(&op, "preflight", "检查 Linux、集群身份和目标主机")
+	message := "检查 Linux、集群身份和目标主机"
+	if isKubectlTask(op.Kind) {
+		message = "检查接入机和集群身份，读取操作前状态"
+	}
+	err := s.checkpoint(&op, "preflight", message)
 	if err == nil {
-		if op.Kind == "join" {
+		switch op.Kind {
+		case "join":
 			err = s.join(ctx, &c, &op, &attempted)
-		} else {
+		case "remove":
 			err = s.remove(ctx, &c, &op, &attempted)
+		default:
+			err = s.kubectlTask(ctx, &c, &op, &attempted)
 		}
 	}
 	if ctx.Err() != nil {
@@ -462,9 +546,10 @@ func (s *Service) verifyRemoved(ctx context.Context, c *Cluster, op *Operation, 
 	return err
 }
 
-// ReconcileOperation 仅对 unknown join/remove 做显式只读核对，不执行任何变更或重试。
+// ReconcileOperation 对 unknown 任务做显式只读核对，不执行任何变更或重试。
+// join/remove 核对节点身份与 Ready/移除，kubectl 任务核对目标当前状态是否满足后置条件。
 // 仅在全部后置条件可证明时转 succeeded 并解锁；否则返回冲突/读取错误且保留 unknown。
-// 其它变更的未知结果须运维自行核实，不能由此方法猜测成功。
+// 缺少目标参数的历史任务无法证明，须运维人工核实后 ResolveOperation。
 func (s *Service) ReconcileOperation(ctx context.Context, clusterID, operationID uint) (*Operation, error) {
 	op, err := s.Operation(ctx, clusterID, operationID)
 	if err != nil {
@@ -473,8 +558,22 @@ func (s *Service) ReconcileOperation(ctx context.Context, clusterID, operationID
 	if op.Status != "unknown" || op.LeaseUntil.After(time.Now().UTC()) {
 		return op, apperr.Conflict("只有 unknown 且原执行租约结束的任务可核对并解锁")
 	}
-	if op.TargetUUID == "" || op.NodeName == "" || (op.Kind != "join" && op.Kind != "remove") {
-		return op, apperr.Conflict("缺少可证明的节点检查点；请人工核对远端后使用 ResolveOperation，不可自动重试")
+	missing := apperr.Conflict("缺少可证明的目标检查点；请人工核对远端后结束任务，不可自动重试")
+	switch op.Kind {
+	case "join", "remove":
+		if op.TargetUUID == "" || op.NodeName == "" {
+			return op, missing
+		}
+	case "cordon", "uncordon", "drain":
+		if op.NodeName == "" {
+			return op, missing
+		}
+	case "restart", "scale", "delete-pod":
+		if op.Params == nil || op.Params.Namespace == "" || op.Params.Name == "" {
+			return op, missing
+		}
+	default:
+		return op, missing
 	}
 	c, err := s.cluster(ctx, clusterID)
 	if err != nil {
@@ -484,7 +583,9 @@ func (s *Service) ReconcileOperation(ctx context.Context, clusterID, operationID
 	if err != nil {
 		return op, err
 	}
-	if op.Kind == "join" {
+	after := ""
+	switch op.Kind {
+	case "join":
 		id, err := s.hostUUID(ctx, op.TargetAgentID)
 		if err != nil {
 			return op, err
@@ -503,12 +604,26 @@ func (s *Service) ReconcileOperation(ctx context.Context, clusterID, operationID
 		if match.Ready != "True" {
 			return op, apperr.Conflict("目标 worker 尚未 Ready")
 		}
-	} else if err := s.verifyRemoved(ctx, c, op, access); err != nil {
-		return op, err
+		after = "Ready=True"
+	case "remove":
+		if err := s.verifyRemoved(ctx, c, op, access); err != nil {
+			return op, err
+		}
+		after = "Node 已删除，本机 kubelet 配置已清除"
+	default:
+		state, err := s.taskState(ctx, c, access, op)
+		if err != nil {
+			return op, err
+		}
+		if !state.Done {
+			return op, apperr.Conflict("后置条件未满足（" + state.Summary + "），任务保持未知")
+		}
+		after = state.Summary
 	}
 	result := s.db.WithContext(ctx).Model(&Operation{}).Where("id = ? AND cluster_id = ? AND status = ? AND lease_until <= ?", operationID, clusterID, "unknown", time.Now().UTC()).
-		Updates(map[string]any{"status": "succeeded", "step": "reconciled", "error": "", "active_cluster": nil,
-			"active_target": nil, "output": redact(op.Output + "reconciled: 显式只读核对已证实全部后置条件\n")})
+		Updates(map[string]any{"status": "succeeded", "step": "reconciled", "error": "", "after": stateText(after),
+			"active_cluster": nil, "active_target": nil,
+			"output": redact(op.Output + "reconciled: 显式只读核对已证实全部后置条件（" + stateText(after) + "）\n")})
 	if result.Error != nil {
 		return op, result.Error
 	}

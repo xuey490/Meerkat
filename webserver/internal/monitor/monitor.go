@@ -272,6 +272,9 @@ var allowedMeasurements = map[string]bool{
 	"docker_container_cpu": true, "docker_container_mem": true, "docker_container_net": true,
 	"docker_container_blkio": true, "docker_container_status": true, "docker_disk_usage": true,
 	"win_cpu": true, "win_memory": true, "win_system": true,
+	// kubernetes_pod_container 由节点 Telegraf 的官方 inputs.kubernetes 插件产出（按需启用），
+	// Kubernetes 详情页的 Pod CPU/内存列直接依赖它；同样只经 Agent → Collector 入库。
+	"kubernetes_pod_container": true,
 }
 
 // Service 提供监控数据查询。

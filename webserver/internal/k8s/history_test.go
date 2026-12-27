@@ -89,3 +89,44 @@ func TestReconcileWaitsForRemoteLease(t *testing.T) {
 		t.Fatalf("active remote lease reconciled: %v", err)
 	}
 }
+
+// TestOperationsAfterUnregister 注销集群后仍能按原 cluster_id 读取保留任务。
+func TestOperationsAfterUnregister(t *testing.T) {
+	db, mock := mockDB(t)
+	mock.ExpectExec(`UPDATE "k8s_ops" SET`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery(`SELECT .* FROM "k8s_ops" WHERE cluster_id`).
+		WithArgs(1, 100).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "cluster_id", "kind", "status"}).
+			AddRow(3, 1, "cordon", "succeeded"))
+	s := New(db, nil)
+	defer s.cancel()
+	rows, err := s.Operations(context.Background(), 1)
+	if err != nil || len(rows) != 1 || rows[0].ID != 3 {
+		t.Fatalf("retained operations: %+v %v", rows, err)
+	}
+}
+
+// TestGuardAgentPurge 主接入机阻止删除主机，备用接入机只解除绑定。
+func TestGuardAgentPurge(t *testing.T) {
+	db, mock := mockDB(t)
+	mock.ExpectQuery(`SELECT "name" FROM "k8s_clusters" WHERE access_agent_id`).
+		WithArgs("access").
+		WillReturnRows(sqlmock.NewRows([]string{"name"}).AddRow("vm3"))
+	s := New(db, nil)
+	defer s.cancel()
+	if err := s.GuardAgentPurge(context.Background(), "access"); apperr.KindOf(err) != apperr.KindConflict {
+		t.Fatalf("primary access purge allowed: %v", err)
+	}
+
+	db, mock = mockDB(t)
+	mock.ExpectQuery(`SELECT "name" FROM "k8s_clusters" WHERE access_agent_id`).
+		WithArgs("backup").
+		WillReturnRows(sqlmock.NewRows([]string{"name"}))
+	mock.ExpectExec(`UPDATE "k8s_clusters" SET "backup_access_agent_id"`).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	s = New(db, nil)
+	defer s.cancel()
+	if err := s.GuardAgentPurge(context.Background(), "backup"); err != nil {
+		t.Fatal(err)
+	}
+}

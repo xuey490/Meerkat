@@ -140,10 +140,39 @@ func TestK8sMenuSeeds(t *testing.T) {
 	if len(routes) != 2 {
 		t.Fatalf("Kubernetes routes missing: %+v", routes)
 	}
+	var operate model.SysMenu
+	if err := db.First(&operate, 1142).Error; err != nil {
+		t.Fatal(err)
+	}
+	if operate.Remark == nil || *operate.Remark != "Cordon、uncordon 和重启工作负载" {
+		t.Fatalf("operate remark drifted: %+v", operate.Remark)
+	}
+	stale := "Cordon、uncordon、drain、重启工作负载、扩缩容和删除 Pod"
+	if err := db.Model(&model.SysMenu{}).Where("id = ?", 1142).Update("remark", stale).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(db, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&operate, 1142).Error; err != nil {
+		t.Fatal(err)
+	}
+	if operate.Remark == nil || *operate.Remark != "Cordon、uncordon 和重启工作负载" {
+		t.Fatalf("stale operate remark not corrected: %+v", operate.Remark)
+	}
+	var disrupt model.SysMenu
+	if err := db.First(&disrupt, 1144).Error; err != nil {
+		t.Fatal(err)
+	}
+	if disrupt.Remark == nil || *disrupt.Remark != "drain、扩缩容、删除 Pod 和受控部署；会直接影响业务可用性，可按需从运维角色收回" {
+		t.Fatalf("disrupt remark drifted: %+v", disrupt.Remark)
+	}
 	for _, tt := range []struct {
 		role, menu int
 		want       int64
-	}{{1, 1143, 1}, {2, 1142, 1}, {2, 1143, 0}, {3, 114, 1}, {3, 1142, 0}, {3, 1143, 0}} {
+		// 高风险运维（1144）默认授予超管与运维以保持拆分前能力；访客与管理员权限（1143）规则不变。
+	}{{1, 1143, 1}, {2, 1142, 1}, {2, 1143, 0}, {3, 114, 1}, {3, 1142, 0}, {3, 1143, 0},
+		{1, 1144, 1}, {2, 1144, 1}, {3, 1144, 0}} {
 		var count int64
 		if err := db.Table("sa_system_role_menu").Where("role_id = ? AND menu_id = ?", tt.role, tt.menu).Count(&count).Error; err != nil {
 			t.Fatal(err)
