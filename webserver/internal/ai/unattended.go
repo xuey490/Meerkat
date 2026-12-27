@@ -80,6 +80,7 @@ func registerPlatformTools(registry *tools.Registry, orch *chatOrchestrator) {
 	registerChangeTools(registry, orch)
 	registerMottyTools(registry, orch)
 	registerHostTools(registry, orch)
+	registerK8sTools(registry, orch)
 
 	registry.Register(tools.Spec{
 		Name: "list_agents", Kind: tools.KindRead, Risk: tools.RiskReadonly,
