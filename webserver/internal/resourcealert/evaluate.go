@@ -129,6 +129,10 @@ func ConvertValue(metricKey string, raw, cores float64) float64 {
 			return 0
 		}
 		return util
+	case MetricPodCPU:
+		return raw / 1e6
+	case MetricPodMemory:
+		return raw / (1 << 20)
 	default:
 		return raw
 	}
