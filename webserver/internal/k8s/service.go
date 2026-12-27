@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -35,19 +34,25 @@ type contextExecutor interface {
 type Service struct {
 	db       *gorm.DB
 	executor Executor
-	ctx      context.Context
-	cancel   context.CancelFunc
-	mu       sync.Mutex
-	closed   bool
-	wg       sync.WaitGroup
-	owner    string
+	// metrics 是可选的时序查询能力，仅装配阶段通过 SetMetricsReader 注入。
+	metrics MetricsReader
+	// k8sEventsMu 保护 k8sReadStates：事件轮询对不可读集群的退避状态。
+	k8sEventsMu   sync.Mutex
+	k8sReadStates map[uint]*eventReadState
+	ctx           context.Context
+	cancel        context.CancelFunc
+	mu            sync.Mutex
+	closed        bool
+	wg            sync.WaitGroup
+	owner         string
 }
 
 // New 创建服务但不启动 worker；db 为监控库，executor 可直接传 *remote.Service。
 // 调用方须先检查 Migrate 错误，并在退出时调用 Close。
 func New(db *gorm.DB, executor Executor) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Service{db: db, executor: executor, ctx: ctx, cancel: cancel, owner: rand.Text()}
+	return &Service{db: db, executor: executor, ctx: ctx, cancel: cancel, owner: rand.Text(),
+		k8sReadStates: map[uint]*eventReadState{}}
 }
 
 // Migrate 幂等创建登记和任务表；过期中断任务标为 unknown，不重放远端变更。
@@ -189,6 +194,7 @@ func (s *Service) Save(ctx context.Context, id uint, form ClusterForm) (*Cluster
 		result.Name, result.AccessAgentID = strings.TrimSpace(form.Name), form.AccessAgentID
 		result.BackupAccessAgentID, result.KubeconfigPath = form.BackupAccessAgentID, form.KubeconfigPath
 		result.ContextName, result.Remark = form.ContextName, strings.TrimSpace(form.Remark)
+		result.ApprovalRequired = form.ApprovalRequired
 		result.AccessOS, result.BackupAccessOS = platforms[form.AccessAgentID], platforms[form.BackupAccessAgentID]
 		if id == 0 {
 			return tx.Create(&result).Error
@@ -207,6 +213,43 @@ func (s *Service) Delete(ctx context.Context, id uint) error {
 		}
 		return tx.Delete(&row).Error
 	})
+}
+
+// GuardAgentPurge 在删除主机前保护集群接入关系：主接入机仍被引用时拒绝删除，备用接入机则解除绑定。
+// 表尚未创建时跳过；数据库错误向上返回，不清理主机。
+func (s *Service) GuardAgentPurge(ctx context.Context, agentID string) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	if !agentPattern.MatchString(agentID) {
+		return apperr.Invalid("Agent 标识无效")
+	}
+	var names []string
+	err := s.db.WithContext(ctx).Model(&Cluster{}).Where("access_agent_id = ?", agentID).Order("id").Pluck("name", &names).Error
+	if err != nil {
+		if undefinedTable(err) {
+			return nil
+		}
+		return err
+	}
+	if len(names) > 0 {
+		return apperr.Conflict("该主机仍是 Kubernetes 集群「" + strings.Join(names, "、") + "」的接入机，请先改绑或注销登记")
+	}
+	result := s.db.WithContext(ctx).Model(&Cluster{}).Where("backup_access_agent_id = ?", agentID).
+		Update("backup_access_agent_id", "")
+	if result.Error != nil && !undefinedTable(result.Error) {
+		return result.Error
+	}
+	return nil
+}
+
+// undefinedTable 判断监控库尚未创建 Kubernetes 表，删除主机时跳过接入保护。
+func undefinedTable(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := strings.ToLower(err.Error())
+	return strings.Contains(text, "42p01") || strings.Contains(text, "does not exist")
 }
 
 // lockIdle 串行化同一集群的配置和变更，返回 NotFound、Conflict 或数据库错误。
@@ -270,49 +313,4 @@ func (s *Service) agent(ctx context.Context, id string) (*agentRow, error) {
 // Probe 同 Overview 执行完整只读探测；失败返回错误，不把不可访问显示为健康。
 func (s *Service) Probe(ctx context.Context, id uint) (*Overview, error) {
 	return s.Overview(ctx, id)
-}
-
-// mutation 在数据库持久任务独占锁下执行一次短变更，防止其它实例并发操作。
-// 远端未知错误写入 unknown 检查点；提交失败也绝不重试远端。
-func (s *Service) mutation(ctx context.Context, id uint, kind string, run func(context.Context, *Cluster) error) error {
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return apperr.Unavailable("Kubernetes 服务已关闭", nil)
-	}
-	s.wg.Add(1)
-	s.mu.Unlock()
-	defer s.wg.Done()
-	ctx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(s.ctx, cancel)
-	defer stop()
-	defer cancel()
-	var op Operation
-	var cluster Cluster
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := s.lockIdle(tx, id, &cluster); err != nil {
-			return err
-		}
-		op = Operation{ClusterID: id, Kind: kind, Status: "running", Step: kind, Owner: s.owner,
-			ActiveCluster: &id, LeaseUntil: time.Now().UTC().Add(12 * time.Minute)}
-		return tx.Create(&op).Error
-	})
-	if err != nil {
-		return err
-	}
-	runErr := run(ctx, &cluster)
-	status := "succeeded"
-	if runErr != nil {
-		status = "failed"
-		if errors.Is(runErr, ErrUncertain) {
-			status = "unknown"
-		}
-	}
-	if err := s.finish(&op, status, runErr); err != nil {
-		return fmt.Errorf("远端操作结束但检查点写入失败（禁止重试）: %w", err)
-	}
-	if status == "unknown" {
-		return apperr.Wrap(apperr.KindConflict, fmt.Sprintf("远端操作结果未知（任务 ID %d），请人工核对后解锁，禁止重试", op.ID), runErr)
-	}
-	return runErr
 }

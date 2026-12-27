@@ -16,12 +16,14 @@ import (
 type objectJSON struct {
 	Kind     string `json:"kind"`
 	Metadata struct {
-		Name              string            `json:"name"`
-		UID               string            `json:"uid"`
-		Namespace         string            `json:"namespace"`
-		CreationTimestamp string            `json:"creationTimestamp"`
-		Labels            map[string]string `json:"labels"`
-		DeletionTimestamp *string           `json:"deletionTimestamp"`
+		Name              string                  `json:"name"`
+		UID               string                  `json:"uid"`
+		Namespace         string                  `json:"namespace"`
+		CreationTimestamp string                  `json:"creationTimestamp"`
+		Labels            map[string]string       `json:"labels"`
+		Annotations       map[string]string       `json:"annotations"`
+		DeletionTimestamp *string                 `json:"deletionTimestamp"`
+		OwnerReferences   []struct{ Kind string } `json:"ownerReferences"`
 	} `json:"metadata"`
 	Spec struct {
 		NodeName            string                  `json:"nodeName"`
@@ -30,6 +32,11 @@ type objectJSON struct {
 		Containers          []struct{ Name string } `json:"containers"`
 		InitContainers      []struct{ Name string } `json:"initContainers"`
 		EphemeralContainers []struct{ Name string } `json:"ephemeralContainers"`
+		Template            struct {
+			Metadata struct {
+				Annotations map[string]string `json:"annotations"`
+			} `json:"metadata"`
+		} `json:"template"`
 	} `json:"spec"`
 	Status struct {
 		Phase                  string                           `json:"phase"`
@@ -118,8 +125,11 @@ func nodeView(raw objectJSON) Node {
 func podView(raw objectJSON) Pod {
 	p := Pod{Name: raw.Metadata.Name, UID: raw.Metadata.UID, Namespace: raw.Metadata.Namespace,
 		NodeName: raw.Spec.NodeName, Phase: raw.Status.Phase, Reason: raw.Status.Reason,
-		CreatedAt: raw.Metadata.CreationTimestamp, Containers: []string{},
+		CreatedAt: raw.Metadata.CreationTimestamp, Containers: []string{}, Conditions: []Condition{},
 		TotalContainers: len(raw.Spec.Containers)}
+	for _, condition := range raw.Status.Conditions {
+		p.Conditions = append(p.Conditions, condition)
+	}
 	for _, container := range raw.Spec.Containers {
 		p.Containers = append(p.Containers, container.Name)
 	}
@@ -146,6 +156,15 @@ func podView(raw objectJSON) Pod {
 	}
 	if raw.Metadata.DeletionTimestamp != nil {
 		p.Reason = "Terminating"
+	}
+	// 容器状态给不出原因时，用第一个未满足的 Pod 条件解释（例如 Unschedulable）。
+	if p.Reason == "" {
+		for _, condition := range p.Conditions {
+			if condition.Status == "False" && condition.Reason != "" && condition.Type != "Ready" {
+				p.Reason = condition.Reason
+				break
+			}
+		}
 	}
 	return p
 }
@@ -369,7 +388,8 @@ func (s *Service) Workloads(ctx context.Context, id uint, namespace string) ([]W
 	return result, nil
 }
 
-// Logs 只读有界日志：tail 默认200、上限2000，字节上限128KiB，不支持 follow。
+// Logs 只读有界日志：tail 默认200、上限2000，字节上限128KiB。
+// follow 由调用方按间隔重复拉取同一 tail 窗口实现，不在接入机上挂起 kubectl logs -f。
 // container 空时由 kubectl 默认选择；指定时校验名称；previous 显式控制上次实例。
 // 通道、参数或 kubectl 错误向上传递，不吞掉 stderr 错误。
 func (s *Service) Logs(ctx context.Context, id uint, namespace, name, container string, tail int, previous bool) (string, error) {

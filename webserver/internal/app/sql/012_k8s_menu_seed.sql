@@ -13,15 +13,28 @@ VALUES
    '集群参数路由，侧栏隐藏', localtimestamp, localtimestamp),
   (1142, 114, 'K8s 运维', 'MonitorK8sOperate', 'monitor:k8s:operate', 3, '', '',
    '', '', 1, '', 2, 2, 2, 2, 2, 2, '', '', 0, NULL, 1,
-   'Cordon、uncordon、drain、重启工作负载、扩缩容和删除 Pod', localtimestamp, localtimestamp),
+   'Cordon、uncordon 和重启工作负载', localtimestamp, localtimestamp),
   (1143, 114, 'K8s 管理', 'MonitorK8sAdmin', 'monitor:k8s:admin', 3, '', '',
    '', '', 2, '', 2, 2, 2, 2, 2, 2, '', '', 0, NULL, 1,
-   '登记/注销集群、worker 加入与移出（含 kubeadm reset）', localtimestamp, localtimestamp)
+   '登记/注销集群、worker 加入与移出（含 kubeadm reset）', localtimestamp, localtimestamp),
+  (1144, 114, 'K8s 高风险运维', 'MonitorK8sDisrupt', 'monitor:k8s:disrupt', 3, '', '',
+   '', '', 3, '', 2, 2, 2, 2, 2, 2, '', '', 0, NULL, 1,
+   'drain、扩缩容、删除 Pod 和受控部署；会直接影响业务可用性，可按需从运维角色收回', localtimestamp, localtimestamp)
 ON CONFLICT DO NOTHING;
 
 -- 超管全部；运维读写；访客只读。管理权限不自动授予运维。
+-- 高风险运维（1144）默认授予运维，保持拆分前的能力不变；管理员可按角色收回。
+-- 已安装环境的 1142 备注仍停留在权限拆分前；启动时校正，不改角色授权。
+UPDATE sa_system_menu
+SET remark = 'Cordon、uncordon 和重启工作负载', update_time = localtimestamp
+WHERE id = 1142;
+
+UPDATE sa_system_menu
+SET remark = 'drain、扩缩容、删除 Pod 和受控部署；会直接影响业务可用性，可按需从运维角色收回', update_time = localtimestamp
+WHERE id = 1144;
+
 INSERT INTO sa_system_role_menu (role_id, menu_id) VALUES
-  (1, 114), (1, 115), (1, 1142), (1, 1143),
-  (2, 114), (2, 115), (2, 1142),
+  (1, 114), (1, 115), (1, 1142), (1, 1143), (1, 1144),
+  (2, 114), (2, 115), (2, 1142), (2, 1144),
   (3, 114), (3, 115)
 ON CONFLICT DO NOTHING;

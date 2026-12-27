@@ -42,18 +42,27 @@ func TestK8sRoutePermissions(t *testing.T) {
 	tests := []struct {
 		method, path, required string
 	}{
+		{"GET", "/ops", "monitor:k8s:view"},
 		{"GET", "/clusters", "monitor:k8s:view"},
-		{"GET", "/clusters/1/nodes", "monitor:k8s:view"},
-		{"GET", "/clusters/1/pods/default/web/logs", "monitor:k8s:view"},
-		{"POST", "/clusters/1/nodes/web/drain", "monitor:k8s:operate"},
-		{"POST", "/clusters/1/workloads/deployment/default/web/scale", "monitor:k8s:operate"},
-		{"DELETE", "/clusters/1/pods/default/web", "monitor:k8s:operate"},
+		{"GET", "/clusters/1/pods/default/web/events", "monitor:k8s:view"},
+		{"GET", "/clusters/1/pod-metrics", "monitor:k8s:view"},
+		{"GET", "/clusters/1/pods/default/web/metrics", "monitor:k8s:view"},
+		{"POST", "/clusters/1/workloads", "monitor:k8s:disrupt"},
+		// 低风险变更保留 operate；会直接影响业务可用性的变更要求 disrupt。
+		{"POST", "/clusters/1/nodes/web/cordon", "monitor:k8s:operate"},
+		{"POST", "/clusters/1/nodes/web/uncordon", "monitor:k8s:operate"},
+		{"POST", "/clusters/1/workloads/deployment/default/web/restart", "monitor:k8s:operate"},
+		{"POST", "/clusters/1/nodes/web/drain", "monitor:k8s:disrupt"},
+		{"POST", "/clusters/1/workloads/deployment/default/web/scale", "monitor:k8s:disrupt"},
+		{"DELETE", "/clusters/1/pods/default/web", "monitor:k8s:disrupt"},
 		{"POST", "/clusters/1/nodes/join", "monitor:k8s:admin"},
 		{"POST", "/clusters/1/nodes/web/remove", "monitor:k8s:admin"},
 		{"PUT", "/clusters/1", "monitor:k8s:admin"},
 		{"DELETE", "/clusters/1", "monitor:k8s:admin"},
 		{"GET", "/clusters/1/ops/1", "monitor:k8s:view"},
 		{"POST", "/clusters/1/ops/1/reconcile", "monitor:k8s:admin"},
+		{"POST", "/clusters/1/ops/1/approve", "monitor:k8s:admin"},
+		{"POST", "/clusters/1/ops/1/reject", "monitor:k8s:admin"},
 		{"POST", "/clusters/1/ops/1/acknowledge", "monitor:k8s:admin"},
 	}
 	for _, tt := range tests {
@@ -115,6 +124,26 @@ func TestK8sUncertainReply(t *testing.T) {
 	}
 }
 
+// TestK8sMutationRequiresActor 确认写接口在缺少登录会话时拒绝创建任务，不会以匿名身份落审计。
+func TestK8sMutationRequiresActor(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	NewK8sAPI(nil).Register(engine.Group("/api/v1"), func(string) gin.HandlerFunc {
+		return func(*gin.Context) {}
+	})
+	for _, tt := range []struct{ method, path string }{
+		{"POST", "/clusters/1/nodes/web/cordon"},
+		{"POST", "/clusters/1/workloads/deployment/default/web/restart"},
+		{"DELETE", "/clusters/1/pods/default/web"},
+	} {
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, httptest.NewRequest(tt.method, "/api/v1/monitor/k8s"+tt.path, nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s: anonymous mutation HTTP=%d body=%s", tt.path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 // TestK8sFailureCategories 检查错误原因可用且不会把底层凭据回显到错误响应。
 func TestK8sFailureCategories(t *testing.T) {
 	for _, tt := range []struct {
@@ -125,6 +154,8 @@ func TestK8sFailureCategories(t *testing.T) {
 		{apperr.Unavailable("命令失败", errors.New("kubectl: not found")), "缺少 kubectl"},
 		{apperr.Unavailable("命令失败", errors.New("无法执行 kubectl: 系统找不到指定的文件")), "缺少 kubectl"},
 		{apperr.Unavailable("通道失败", context.DeadlineExceeded), "超时"},
+		// 真实案例：kubectl 连接错误自带 ?timeout=20s 参数，不得据此误报为超时。
+		{apperr.Unavailable("命令失败", errors.New(`couldn't get current server API group list: Get "https://127.0.0.1:51437/api?timeout=20s": dial tcp 127.0.0.1:51437: connectex: No connection could be made because the target machine actively refused it.`)), "无法连接"},
 		{errors.New("解析 JSON 失败"), "JSON"},
 		{apperr.Invalid("invalid context"), ""},
 	} {

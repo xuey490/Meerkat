@@ -328,6 +328,8 @@ func (a *App) setupRemoteAndJobs(recordingDir string, zapLog *zap.Logger) (*remo
 	// 批量管理服务：复用 remote 的 SSH / Agent 控制通道路由。
 	a.batch = batch.New(a.monitorDB, a.remote)
 	a.k8s = k8s.New(a.monitorDB, a.remote)
+	// Pod 资源使用来自节点 Telegraf 的官方 kubernetes 插件，经既有时序库查询读取。
+	a.k8s.SetMetricsReader(a.monitor)
 	a.jobSvc = job.New(a.monitorDB, a.webDB, cfg.Influx.URL, cfg.Influx.Token, cfg.Influx.Organization, cfg.Influx.Bucket,
 		cfg.BackupDir, job.PostgresConfig{
 			Host: cfg.Postgres.Host, Port: cfg.Postgres.Port, User: cfg.Postgres.User,
@@ -511,6 +513,10 @@ func (a *App) setupEventCenter(sshHostPins *remote.SSHHostPins) error {
 		Creds:     a.remote,
 		AgentExec: a.remote,
 	})
+	// Kubernetes Warning 事件作为只读信号来源进入事件中心；该场景不可建处置策略。
+	if a.k8s != nil {
+		a.eventCenter.SetK8sEventSource(a.k8s)
+	}
 	// 事件中心处置动作的 SSH 连接复用同一份主机指纹记录（TOFU，评审 P1-4）；
 	// insecure 策略下 sshHostPins 为 nil，不注入即保留旧行为（不校验）。
 	if a.eventCenter.Exec != nil && sshHostPins != nil {

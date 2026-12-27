@@ -100,6 +100,7 @@ func (h *MonitorAPI) Register(group *gin.RouterGroup, guard Guard) {
 //
 // 清理范围见 monitor.Service.PurgeAgentData 与 app.PurgeAgent：时序库指标、告警与单机规则、
 // 事件中心、变更记录、主机安全、AI 助手会话、远程运维记录、采集回执与服务器记录本身。
+// 若该主机仍是已登记 Kubernetes 集群的主接入机，删除会被拒绝。
 // 非 GET 请求由操作日志中间件自动审计，另记一条结构化日志便于与采集链路日志对照。
 func (h *MonitorAPI) PurgeAgent(c *gin.Context) {
 	agentID := strings.TrimSpace(c.Param("id"))

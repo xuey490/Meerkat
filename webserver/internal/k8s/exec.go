@@ -16,9 +16,10 @@ import (
 )
 
 const (
-	readTimeout = 25 * time.Second
-	longTimeout = 600 * time.Second
-	maxLogBytes = 1 << 20 // Exec 响应上限8MiB，可容纳日志最坏6倍的 JSON 控制字符转义。
+	readTimeout  = 25 * time.Second
+	shortTimeout = 45 * time.Second // 单个短变更（cordon、scale、删除 Pod 等）的远端执行上限。
+	longTimeout  = 600 * time.Second
+	maxLogBytes  = 1 << 20 // Exec 响应上限8MiB，可容纳日志最坏6倍的 JSON 控制字符转义。
 )
 
 var (
@@ -26,6 +27,7 @@ var (
 	ErrUncertain = errors.New("远端变更结果未知，必须核对后处理")
 	agentPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
 	namePattern  = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$`)
+	imagePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$`)
 	tokenPattern = regexp.MustCompile(`\b[a-z0-9]{6}\.[a-z0-9]{16}\b`)
 	hashPattern  = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 	uuidPattern  = regexp.MustCompile(`^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$`)

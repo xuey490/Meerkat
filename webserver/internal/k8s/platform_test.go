@@ -162,7 +162,7 @@ func TestWindowsAccessRejectsKubeadmTasks(t *testing.T) {
 			f := &fakeExecutor{os: "windows"}
 			s := New(db, f)
 			defer s.cancel()
-			_, err := s.start(context.Background(), 1, kind, "worker", "worker", 1, false)
+			_, err := s.start(context.Background(), 1, taskInput{kind: kind, nodeName: "worker", targetAgentID: "worker", actor: Actor{ID: 1}})
 			if apperr.KindOf(err) != apperr.KindInvalid || len(f.calls) != 0 {
 				t.Fatalf("unsupported kubeadm task started: %v", err)
 			}
@@ -206,7 +206,7 @@ func TestWindowsWorkerStillRejected(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"id", "os"}).AddRow("desktop", "windows"))
 	s := New(db, nil)
 	defer s.cancel()
-	if _, err := s.StartJoin(context.Background(), 1, "desktop", 1); apperr.KindOf(err) != apperr.KindInvalid {
+	if _, err := s.StartJoin(context.Background(), 1, "desktop", Actor{ID: 1}); apperr.KindOf(err) != apperr.KindInvalid {
 		t.Fatalf("Windows worker accepted for kubeadm: %v", err)
 	}
 }

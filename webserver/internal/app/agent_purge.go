@@ -13,10 +13,11 @@ import (
 // PurgeAgent 删除一台服务器及其全部关联数据（服务器列表「删除服务器」入口）。
 //
 // 顺序：
-//  1. 先删 InfluxDB 中该主机的全部指标（失败直接中止，不动数据库，避免半清理状态）；
-//  2. PostgreSQL 单事务删除告警/事件中心/变更/主机安全/AI 助手/远程运维/采集回执与服务器记录；
-//  3. 删除会话录像文件（best effort）；
-//  4. 清掉变更模块的链尾缓存，并通知 Collector 清理采集侧状态（best effort）。
+//  1. 若该主机仍是已登记 Kubernetes 集群的主接入机则拒绝删除；备用接入关系会被解除；
+//  2. 再删 InfluxDB 中该主机的全部指标（失败直接中止，不动数据库，避免半清理状态）；
+//  3. PostgreSQL 单事务删除告警/事件中心/变更/主机安全/AI 助手/远程运维/采集回执与服务器记录；
+//  4. 删除会话录像文件（best effort）；
+//  5. 清掉变更模块的链尾缓存，并通知 Collector 清理采集侧状态（best effort）。
 //
 // 注意：若该主机的 Agent 仍在线，它会在重连后重新注册成一台新主机（历史数据不会回来）。
 //
@@ -31,6 +32,11 @@ func (a *App) PurgeAgent(ctx context.Context, agentID string) (*monitor.PurgeAge
 	agentID = strings.TrimSpace(agentID)
 	if agentID == "" {
 		return nil, errors.New("主机标识不能为空")
+	}
+	if a.k8s != nil {
+		if err := a.k8s.GuardAgentPurge(ctx, agentID); err != nil {
+			return nil, err
+		}
 	}
 	if err := a.monitor.DeleteAgentMetrics(ctx, agentID); err != nil {
 		return nil, err

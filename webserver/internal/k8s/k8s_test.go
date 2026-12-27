@@ -410,12 +410,59 @@ func TestStartIdempotent(t *testing.T) {
 				mock.ExpectRollback()
 			}
 			s := New(db, nil)
-			op, err := s.StartJoin(context.Background(), 1, "target", 10)
+			op, err := s.StartJoin(context.Background(), 1, "target", Actor{ID: 10})
 			if same && (err != nil || op.ID != 9 || op.Status != "unknown") {
 				t.Fatalf("not idempotent: %+v %v", op, err)
 			}
 			if !same && apperr.KindOf(err) != apperr.KindConflict {
 				t.Fatalf("conflict not rejected: %v", err)
+			}
+		})
+	}
+}
+
+// TestKubectlTaskIdempotent 相同 drain 请求返回活动任务；不同选项或并发变更被拒绝且不启动 worker。
+func TestKubectlTaskIdempotent(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		action string
+		node   string
+		empty  bool
+		same   bool
+	}{
+		{"same drain", "drain", "worker", false, true},
+		{"other emptyDir option", "drain", "worker", true, false},
+		{"other node", "drain", "other", false, false},
+		{"uncordon during drain", "uncordon", "worker", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mock := mockDB(t)
+			mock.ExpectBegin()
+			mock.ExpectQuery(`SELECT \* FROM "k8s_clusters".*FOR UPDATE`).
+				WillReturnRows(sqlmock.NewRows([]string{"id", "access_agent_id"}).AddRow(1, "access"))
+			mock.ExpectQuery(`SELECT \* FROM "k8s_ops"`).
+				WillReturnRows(sqlmock.NewRows([]string{"id", "cluster_id", "kind", "target_agent_id", "node_name", "delete_empty_dir_data", "params_json", "status"}).
+					AddRow(9, 1, "drain", "", "worker", false, "", "running"))
+			if tc.same {
+				mock.ExpectCommit()
+			} else {
+				mock.ExpectRollback()
+			}
+			f := &fakeExecutor{run: func(string, string, string) (string, int, error) {
+				t.Error("worker must not run for an existing task")
+				return "", -1, nil
+			}}
+			s := New(db, f)
+			defer s.cancel()
+			op, err := s.NodeAction(context.Background(), 1, tc.node, tc.action, testActor, tc.empty)
+			if tc.same && (err != nil || op.ID != 9 || op.Status != "running") {
+				t.Fatalf("not idempotent: %+v %v", op, err)
+			}
+			if !tc.same && apperr.KindOf(err) != apperr.KindConflict {
+				t.Fatalf("conflict not rejected: %v", err)
+			}
+			if len(f.calls) != 0 {
+				t.Fatalf("remote command executed: %v", f.calls)
 			}
 		})
 	}
