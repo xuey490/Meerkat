@@ -815,12 +815,20 @@ Windows 可通过本机 kubectl 管理 Docker Desktop/kind/minikube，路径可�
 `C:\Users\用户名\.kube\config`，Context 使用实际名称（如 `docker-desktop`）；
 Agent 运行账户须有文件访问权限，且 PATH 可找到 kubectl.exe。
 读取优先 Agent，仅 Linux 传输不可用且已配置 SSH 时降级；写操作结果未知时不重放。
+所有变更都是持久化任务：接口创建任务后立即返回，webserver 后台经接入机执行一次，
+任务记录包含操作者、来源 IP、操作目标/参数与操作前后状态；页面断开不中断任务，也不重试。
+unknown 任务可由管理员只读核对后置条件后解锁。
+Pod 列表的 CPU/内存列读取节点 Telegraf 官方 `inputs.kubernetes` 插件写入的 `kubernetes_pod_container`，未启用时只提示不影响状态与日志。
+Pod 详情展示未满足的 Pod 条件与关联事件；各集群 Warning 事件每分钟只读汇入事件中心（`k8s` 信号，只展示、不可建处置策略）。
 Windows 接入支持状态、日志和 kubectl 运维；kubeadm 加入/移出剧本仍要求 Linux 接入机/目标机。
-当前只开放固定动作，不接受任意 kubectl、`kubectl run` 或 YAML 部署。后期受控部署计划见运维说明。
+当前开放固定动作：含按 namespace/名称/镜像/副本数创建 Deployment。不接受任意 kubectl、`kubectl run` 或 YAML 部署。
+Pod 详情可跟随刷新日志并查看近 1 小时曲线；资源告警可启用 `pod_cpu` / `pod_memory`。AI/MCP 提供只读集群查询工具。
 
 接口统一为 `/api/v1/monitor/k8s/clusters` 及其子资源，
-权限为 `monitor:k8s:view`、`monitor:k8s:operate`、`monitor:k8s:admin`。
+权限为 `monitor:k8s:view`、`monitor:k8s:operate`（cordon/uncordon/重启）、`monitor:k8s:disrupt`（drain/扩缩容/删除 Pod/受控部署）、
+`monitor:k8s:admin`（登记、worker 加入/移出、审批与核对）。集群可开启「变更审批」，高风险任务须管理员批准后执行。
 启动时幂等创建 `k8s_clusters`/`k8s_ops` 和菜单种子；不修改 Agent/Collector 协议。
+注销集群后任务记录仍可在列表页查看。删除仍作为主接入机的服务器会被拒绝。
 部署、权限、API 与验收步骤见 [Kubernetes 运维说明](../doc/k8s-operations.md)。
 
 ## 6. 目录

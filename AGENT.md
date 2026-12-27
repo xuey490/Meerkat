@@ -141,6 +141,8 @@ monitor/
 └── doc/                  补充备忘
 ```
 
+Kubernetes 集群状态与节点运维在 `webserver/internal/k8s`，说明见 `doc/k8s-operations.md`。Collector 与 Agent 只提供通用 hostctl exec，不单独采集集群清单。
+
 > ℹ️ `webserver/` 原由 `bw-cli` 生成的脚手架（`cmd/gateway`、`cmd/user`、`cmd/role`、`cmd/menu`、`api/proto`、`tools/protogen`）**已删除**；`cmd/webserver` 是唯一入口，`internal/webapp` 为唯一业务包。权限相关数据结构以 `internal/app/sql/001_schema.sql` 的 sa_system_* 定义为准（由项目初期的 MySQL 脚本逐字段翻译而来）。
 
 ---
