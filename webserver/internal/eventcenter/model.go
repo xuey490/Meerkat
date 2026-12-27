@@ -50,6 +50,10 @@ const (
 	// SignalKindChange carries change-awareness records. They are facts,
 	// not anomalies: always severity=info, and never allowed to trigger a write.
 	SignalKindChange = "change"
+	// SignalKindK8s carries Kubernetes Warning events read from registered
+	// clusters. Informational only: no policy can target the k8s family, so
+	// these signals aggregate into incidents but never start a handling run.
+	SignalKindK8s = "k8s"
 )
 
 // FamilyChange is the trigger family of change events.
@@ -59,6 +63,12 @@ const (
 // forces such incidents into shadow mode — otherwise "write a config file" would
 // become a way to make the platform act, i.e. a remote trigger vector.
 const FamilyChange = "change"
+
+// FamilyK8s is the family of Kubernetes Warning event signals. It is
+// deliberately absent from the engine's known families: cluster events are
+// surfaced and correlated, never acted on, until Kubernetes tooling is
+// designed with its own approval path.
+const FamilyK8s = "k8s"
 
 // FamilySecurity is the trigger family of host-security findings.
 const FamilySecurity = "security"

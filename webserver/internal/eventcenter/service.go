@@ -62,6 +62,9 @@ type Service struct {
 	// 两个消费者同时读同一张队列表必然互相抢数据（先读到的删掉，后读到的看不到）。
 	// 回调保证一条信号只被读一次，再分发给两个下游。
 	changeSink ChangeSink
+
+	// k8sSource 是 Kubernetes Warning 事件的只读来源；为 nil 时该轮询不启动。
+	k8sSource K8sEventSource
 }
 
 // ChangeReviewResult 是变更模块规则复核的精简结果（供事件中心决定是否升级信号）。
@@ -215,6 +218,9 @@ func (s *Service) Run(ctx context.Context) {
 		s.startQueueDrain(ctx)
 	}
 	go s.pollSources(ctx)
+	if s.k8sSource != nil {
+		go s.pollK8sEvents(ctx)
+	}
 	go s.sweepBlocks(ctx)
 	go s.sweepSuspensions(ctx)
 	go s.reviewShadowLoop(ctx)
